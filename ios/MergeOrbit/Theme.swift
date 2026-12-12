@@ -35,3 +35,21 @@ extension ItemChain {
         }
     }
 }
+
+struct StarField: View {
+    var body: some View {
+        Canvas { context, size in
+            for index in 0..<135 {
+                let x = CGFloat((index * 379) % 997) / 997 * size.width
+                let y = CGFloat((index * index * 17 + 83) % 991) / 991 * size.height
+                let r: CGFloat = index.isMultiple(of: 9) ? 1.2 : 0.65
+                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 2*r, height: 2*r)),
+                             with: .color(.white.opacity(0.58)))
+            }
+        }
+        .background(RadialGradient(colors: [Theme.panel, .clear], center: .topTrailing,
+                                   startRadius: 0, endRadius: 380))
+        .background(Theme.background)
+        .accessibilityHidden(true)
+    }
+}

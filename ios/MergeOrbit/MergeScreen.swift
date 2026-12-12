@@ -11,6 +11,7 @@ struct MergeScreen: View {
     var body: some View {
         VStack(spacing: 6) {
             TopBar(store: store)
+            StationHeader(store: store)
             BoardView(
                 store: store,
                 onDropOutside: { position, point in
@@ -22,7 +23,7 @@ struct MergeScreen: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(Theme.background.ignoresSafeArea())
+        .background(StarField().ignoresSafeArea())
         .overlay(alignment: .bottom) {
             if store.isStorageOpen {
                 StorageDrawer(store: store)
@@ -99,7 +100,7 @@ private struct TopBar: View {
             HStack(spacing: 0) {
                 Button { store.isEnergyPanelOpen.toggle() } label: {
                     Chip(
-                        icon: "bolt.fill",
+                        icon: "topbar-energy",
                         tint: Theme.energy,
                         text: store.game.energy.isFull ? "가득" : "\(store.game.energy.current)",
                         dimmed: store.game.energy.current == 0
@@ -117,15 +118,11 @@ private struct TopBar: View {
             }
 
             // M3 크레딧, M4 다크 매터 (재화는 주문 작업 때 연결)
-            Chip(icon: "star.circle.fill", tint: Theme.credit, text: "0")
-            Chip(icon: "circle.hexagongrid.fill", tint: Theme.darkMatter, text: "0")
+            Chip(icon: "topbar-credit", tint: Theme.credit, text: "0")
+            Chip(icon: "topbar-darkmatter", tint: Theme.darkMatter, text: "0")
 
-            // M5 상점
-            Image(systemName: "bag.fill")
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 36)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
+            Image("btn-shop").resizable().frame(width: 36, height: 36)
+                .opacity(0.65).accessibilityLabel("상점 준비 중")
         }
         .buttonStyle(.plain)
     }
@@ -139,12 +136,17 @@ private struct Chip: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(tint)
-                .frame(width: 24, height: 24)
-                .background(.black.opacity(0.35), in: Circle())
-                .opacity(dimmed ? 0.4 : 1)
+            Group {
+                if icon == "star.fill" {
+                    Image(systemName: icon).foregroundStyle(tint)
+                        .frame(width: 30, height: 30)
+                        .background(.blue.opacity(0.45), in: Circle())
+                } else {
+                    Image(icon).resizable().frame(width: 30, height: 30)
+                }
+            }
+            .opacity(dimmed ? 0.4 : 1)
+            .accessibilityHidden(true)
             Text(text)
                 .font(.system(size: 15, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
@@ -153,12 +155,12 @@ private struct Chip: View {
                 .minimumScaleFactor(0.7)
             Spacer(minLength: 0)
         }
-        .padding(.leading, 5)
+        .padding(.leading, 1)
         .padding(.trailing, 6)
         .frame(height: 36)
         .frame(maxWidth: .infinity)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.panelEdge, lineWidth: 1))
+        .background(.black.opacity(0.4), in: Capsule())
+        .overlay(Capsule().stroke(Theme.panelEdge))
     }
 }
 
@@ -172,16 +174,16 @@ private struct BottomBar: View {
         HStack(spacing: 6) {
             // M8 창고
             Button { store.isStorageOpen.toggle() } label: {
-                VStack(spacing: 1) {
-                    Image(systemName: "archivebox.fill").font(.system(size: 18, weight: .bold))
-                    Text("\(store.game.storage.count)/\(store.game.storageCapacity)")
-                        .font(.system(size: 11, weight: .heavy, design: .rounded))
-                }
-                .foregroundStyle(.white)
-                .frame(width: 52, height: 52)
-                .pulse(store.storageBumpToken)
-                .background(isStorageHighlighted ? Theme.energy.opacity(0.45) : Theme.panel, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(isStorageHighlighted ? Theme.energy : Theme.panelEdge, lineWidth: 1.5))
+                Image("btn-storage").resizable().frame(width: 62, height: 62)
+                    .overlay {
+                        Text("\(store.game.storage.count)/\(store.game.storageCapacity)")
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white).offset(y: 15)
+                    }
+                    .pulse(store.storageBumpToken)
+                    .scaleEffect(isStorageHighlighted ? 1.1 : 1)
+                    .shadow(color: isStorageHighlighted ? Theme.energy : .clear, radius: 6)
+                    .accessibilityLabel("창고 \(store.game.storage.count)/\(store.game.storageCapacity)")
             }
             .background {
                 GeometryReader { proxy in
@@ -194,20 +196,12 @@ private struct BottomBar: View {
 
             // M9a 정리
             Button { store.sortBoard() } label: {
-                Image(systemName: "wand.and.stars")
-                    .pulse(store.sortToken)
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 52)
-                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                Image("btn-tidy").resizable().frame(width: 52, height: 52)
+                    .pulse(store.sortToken).accessibilityLabel("정리")
             }
 
-            // M10 마을 (S2는 다음 작업)
-            Image(systemName: "house.fill")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(.white.opacity(0.5))
-                .frame(width: 52, height: 52)
-                .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+            Image("btn-village").resizable().frame(width: 62, height: 62)
+                .opacity(0.65).accessibilityLabel("마을 준비 중")
         }
         .buttonStyle(.plain)
     }
@@ -224,28 +218,28 @@ private struct InfoBar: View {
                     .font(.system(size: 14, weight: .heavy, design: .rounded))
                 Text(item.merged.map { "합치면 → \($0.name)" } ?? "최고 단계예요!")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Theme.panelEdge)
             case .generator(let generator):
                 Text("\(generator.name) · Lv\(generator.level)")
                     .font(.system(size: 14, weight: .heavy, design: .rounded))
                 Text("탭하면 ⚡\(store.game.multiplier.energyCost)로 생산")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Theme.panelEdge)
             default:
                 Text("비보")
                     .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Theme.selection)
+                    .foregroundStyle(Theme.panel)
                 Text("같은 걸 두 개 겹치면 퓨전 코어가 합쳐 줘.")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(Theme.panelEdge)
             }
         }
-        .lineLimit(1)
+        .lineLimit(2)
         .minimumScaleFactor(0.8)
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.boardFrame)
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12))
+        .background(LinearGradient(colors: [.white, Color(red: 0.77, green: 0.81, blue: 0.99)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -350,4 +344,33 @@ private struct DiscoveryBanner: View {
 
 #Preview {
     MergeScreen()
+}
+
+private struct StationHeader: View {
+    let store: GameStore
+
+    var body: some View {
+        let scraps = BoardLayout.allPositions.filter { store.game.board[$0] == .scrap }.count
+        HStack(spacing: 10) {
+            Image("vivo-joy").resizable().scaledToFit().frame(width: 52, height: 52)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("오빗 7호").font(.headline.bold())
+                Text(scraps == 0 ? "고철을 모두 치웠어요!" : "고철 옆에서 합치면 칸이 열려요")
+                    .font(.caption.bold()).foregroundStyle(Theme.selection)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            Spacer(minLength: 0)
+            Image("cell-scrap").resizable().frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            Text("\(scraps)").font(.headline.monospacedDigit())
+                .contentTransition(.numericText())
+                .accessibilityLabel("남은 고철 \(scraps)개")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Theme.panel.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge))
+        .foregroundStyle(.white)
+    }
 }

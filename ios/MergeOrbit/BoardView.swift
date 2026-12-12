@@ -79,7 +79,9 @@ struct BoardView: View {
             }
             .rattle(reduced ? 0 : store.boardShakeToken)
             .padding(4)
-            .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 14))
+            .background(LinearGradient(colors: [Theme.panelEdge, Theme.boardFrame], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.selection.opacity(0.35)))
+            .shadow(color: .black.opacity(0.42), radius: 6, y: 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -161,10 +163,9 @@ private struct CellView: View {
     let hidesContent: Bool
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 6)
-                .fill((position.row + position.column).isMultiple(of: 2) ? Theme.cell : Theme.cellAlt)
-
-            if cell == .scrap { ScrapView() }
+            Image(cell == .scrap ? "cell-scrap" : "cell-empty")
+                .resizable()
+                .accessibilityHidden(true)
 
             if isMergeTarget {
                 RoundedRectangle(cornerRadius: 6)
@@ -192,7 +193,7 @@ struct CellContent: View {
                 case .empty:
                     Color.clear
                 case .scrap:
-                    ScrapView()
+                    Image("cell-scrap").resizable()
                 case .item(let item):
                     Image(item.assetName)
                         .resizable()
@@ -207,47 +208,19 @@ struct CellContent: View {
     }
 }
 
-/** 우주 고철 더미 (임시 그림) */
-private struct ScrapView: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 6).fill(Theme.scrap)
-            Image(systemName: "gearshape.2.fill")
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(.white.opacity(0.22))
-                .padding(10)
-                .rotationEffect(.degrees(-12))
-        }
-    }
-}
-
-/**
- 기본 생성기 (임시 그림: 기본 생성기 전용 아트가 아직 없어서 체인 Lv5 아이템을 틀 안에 넣음).
- 오른쪽 아래 ⚡ 표시 (화면 설계서 M7b)
- */
 private struct GeneratorView: View {
     let generator: Generator
     let side: CGFloat
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(generator.chain.tint.opacity(0.28))
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(generator.chain.tint, lineWidth: 2)
-            Image(Item(chain: generator.chain, level: 5).assetName)
-                .resizable()
-                .scaledToFit()
-                .padding(side * 0.14)
-        }
-        .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "bolt.fill")
-                .font(.system(size: side * 0.22, weight: .black))
-                .foregroundStyle(Theme.energy)
-                .shadow(color: .black.opacity(0.6), radius: 1, y: 1)
-                .padding(2)
-        }
+        Image("base-\(generator.chain.rawValue)")
+            .resizable()
+            .scaledToFit()
+            .overlay(alignment: .bottomTrailing) {
+                Image("badge-generator-bolt")
+                    .resizable()
+                    .frame(width: side * 0.36, height: side * 0.36)
+            }
         .overlay(alignment: .topLeading) {
             if generator.level > 1 {
                 Text("\(generator.level)")
