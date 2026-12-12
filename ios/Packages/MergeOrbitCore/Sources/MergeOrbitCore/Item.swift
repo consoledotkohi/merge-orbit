@@ -1,0 +1,62 @@
+/** 기본 생성기 체인 7종 (기획서 "기본 생성기") */
+public enum ItemChain: String, CaseIterable, Codable, Sendable {
+    case miner
+    case hydrofarm
+    case cometTank = "comet-tank"
+    case sporeFarm = "spore-farm"
+    case cargoDock = "cargo-dock"
+    case plasma
+    case relic
+
+    /** 체인당 최고 단계 */
+    public static let maxLevel = 8
+
+    /** 이 체인의 생성기가 처음 등장하는 챕터 */
+    public var unlockChapter: Int {
+        switch self {
+        case .miner, .hydrofarm: 1
+        case .cometTank: 2
+        case .sporeFarm: 3
+        case .cargoDock: 4
+        case .plasma: 5
+        case .relic: 6
+        }
+    }
+}
+
+/** 보드 위 아이템 (체인 + 단계 1~8) */
+public struct Item: Hashable, Codable, Sendable {
+    public let chain: ItemChain
+    public let level: Int
+
+    public init(chain: ItemChain, level: Int) {
+        precondition((1...ItemChain.maxLevel).contains(level), "아이템 단계는 1~\(ItemChain.maxLevel)")
+        self.chain = chain
+        self.level = level
+    }
+
+    public var isMaxLevel: Bool { level == ItemChain.maxLevel }
+
+    /** 합치면 나오는 아이템. 최고 단계면 nil */
+    public var merged: Item? {
+        isMaxLevel ? nil : Item(chain: chain, level: level + 1)
+    }
+}
+
+/** 기본 생성기. 같은 생성기 2개를 합치면 레벨업 */
+public struct Generator: Hashable, Codable, Sendable {
+    public static let maxLevel = 5
+
+    public let chain: ItemChain
+    public let level: Int
+
+    public init(chain: ItemChain, level: Int = 1) {
+        precondition((1...Generator.maxLevel).contains(level), "생성기 레벨은 1~\(Generator.maxLevel)")
+        self.chain = chain
+        self.level = level
+    }
+
+    public var merged: Generator? {
+        level >= Generator.maxLevel ? nil : Generator(chain: chain, level: level + 1)
+    }
+}

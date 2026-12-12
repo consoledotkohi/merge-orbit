@@ -1,0 +1,102 @@
+/** 보드 한 칸의 상태 */
+public enum Cell: Hashable, Codable, Sendable {
+    case empty
+    /** 우주 고철 더미. 바로 옆에서 합치기가 일어나면 치워진다 */
+    case scrap
+    case item(Item)
+    case generator(Generator)
+
+    /** 드래그로 옮길 수 있는 칸인지 */
+    public var isMovable: Bool {
+        switch self {
+        case .item, .generator: true
+        case .empty, .scrap: false
+        }
+    }
+}
+
+/** 7×9 보드 */
+public struct Board: Hashable, Codable, Sendable {
+    private var cells: [Cell]
+
+    public init() {
+        cells = Array(repeating: .empty, count: BoardLayout.columns * BoardLayout.rows)
+    }
+
+    public subscript(position: BoardPosition) -> Cell {
+        get { cells[Self.index(of: position)] }
+        set { cells[Self.index(of: position)] = newValue }
+    }
+
+    /** 위아래좌우로 붙어 있는 칸 */
+    public static func neighbors(of position: BoardPosition) -> [BoardPosition] {
+        [(0, -1), (-1, 0), (1, 0), (0, 1)]
+            .map { BoardPosition(column: position.column + $0.0, row: position.row + $0.1) }
+            .filter(BoardLayout.contains)
+    }
+
+    /** origin에서 가장 가까운 빈칸 (맨해튼 거리, 같으면 위쪽 행 → 왼쪽 열 우선) */
+    public func nearestEmpty(to origin: BoardPosition) -> BoardPosition? {
+        BoardLayout.allPositions
+            .filter { self[$0] == .empty }
+            .min { lhs, rhs in
+                let l = Self.distance(lhs, origin)
+                let r = Self.distance(rhs, origin)
+                if l != r { return l < r }
+                if lhs.row != rhs.row { return lhs.row < rhs.row }
+                return lhs.column < rhs.column
+            }
+    }
+
+    public var emptyCount: Int { cells.filter { $0 == .empty }.count }
+    public var scrapCount: Int { cells.filter { $0 == .scrap }.count }
+
+    /** 보드 위 아이템 개수 (생성기 제외) */
+    public func count(of item: Item) -> Int {
+        cells.filter { $0 == .item(item) }.count
+    }
+
+    private static func index(of position: BoardPosition) -> Int {
+        precondition(BoardLayout.contains(position), "보드 밖 좌표: \(position)")
+        return position.row * BoardLayout.columns + position.column
+    }
+
+    private static func distance(_ a: BoardPosition, _ b: BoardPosition) -> Int {
+        abs(a.column - b.column) + abs(a.row - b.row)
+    }
+}
+
+// MARK: - 시작 보드
+
+extension Board {
+    /**
+     1챕터 시작 보드.
+     생성기 2개(채굴기, 수경 농장)를 아래쪽 가운데에 두고, 위쪽 19칸을 고철 더미로 막는다.
+     */
+    public static func chapterOneStart() -> Board {
+        var board = Board()
+        let layout = [
+            "SSSSSSS",
+            "SSS.SSS",
+            "SS...SS",
+            "S.....S",
+            ".......",
+            ".......",
+            ".......",
+            "..M.H..",
+            ".......",
+        ]
+        for (row, line) in layout.enumerated() {
+            for (column, mark) in line.enumerated() {
+                let position = BoardPosition(column: column, row: row)
+                switch mark {
+                case "S": board[position] = .scrap
+                case "M": board[position] = .generator(Generator(chain: .miner))
+                case "H": board[position] = .generator(Generator(chain: .hydrofarm))
+                default: break
+                }
+            }
+        }
+        return board
+    }
+}
