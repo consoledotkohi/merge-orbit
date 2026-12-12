@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: merge-game-server
+
+  # 로컬 DB (Postgres.app)
+  datasource:
+    url: jdbc:postgresql://localhost:5432/mergegame
+    username: ${DB_USER:${USER}}
+    password: ${DB_PASSWORD:}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: update # TODO: Flyway
+    properties:
+      hibernate:
+        format_sql: true
+    show-sql: true
+
+server:
+  port: 8080
