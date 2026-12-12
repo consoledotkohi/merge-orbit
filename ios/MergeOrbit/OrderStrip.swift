@@ -3,6 +3,7 @@ import MergeOrbitCore
 
 struct OrderStrip: View {
     let store: GameStore
+    let height: CGFloat
     let delivered: (Delivery, CGPoint) -> Void
     @State private var replacing: SupplyOrder?
 
@@ -12,7 +13,7 @@ struct OrderStrip: View {
                 HStack(spacing: 6) {
                     ForEach(store.game.station.orders) { order in
                         card(order)
-                            .frame(width: (proxy.size.width - 12) / 3)
+                            .frame(width: (proxy.size.width - (store.game.station.orders.count > 3 ? 30 : 12)) / 3)
                             .contentShape(Rectangle())
                             .onLongPressGesture { replacing = order }
                             .accessibilityAction(named: "주문 교체") { replacing = order }
@@ -22,7 +23,7 @@ struct OrderStrip: View {
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(height: 98)
+        .frame(height: height)
         .sheet(item: $replacing) { order in
             let price = order.replacementCost(at: store.now)
             VStack(spacing: 14) {
@@ -45,15 +46,16 @@ struct OrderStrip: View {
     private func card(_ order: SupplyOrder) -> some View {
         let ready = store.game.board.count(of: order.item) > 0
         let edge = ready ? Theme.energy : order.isDaily ? Theme.credit : Theme.panelEdge
-        return VStack(spacing: 3) {
+        let icon = min(54, max(34, height - 56))
+        return VStack(spacing: height < 98 ? 1 : 3) {
             HStack(spacing: 6) {
-                GuestPortrait(name: order.guestName).frame(width: 36, height: 36)
+                GuestPortrait(name: order.guestName).frame(width: min(44, icon), height: min(44, icon))
                 Button {
                     if let position = BoardLayout.allPositions.first(where: { store.game.board[$0] == .item(order.item) }) {
                         store.tap(position)
                     }
                 } label: {
-                    ItemArt(name: order.item.assetName).frame(width: 42, height: 42)
+                    ItemArt(name: order.item.assetName).frame(width: icon, height: icon)
                         .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 9))
                         .overlay(alignment: .bottomTrailing) {
                             if ready { Image(systemName: "checkmark.circle.fill").foregroundStyle(.black, Theme.energy) }
@@ -62,12 +64,12 @@ struct OrderStrip: View {
                 .accessibilityLabel(order.item.name)
             }
             HStack(spacing: 3) {
-                Image("topbar-credit").resizable().frame(width: 15, height: 15)
+                Image("topbar-credit").resizable().frame(width: 15, height: 15).clipShape(Circle())
                 Text(String(order.credits))
                 Image(systemName: "hexagon.fill").foregroundStyle(Theme.selection)
                 Text(String(order.cores))
                 if order.isDaily {
-                    Image("topbar-darkmatter").resizable().frame(width: 14, height: 14)
+                    Image("topbar-darkmatter").resizable().frame(width: 14, height: 14).clipShape(Circle())
                     Text(String(order.darkMatter))
                 }
             }
@@ -80,7 +82,7 @@ struct OrderStrip: View {
                             delivered(result, CGPoint(x: frame.midX, y: frame.minY))
                         }
                     } label: {
-                        Text("완료").frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Text(order.isDaily ? "일일 완료" : "완료").frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Theme.energy, in: Capsule()).foregroundStyle(Theme.boardFrame)
                     }
                 } else {
@@ -89,12 +91,13 @@ struct OrderStrip: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .frame(height: 24)
+            .frame(height: height < 98 ? 20 : 26)
         }
         .lineLimit(1).minimumScaleFactor(0.7)
         .font(.system(size: 12, weight: .heavy, design: .rounded))
         .buttonStyle(.plain)
-        .padding(5)
+        .padding(.horizontal, 5)
+        .frame(height: height)
         .background(LinearGradient(colors: [edge.opacity(0.55), Theme.panel], startPoint: .top, endPoint: .bottom),
                     in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(edge, lineWidth: 2))
@@ -113,13 +116,14 @@ struct RewardFlight: View {
     let finish: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var arrived = false
+    @State private var flying = false
 
     var body: some View {
         let result = receipt.delivery
         ZStack {
             ItemArt(name: result.order.item.assetName).frame(width: 44, height: 44)
                 .opacity(arrived ? 0 : 1)
-                .position(arrived || reduced ? receipt.target : receipt.start)
+                .position(flying || reduced ? receipt.target : receipt.start)
             if arrived {
                 VStack {
                     if result.leveledUp { Text("레벨 업!") }
@@ -135,7 +139,11 @@ struct RewardFlight: View {
         }
         .allowsHitTesting(false)
         .task {
-            withAnimation(reduced ? nil : .easeOut(duration: 0.24)) { arrived = true }
+            if !reduced {
+                withAnimation(.easeOut(duration: 0.22)) { flying = true }
+                try? await Task.sleep(for: .milliseconds(220))
+            }
+            withAnimation(reduced ? nil : .spring(duration: 0.18)) { arrived = true }
             try? await Task.sleep(for: .seconds(result.leveledUp ? 1.6 : 0.9))
             finish()
         }

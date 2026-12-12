@@ -56,7 +56,7 @@ struct StationMenu: View {
                 ForEach(guests, id: \.self) { guest in
                     HStack {
                         GuestPortrait(name: guest).frame(width: 44, height: 44)
-                        Text(guest)
+                        Text(GuestPortrait(name: guest).displayName)
                     }
                 }
             case .catalog:
@@ -68,9 +68,10 @@ struct StationMenu: View {
                 ForEach(1...ItemChain.maxLevel, id: \.self) { level in
                     let item = Item(chain: chain, level: level)
                     HStack {
+                        let known = store.game.discovered.contains(item)
                         ItemArt(name: item.assetName).frame(width: 44, height: 44)
-                            .brightness(stationDiscovered(item) ? 0 : -1)
-                        Text("Lv \(level) · \(stationDiscovered(item) ? item.name : "미발견")")
+                            .brightness(known ? 0 : -1)
+                        Text("Lv \(level) · \(known ? item.name : "미발견")")
                     }
                 }
             }
@@ -84,8 +85,6 @@ struct StationMenu: View {
             }
         }
     }
-
-    private func stationDiscovered(_ item: Item) -> Bool { store.game.discovered.contains(item) }
 
     private var daily: some View {
         Text(station.dailyLimit == 0 ? "비보의 관제실을 완성하면 일일 주문이 열려요"

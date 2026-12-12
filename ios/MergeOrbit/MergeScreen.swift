@@ -176,7 +176,7 @@ private struct TopBar: View {
                     )
                     .pulse(store.energyBumpToken)
                 }
-                if EnergyMultiplier.unlocked(chapter: store.game.chapter).count > 1 {
+                if store.game.availableMultipliers.count > 1 {
                     Button { store.cycleMultiplier() } label: {
                         Text("x\(store.game.multiplier.rawValue)")
                             .font(.system(size: 13, weight: .heavy, design: .rounded))
@@ -273,8 +273,17 @@ private struct BottomBar: View {
                     .pulse(store.sortToken).accessibilityLabel("정리")
             }
 
+            let available = store.game.buildings.filter {
+                $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.cores } ?? false)
+            }.count
             Button { page = .village } label: {
                 Image("btn-village").resizable().frame(width: size, height: size).accessibilityLabel("마을")
+                    .overlay(alignment: .topTrailing) {
+                        if available > 0 {
+                            Text(String(available)).font(.caption.bold()).foregroundStyle(Theme.boardFrame)
+                                .frame(width: 20, height: 20).background(Theme.energy, in: Circle())
+                        }
+                    }
             }
         }
         .buttonStyle(.plain)
@@ -283,6 +292,27 @@ private struct BottomBar: View {
 
 private struct InfoBar: View {
     let store: GameStore
+
+    private var hint: String {
+        let game = store.game
+        if game.station.orders.contains(where: { game.board.count(of: $0.item) > 0 }) {
+            return "완료를 눌러 납품해 봐!"
+        }
+        var seen = Set<Cell>()
+        for piece in store.pieceList {
+            if !seen.insert(piece.cell).inserted, MergeGame.merge(piece.cell, piece.cell) != nil {
+                return "같은 물건을 겹쳐 봐!"
+            }
+        }
+        if game.board.emptyCount == 0 {
+            return game.storage.count < game.storageCapacity ? "창고로 물건을 옮겨 봐!" : "보드와 창고가 꽉 찼어."
+        }
+        if game.energy.current < game.multiplier.energyCost { return "에너지 칸을 눌러 봐!" }
+        if let selected = store.selected, case .generator = game.board[selected] {
+            return "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
+        }
+        return "번개 표시 생성기를 눌러 봐!"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -296,13 +326,13 @@ private struct InfoBar: View {
             case .generator(let generator):
                 Text("\(generator.name) · Lv\(generator.level)")
                     .font(.system(size: 14, weight: .heavy, design: .rounded))
-                Text("탭하면 ⚡\(store.game.multiplier.energyCost)로 생산")
+                Text(hint)
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.panelEdge)
             default:
                 HStack(spacing: 4) {
                     BiboPortrait().frame(width: 28, height: 28)
-                    Text("같은 물건을 겹쳐 봐!")
+                    Text(hint)
                         .font(.caption.bold())
                 }
             }
