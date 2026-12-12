@@ -2,7 +2,7 @@ import SwiftUI
 
 /**
  보드 위 파티클 효과. Canvas 한 장에 시간에 따라 계산해서 그린다 (상태 없음, 같은 id면 같은 모양).
- - 합치기: 섬광 → 충격파 고리 → 별 파티클(중력) → 반짝이 / 큰 합치기는 빛줄기 + 보드 전체 번쩍
+ - 합치기: 칸 섬광 → 충격파 고리 → 별 파티클(중력) → 반짝이 / 큰 합치기는 빛줄기 (보드 전체 번쩍임은 없음)
  - 고철: 타일이 네 조각으로 깨져 튀고 먼지가 퍼짐
  - 생성: 생성기 둘레에 작은 고리 + 불꽃
  - 글자: 콤보, 최고 단계가 통통 튀며 떠오름
@@ -14,7 +14,7 @@ struct EffectsLayer: View {
 
     var body: some View {
         TimelineView(.animation) { timeline in
-            Canvas { context, size in
+            Canvas { context, _ in
                 for effect in effects {
                     let elapsed = timeline.date.timeIntervalSince(effect.start)
                     guard elapsed >= 0, elapsed < effect.duration else { continue }
@@ -22,7 +22,7 @@ struct EffectsLayer: View {
                                          y: CGFloat(effect.position.row) * stride + side / 2)
                     switch effect.kind {
                     case .merge(let chain, let tier):
-                        drawMerge(&context, size: size, at: center, t: elapsed, tint: chain.tint, tier: tier, seed: effect.id)
+                        drawMerge(&context, at: center, t: elapsed, tint: chain.tint, tier: tier, seed: effect.id)
                     case .scrap:
                         drawScrap(&context, at: center, t: elapsed, seed: effect.id)
                     case .spawn(let chain):
@@ -39,17 +39,10 @@ struct EffectsLayer: View {
 
     // MARK: 합치기
 
-    private func drawMerge(_ context: inout GraphicsContext, size: CGSize, at c: CGPoint,
+    private func drawMerge(_ context: inout GraphicsContext, at c: CGPoint,
                            t: TimeInterval, tint: Color, tier: Int, seed: Int) {
         let big = tier >= ItemSpecial.bigMergeLevel
         let power = 0.8 + CGFloat(tier) * 0.12
-
-        // 보드 전체 번쩍 (큰 합치기)
-        if big, t < 0.3 {
-            var flash = context
-            flash.opacity = 0.35 * (1 - t / 0.3)
-            flash.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
-        }
 
         // 빛줄기 (큰 합치기): 천천히 도는 부채꼴
         if big, t < 1.1 {
