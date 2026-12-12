@@ -9,6 +9,7 @@ struct BoardView: View {
     /** 드래그 중 손가락 위치 (전역 좌표). 창고 버튼 강조 등에 쓴다 */
     var onDragMove: (CGPoint?) -> Void = { _ in }
 
+    @Environment(\.accessibilityReduceMotion) private var reduced
     private let spacing: CGFloat = 2.5
 
     private struct DragState: Equatable {
@@ -36,8 +37,7 @@ struct BoardView: View {
                         position: position,
                         isSelected: store.selected == position,
                         isMergeTarget: isMergeTarget(position, hovered: hovered),
-                        hidesContent: isDragSource,
-                        changeToken: store.lastChanged?.position == position ? store.lastChanged?.token : nil
+                        hidesContent: isDragSource
                     )
                     .frame(width: side, height: side)
                     .position(center(of: position, side: side))
@@ -46,13 +46,21 @@ struct BoardView: View {
                     .zIndex(isDragSource ? 1 : 0)
                 }
 
-                if let dragState {
-                    CellContent(cell: store.game.board[dragState.from])
-                        .frame(width: side * 1.1, height: side * 1.1)
-                        .shadow(color: .black.opacity(0.5), radius: 6, y: 4)
-                        .position(dragState.location)
+                ForEach(store.pieceList) { piece in
+                    let lifted = dragState?.from == piece.position
+                    let home = center(of: piece.position, side: side)
+                    MovingPiece(piece: piece, stride: side + spacing,
+                                pulse: store.squishTokens[piece.id, default: 0],
+                                shake: store.shakeTokens[piece.id, default: 0],
+                                lifted: lifted)
+                        .frame(width: side, height: side)
+                        .scaleEffect(lifted ? 1.14 : 1)
+                        .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: 6, y: 4)
+                        .position(lifted ? dragState?.location ?? home : home)
+                        .animation(lifted || reduced ? nil : .spring(duration: 0.31, bounce: 0.24),
+                                   value: lifted ? dragState?.location ?? home : home)
                         .allowsHitTesting(false)
-                        .zIndex(2)
+                        .zIndex(lifted ? 3 : 1)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -76,7 +84,16 @@ struct BoardView: View {
         DragGesture(minimumDistance: 6, coordinateSpace: .named("board"))
             .onChanged { value in
                 guard store.game.board[position].isMovable else { return }
-                if dragState == nil { store.selected = position }
+                if dragState == nil {
+                    store.selected = position
+                    Haptics.prepare()
+                    Haptics.pickup()
+                }
+                if let target = cellPosition(at: value.location, side: side),
+                   target != dragState.flatMap({ cellPosition(at: $0.location, side: side) }),
+                   isMergeTarget(target, hovered: target) {
+                    Haptics.hoverMergeTarget()
+                }
                 dragState = DragState(from: position, location: value.location)
                 onDragMove(global(value.location))
             }
@@ -87,9 +104,7 @@ struct BoardView: View {
                 }
                 guard dragState != nil else { return }
                 if let target = cellPosition(at: value.location, side: side) {
-                    withAnimation(.spring(duration: 0.25)) {
-                        store.drag(from: position, to: target)
-                    }
+                    store.drag(from: position, to: target)
                 } else {
                     onDropOutside(position, global(value.location))
                 }
@@ -138,19 +153,12 @@ private struct CellView: View {
     let isSelected: Bool
     let isMergeTarget: Bool
     let hidesContent: Bool
-    let changeToken: Int?
-
-    @State private var pop = false
-
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 6)
                 .fill((position.row + position.column).isMultiple(of: 2) ? Theme.cell : Theme.cellAlt)
 
-            if !hidesContent {
-                CellContent(cell: cell)
-                    .scaleEffect(pop ? 1.18 : 1)
-            }
+            if cell == .scrap { ScrapView() }
 
             if isMergeTarget {
                 RoundedRectangle(cornerRadius: 6)
@@ -162,11 +170,7 @@ private struct CellView: View {
             }
         }
         .contentShape(Rectangle())
-        .onChange(of: changeToken) { _, token in
-            guard token != nil else { return }
-            withAnimation(.spring(duration: 0.15)) { pop = true }
-            withAnimation(.spring(duration: 0.3).delay(0.15)) { pop = false }
-        }
+
     }
 }
 

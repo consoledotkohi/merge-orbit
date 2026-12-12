@@ -2,7 +2,48 @@ import Foundation
 import Observation
 import MergeOrbitCore
 
-/** 머지 화면 상태. 게임 규칙은 MergeOrbitCore.MergeGame이 갖고, 여기서는 화면용 상태와 저장만 맡는다 */
+/** 보드 위의 말 하나. 칸이 아니라 말에 id를 붙여서 이동, 자리 바꾸기, 정리가 미끄러지듯 움직이게 한다 */
+struct Piece: Identifiable, Equatable {
+    enum Entrance: Equatable {
+        case none
+        /** 합치기, 창고에서 꺼내기: 통통 튀며 등장 */
+        case pop
+        /** 생성기에서 포물선을 그리며 날아옴 */
+        case fly(from: BoardPosition)
+    }
+
+    let id: Int
+    var position: BoardPosition
+    let cell: Cell
+    var entrance: Entrance
+}
+
+/** 화면 효과 (파티클 등). EffectsLayer가 그린다 */
+struct BoardEffect: Identifiable {
+    enum Kind {
+        /** 합치기 폭발. tier가 높을수록 크고 화려하게 */
+        case merge(chain: ItemChain, tier: Int)
+        /** 고철 더미가 부서짐 */
+        case scrap
+        /** 생성기에서 뿅 */
+        case spawn(chain: ItemChain)
+    }
+
+    let id: Int
+    let kind: Kind
+    let position: BoardPosition
+    let start: Date
+
+    var duration: TimeInterval {
+        switch kind {
+        case .merge(_, let tier): tier >= ItemSpecial.bigMergeLevel ? 1.4 : 0.9
+        case .scrap: 0.9
+        case .spawn: 0.5
+        }
+    }
+}
+
+/** 머지 화면 상태. 게임 규칙은 MergeOrbitCore.MergeGame이 갖고, 여기서는 화면용 상태, 연출, 저장을 맡는다 */
 @MainActor
 @Observable
 final class GameStore {
@@ -11,14 +52,25 @@ final class GameStore {
     var selected: BoardPosition?
     private(set) var toast: String?
     private(set) var discoveryBanner: Item?
-    /** 합치기/생산 연출용: 마지막으로 바뀐 칸과 매번 바뀌는 토큰 */
-    private(set) var lastChanged: (position: BoardPosition, token: Int)?
     var isStorageOpen = false
     var isEnergyPanelOpen = false
 
+    // 연출 상태
+    private(set) var pieces: [Int: Piece] = [:]
+    private(set) var effects: [BoardEffect] = []
+    /** 말별 찌그러짐(생성기 탭) / 흔들림(실패) 트리거 */
+    private(set) var squishTokens: [Int: Int] = [:]
+    private(set) var shakeTokens: [Int: Int] = [:]
+    /** 큰 합치기 때 보드 전체 흔들림 */
+    private(set) var boardShakeToken = 0
+    /** 위 줄, 아래 줄 아이콘 튕김 */
+    private(set) var energyBumpToken = 0
+    private(set) var storageBumpToken = 0
+    private(set) var sortToken = 0
+
+    private var nextID = 0
     private var toastTask: Task<Void, Never>?
     private var bannerTask: Task<Void, Never>?
-    private var changeToken = 0
     private let saveURL: URL
 
     init(now: Date = .now, saveURL: URL = GameStore.defaultSaveURL) {
@@ -31,6 +83,15 @@ final class GameStore {
         } else {
             game = .newGame(now: now)
         }
+        for position in BoardLayout.allPositions where game.board[position].isMovable {
+            addPiece(at: position, entrance: .none)
+        }
+    }
+
+    var pieceList: [Piece] { pieces.values.sorted { $0.id < $1.id } }
+
+    func pieceID(at position: BoardPosition) -> Int? {
+        pieces.values.first { $0.position == position }?.id
     }
 
     // MARK: 화면에서 부르는 동작
@@ -53,35 +114,67 @@ final class GameStore {
             produce(at: position)
         case .item:
             selected = selected == position ? nil : position
+            if let id = pieceID(at: position) { bump(&squishTokens, id) }
         case .empty, .scrap:
             selected = nil
         }
     }
 
-    func drag(from: BoardPosition, to: BoardPosition) {
+    /** 반환값: 실제로 무언가 바뀌었는지 (아니면 말이 제자리로 돌아감) */
+    @discardableResult
+    func drag(from: BoardPosition, to: BoardPosition) -> Bool {
         let before = game.discovered
-        let result = game.drag(from: from, to: to)
-        switch result {
-        case .merged(let cell, let position, _):
+        let sourceID = pieceID(at: from)
+        let targetID = pieceID(at: to)
+
+        switch game.drag(from: from, to: to) {
+        case .merged(let cell, let position, let cleared):
+            removePiece(sourceID)
+            removePiece(targetID)
+            addPiece(at: position, entrance: .pop)
             selected = position
-            markChanged(position)
+
+            let (chain, level) = Self.chainAndTier(of: cell)
+            addEffect(.merge(chain: chain, tier: level), at: position)
+            for scrap in cleared { addEffect(.scrap, at: scrap) }
+            Haptics.merge(level: level)
+            if !cleared.isEmpty { Haptics.scrapBreak() }
+            if level >= ItemSpecial.bigMergeLevel { boardShakeToken += 1 }
             if case .item(let item) = cell, !before.contains(item) { showDiscovery(item) }
-        case .moved, .swapped:
+
+        case .moved:
+            if let sourceID { pieces[sourceID]?.position = to }
             if selected == from { selected = to }
+            Haptics.drop()
+
+        case .swapped:
+            if let sourceID { pieces[sourceID]?.position = to }
+            if let targetID { pieces[targetID]?.position = from }
+            if selected == from { selected = to }
+            Haptics.drop()
+
         case .none:
-            return
+            Haptics.bounceBack()
+            return false
         }
         save()
+        return true
     }
 
     func store(from position: BoardPosition) {
+        let id = pieceID(at: position)
         switch game.store(from: position) {
         case .success:
+            removePiece(id)
             if selected == position { selected = nil }
+            storageBumpToken += 1
+            Haptics.drop()
             save()
         case .storageFull:
+            Haptics.error()
             showToast("창고가 꽉 찼어요")
         case .notStorable:
+            Haptics.error()
             showToast("생성기는 창고에 넣을 수 없어요")
         case .boardFull, .invalidSlot:
             break
@@ -89,36 +182,75 @@ final class GameStore {
     }
 
     func retrieve(slot: Int) {
+        let emptyBefore = Set(BoardLayout.allPositions.filter { game.board[$0] == .empty })
         switch game.retrieve(slot: slot) {
-        case .success: save()
-        case .boardFull: showToast("보드가 꽉 찼어요")
-        default: break
+        case .success:
+            if let landed = emptyBefore.first(where: { game.board[$0] != .empty }) {
+                addPiece(at: landed, entrance: .pop)
+            }
+            storageBumpToken += 1
+            Haptics.drop()
+            save()
+        case .boardFull:
+            Haptics.error()
+            showToast("보드가 꽉 찼어요")
+        default:
+            break
         }
     }
 
     func sortBoard() {
+        // 정리 전 말 목록을 같은 아이템끼리 묶어 두고, 정리 후 자리에 다시 배정 → 말이 새 자리로 미끄러짐
+        var pool: [Cell: [Int]] = [:]
+        for piece in pieceList where piece.cell != .empty {
+            pool[piece.cell, default: []].append(piece.id)
+        }
         game.sortBoard()
+        for position in BoardLayout.allPositions {
+            let cell = game.board[position]
+            guard cell.isMovable, var ids = pool[cell], !ids.isEmpty else { continue }
+            let id = ids.removeFirst()
+            pool[cell] = ids
+            pieces[id]?.position = position
+        }
         selected = nil
+        sortToken += 1
+        Haptics.sort()
         save()
     }
 
     func cycleMultiplier() {
         game.cycleMultiplier()
+        Haptics.pickup()
         save()
+    }
+
+    func removeExpiredEffects() {
+        let now = Date.now
+        effects.removeAll { now.timeIntervalSince($0.start) > $0.duration }
     }
 
     // MARK: 내부
 
     private func produce(at position: BoardPosition) {
         let before = game.discovered
+        let generatorID = pieceID(at: position)
         switch game.tapGenerator(at: position, now: .now) {
         case .produced(let item, let target):
-            markChanged(target)
+            addPiece(at: target, entrance: .fly(from: position))
+            if let generatorID { bump(&squishTokens, generatorID) }
+            addEffect(.spawn(chain: item.chain), at: position)
+            energyBumpToken += 1
+            Haptics.produce()
             if !before.contains(item) { showDiscovery(item) }
             save()
         case .boardFull:
+            if let generatorID { bump(&shakeTokens, generatorID) }
+            Haptics.error()
             showToast("보드가 꽉 찼어요")
         case .notEnoughEnergy:
+            if let generatorID { bump(&shakeTokens, generatorID) }
+            Haptics.error()
             // 막힌 순간에 결제를 권하지 않는다 (화면 설계서 0. 공통 원칙)
             showToast("에너지가 부족해요")
         case .notAGenerator:
@@ -126,9 +258,38 @@ final class GameStore {
         }
     }
 
-    private func markChanged(_ position: BoardPosition) {
-        changeToken += 1
-        lastChanged = (position, changeToken)
+    private func removePiece(_ id: Int?) {
+        guard let id else { return }
+        pieces[id] = nil
+        squishTokens[id] = nil
+        shakeTokens[id] = nil
+    }
+
+    private func addPiece(at position: BoardPosition, entrance: Piece.Entrance) {
+        nextID += 1
+        pieces[nextID] = Piece(id: nextID, position: position, cell: game.board[position], entrance: entrance)
+    }
+
+    private func addEffect(_ kind: BoardEffect.Kind, at position: BoardPosition) {
+        nextID += 1
+        effects.append(BoardEffect(id: nextID, kind: kind, position: position, start: .now))
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            removeExpiredEffects()
+        }
+    }
+
+    private func bump(_ tokens: inout [Int: Int], _ id: Int) {
+        tokens[id, default: 0] += 1
+    }
+
+    private static func chainAndTier(of cell: Cell) -> (ItemChain, Int) {
+        switch cell {
+        case .item(let item): (item.chain, item.level)
+        // 생성기 레벨업은 고단계 아이템만큼 화려하게
+        case .generator(let generator): (generator.chain, min(ItemChain.maxLevel, generator.level + 4))
+        case .empty, .scrap: (.miner, 1)
+        }
     }
 
     private func showToast(_ message: String) {

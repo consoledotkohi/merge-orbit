@@ -104,6 +104,7 @@ private struct TopBar: View {
                         text: store.game.energy.isFull ? "가득" : "\(store.game.energy.current)",
                         dimmed: store.game.energy.current == 0
                     )
+                    .pulse(store.energyBumpToken)
                 }
                 if EnergyMultiplier.unlocked(chapter: store.game.chapter).count > 1 {
                     Button { store.cycleMultiplier() } label: {
@@ -178,6 +179,7 @@ private struct BottomBar: View {
                 }
                 .foregroundStyle(.white)
                 .frame(width: 52, height: 52)
+                .pulse(store.storageBumpToken)
                 .background(isStorageHighlighted ? Theme.energy.opacity(0.45) : Theme.panel, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(isStorageHighlighted ? Theme.energy : Theme.panelEdge, lineWidth: 1.5))
             }
@@ -191,8 +193,9 @@ private struct BottomBar: View {
             InfoBar(store: store)
 
             // M9a 정리
-            Button { withAnimation(.spring(duration: 0.35)) { store.sortBoard() } } label: {
+            Button { store.sortBoard() } label: {
                 Image(systemName: "wand.and.stars")
+                    .pulse(store.sortToken)
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 52)
