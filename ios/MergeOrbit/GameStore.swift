@@ -80,6 +80,7 @@ final class GameStore {
            let saved = try? JSONDecoder().decode(MergeGame.self, from: data) {
             game = saved
             game.regenerateEnergy(now: now)
+            game.refreshDay(now: now)
         } else {
             game = .newGame(now: now)
         }
@@ -96,13 +97,14 @@ final class GameStore {
 
     // MARK: 화면에서 부르는 동작
 
-    /** 1초마다 호출. 에너지 숫자가 바뀔 때만 game을 건드려서 보드를 매초 다시 그리지 않게 한다 */
+    /** 회복 또는 일일 주문 갱신 시에만 보드를 다시 계산한다. */
     func tick() {
         now = .now
         var energy = game.energy
         energy.regenerate(now: now)
-        if energy.current != game.energy.current {
+        if energy.current != game.energy.current || now >= game.station.nextReset {
             game.regenerateEnergy(now: now)
+            game.refreshDay(now: now)
             save()
         }
     }
@@ -197,6 +199,39 @@ final class GameStore {
         default:
             break
         }
+    }
+
+    @discardableResult
+    func deliver(orderID: Int) -> Delivery? {
+        guard let result = game.deliver(orderID: orderID, now: .now) else { return nil }
+        removePiece(pieceID(at: result.position))
+        if selected == result.position { selected = nil }
+        if result.leveledUp { energyBumpToken += 1 }
+        save()
+        Haptics.drop()
+        return result
+    }
+
+    @discardableResult
+    func replaceOrder(id: Int, maxCost: Int = 0) -> Bool {
+        guard game.replaceOrder(id: id, now: .now, maxCost: maxCost) else { return false }
+        save()
+        return true
+    }
+
+    @discardableResult
+    func expandStorage() -> Bool {
+        guard game.expandStorage() else { return false }
+        storageBumpToken += 1
+        save()
+        return true
+    }
+
+    @discardableResult
+    func build(_ building: Building) -> Bool {
+        guard game.build(building, now: .now) else { return false }
+        save()
+        return true
     }
 
     func sortBoard() {
