@@ -74,7 +74,7 @@ def yuri_head(p, cx, cy, expr="smile", s=1.0):
     def dash(x, y, w=7, tilt=0, wob=False):
         if wob:
             return f'<path d="M{x-w},{y} q{w/3:.1f},-2.4 {w*2/3:.1f},0 t{w*2/3:.1f},0 t{w*2/3:.1f},0" stroke="{D}" stroke-width="2.8" fill="none" stroke-linecap="round"/>'
-        return f'<path d="M{x-w},{y+tilt} Q{x},{y-.6} {x+w},{y-tilt}" stroke="{D}" stroke-width="3.2" fill="none" stroke-linecap="round"/>'
+        return f'<path d="M{x-w},{y+tilt} L{x+w},{y-tilt}" stroke="{D}" stroke-width="3.2" fill="none" stroke-linecap="round"/>'
     def ss(y=26, w=5, sw=2.3, col="#7A4A40", **_):
         # plain straight mouth
         return f'<path d="M{-w},{y} L{w},{y}" stroke="{col}" stroke-width="{sw}" stroke-linecap="round"/>'
@@ -83,38 +83,8 @@ def yuri_head(p, cx, cy, expr="smile", s=1.0):
         return f'<path d="M{x-w},{y+h*.4:.1f} Q{x},{y-h:.1f} {x+w},{y+h*.4:.1f}" stroke="{D}" stroke-width="{sw}" fill="none" stroke-linecap="round"/>'
     STYLE = globals().get("FACE_STYLE", "C")
     # one fixed face (flat squint eyes + short straight mouth); emotions are overlays only
-    if expr == "heart":
-        for hx in (L, Rx):
-            g += (f'<path d="M{hx},{ey+5} C{hx-9},{ey-1} {hx-6},{ey-8} {hx},{ey-3.5} C{hx+6},{ey-8} {hx+9},{ey-1} {hx},{ey+5}Z" fill="#FF6F9C"/>'
-                  f'<ellipse cx="{hx-3}" cy="{ey-2.6}" rx="1.8" ry="1.2" fill="#fff" opacity=".85"/>')
-    elif expr == "surprise":
-        g += f'<ellipse cx="{L}" cy="{ey}" rx="3.6" ry="4.6" fill="{D}"/><ellipse cx="{Rx}" cy="{ey}" rx="3.6" ry="4.6" fill="{D}"/>'
-        g += f'<circle cx="{L-1.1}" cy="{ey-1.6}" r="1.3" fill="#fff"/><circle cx="{Rx-1.1}" cy="{ey-1.6}" r="1.3" fill="#fff"/>'
-    elif expr == "fluster":
-        g += dash(L, ey, wob=True) + dash(Rx, ey, wob=True)
-    else:
-        g += dash(L, ey, w=8) + dash(Rx, ey, w=8)
+    g += dash(L, ey, w=8) + dash(Rx, ey, w=8) + ss(y=27)
     g += brow(.4, .4, -9) if expr == "surprise" else brow(.6, .6, -6)
-    if expr == "surprise":
-        g += '<ellipse cx="0" cy="27.5" rx="2.8" ry="3.4" fill="#9A4F5C"/>'
-        g += '<path d="M40,-32 L44,-39 M47,-26 L54,-29 M-40,-32 L-44,-39" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>'
-    elif expr == "fluster":
-        g += '<path d="M-6,27 q1.5,-2.6 3,0 t3,0 t3,0 t3,0" stroke="#7A4A40" stroke-width="2" fill="none" stroke-linecap="round"/>'
-        g += '<path d="M40,-14 C43,-7 46,-4 46,0 C46,4 43,6 40,6 C37,6 34,4 34,0 C34,-4 37,-7 40,-14Z" fill="#BFEAFF"/><ellipse cx="38" cy="-.5" rx="1.6" ry="2.6" fill="#fff"/>'
-    else:
-        g += '<path d="M0,27 L7,26.4" stroke="#7A4A40" stroke-width="2.4" stroke-linecap="round"/>'
-    if expr == "tears":
-        g += f'<path d="M{L-2},{ey+3} C{L-3},{ey+10} {L-1},{ey+16} {L-3},{ey+23}" stroke="#9FDCFF" stroke-width="3.6" fill="none" stroke-linecap="round" opacity=".9"/>'
-        g += f'<path d="M{Rx+2},{ey+3} C{Rx+3},{ey+10} {Rx+1},{ey+16} {Rx+3},{ey+23}" stroke="#9FDCFF" stroke-width="3.6" fill="none" stroke-linecap="round" opacity=".9"/>'
-    elif expr == "sweat":
-        g += '<path d="M40,-14 C43,-7 46,-4 46,0 C46,4 43,6 40,6 C37,6 34,4 34,0 C34,-4 37,-7 40,-14Z" fill="#BFEAFF"/><ellipse cx="38" cy="-.5" rx="1.6" ry="2.6" fill="#fff"/>'
-    elif expr == "heart":
-        g += '<path d="M44,-30 c-3,-4 -9,-1 -6,4 l6,5 6,-5 c3,-5 -3,-8 -6,-4Z" fill="#FF9AD5"/>'
-    elif expr == "think":
-        g += '<circle cx="-46" cy="-30" r="3" fill="#E8EBFF"/><circle cx="-54" cy="-40" r="4.4" fill="#E8EBFF"/><circle cx="-64" cy="-52" r="6" fill="#E8EBFF"/>'
-    elif expr == "sleepy":
-        g += '<circle cx="12" cy="21" r="4.6" fill="#DDF4FF" opacity=".75"/><circle cx="10.6" cy="19.6" r="1.3" fill="#fff"/>'
-        g += '<text x="42" y="-28" font-family="system-ui,sans-serif" font-weight="800" font-size="15" fill="#C9D1F2">Z</text><text x="54" y="-42" font-family="system-ui,sans-serif" font-weight="800" font-size="10" fill="#C9D1F2" opacity=".8">z</text>'
     # side locks framing the cheeks (bob, ends curl inward)
     g += f'<path d="M-44,-10 C-49,8 -46,26 -35,35 C-33,30 -36,22 -36,14 C-36,6 -34,0 -31,-4Z" fill="url(#{p}hair)"/>'
     g += f'<path d="M44,-10 C49,8 46,26 35,35 C33,30 36,22 36,14 C36,6 34,0 31,-4Z" fill="url(#{p}hair)"/>'
@@ -140,6 +110,22 @@ def yuri_head(p, cx, cy, expr="smile", s=1.0):
     g += '<path d="M-34,52 Q0,64 34,52" stroke="#8FD3FF" stroke-width="3" fill="none"/>'
     g += '<path d="M-28,45 Q-14,42 0,42" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" opacity=".8"/>'
     g += '<circle cx="22" cy="54" r="2.2" fill="#F0B45C"/>'
+    if expr == "surprise":
+        g += '<path d="M40,-32 L46,-45 M47,-26 L60,-31 M-40,-32 L-46,-45" stroke="#fff" stroke-width="4" stroke-linecap="round"/>'
+    elif expr == "fluster":
+        g += '<path d="M-32,19 l4,-6 m1,7 l4,-6 m46,5 l4,-6 m1,7 l4,-6" stroke="#DE6270" stroke-width="2" stroke-linecap="round"/>'
+    if expr == "tears":
+        g += f'<path d="M{L-2},{ey+3} C{L-3},{ey+10} {L-1},{ey+16} {L-3},{ey+23}" stroke="#9FDCFF" stroke-width="3.6" fill="none" stroke-linecap="round" opacity=".9"/>'
+        g += f'<path d="M{Rx+2},{ey+3} C{Rx+3},{ey+10} {Rx+1},{ey+16} {Rx+3},{ey+23}" stroke="#9FDCFF" stroke-width="3.6" fill="none" stroke-linecap="round" opacity=".9"/>'
+    elif expr == "sweat":
+        g += '<path transform="translate(5,0)" d="M40,-14 C43,-7 46,-4 46,0 C46,4 43,6 40,6 C37,6 34,4 34,0 C34,-4 37,-7 40,-14Z" fill="#BFEAFF"/><ellipse cx="43" cy="-.5" rx="1.6" ry="2.6" fill="#fff"/>'
+    elif expr == "heart":
+        g += '<path d="M51,-30 c-3,-4 -9,-1 -6,4 l6,5 6,-5 c3,-5 -3,-8 -6,-4Z" fill="#FF9AD5"/>'
+    elif expr == "think":
+        g += '<circle cx="-46" cy="-30" r="3" fill="#E8EBFF"/><circle cx="-54" cy="-40" r="4.4" fill="#E8EBFF"/><circle cx="-64" cy="-52" r="6" fill="#E8EBFF"/>'
+    elif expr == "sleepy":
+        g += '<circle cx="12" cy="21" r="4.6" fill="#DDF4FF" opacity=".75"/><circle cx="10.6" cy="19.6" r="1.3" fill="#fff"/>'
+        g += '<text x="42" y="-28" font-family="system-ui,sans-serif" font-weight="800" font-size="15" fill="#C9D1F2">Z</text><text x="54" y="-42" font-family="system-ui,sans-serif" font-weight="800" font-size="10" fill="#C9D1F2" opacity=".8">z</text>'
     return g + '</g>'
 
 def yuri_full(p):
@@ -269,7 +255,7 @@ def save(path, vb, body, w, h):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w").write(svgdoc(vb, body, w, h))
 
-YURI_EX = [("smile", "기본"), ("tears", "눈물"), ("sweat", "땀"), ("heart", "하트 눈"), ("surprise", "놀람"), ("fluster", "당황"), ("think", "생각 중"), ("sleepy", "졸림")]
+YURI_EX = [("smile", "기본"), ("tears", "눈물"), ("sweat", "땀"), ("heart", "하트"), ("surprise", "놀람"), ("fluster", "당황"), ("think", "생각 중"), ("sleepy", "졸림")]
 VIVO_EX = [("joy", "^_^ 기쁨"), ("grumpy", "-_- 투덜"), ("surprise", "O_O 놀람"), ("fluster", ">_< 당황"), ("silence", "… 침묵"), ("love", "♥")]
 
 save(os.path.join(CH, "yuri", "yuri-full.svg"), "0 0 200 260", yuri_full("yf_"), 400, 520)
