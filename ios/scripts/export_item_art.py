@@ -6,7 +6,7 @@ design/art/items/generators/*.svg → .../Items/<파일이름>.imageset
 Xcode의 SVG 렌더러는 feGaussianBlur 같은 필터를 지원하지 않아서
 headless Chrome으로 투명 배경 PNG를 뽑는다.
 
-사용법: python3 ios/scripts/export_item_art.py
+사용법: python3 ios/scripts/export_item_art.py [--board-only]
 """
 import json
 import os
@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC = os.path.join(ROOT, "design", "art", "items")
@@ -53,9 +54,48 @@ def write_imageset(name: str, svg_path: str) -> None:
         json.dump(contents, f, indent=2)
 
 
+art = Path(ROOT) / "design/art"
+parts = art / "ui/parts"
+# Crop each icon out of its preview pill. Values and badges are drawn by SwiftUI.
+crops = {
+    "topbar-credit": "2 2 34 34",
+    "topbar-darkmatter": "2 2 34 34",
+    "topbar-energy": "2 2 34 34",
+    "btn-village": "0 8 72 78",
+    "cell-scrap": "3 3 50 50",
+    "cell-empty": "3 3 50 50",
+}
+names = [*crops, "btn-storage", "btn-tidy", "btn-shop", "badge-generator-bolt"]
+
+
+def export_board():
+    for source in sorted((art / "items/generators").glob("base-*.svg")):
+        write_imageset(source.stem, str(source))
+    export_ui()
+
+
+def export_ui():
+    write_imageset("vivo-joy", str(art / "characters/vivo/vivo-face-joy.svg"))
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in names:
+            svg = (parts / (name + ".svg")).read_text()
+            if name != "btn-tidy":
+                svg = re.sub(r"<text\b.*?</text>", "", svg, flags=re.S)
+            if name in ("btn-village", "btn-shop"):
+                svg = re.sub(r'<circle [^>]*fill="#FF5F7A"[^>]*/>', "", svg)
+            if name in crops:
+                svg = re.sub(r'viewBox="[^"]+"', f'viewBox="{crops[name]}"', svg, count=1)
+            file = Path(tmp) / (name + ".svg")
+            file.write_text(svg)
+            write_imageset(name, str(file))
+
+
 def main() -> None:
     if not os.path.exists(CHROME):
         sys.exit("Google Chrome이 필요합니다: " + CHROME)
+    if sys.argv[1:] == ["--board-only"]:
+        export_board()
+        return
     shutil.rmtree(DST, ignore_errors=True)
     os.makedirs(DST)
     with open(os.path.join(DST, "Contents.json"), "w") as f:
@@ -79,6 +119,7 @@ def main() -> None:
             write_imageset(name, os.path.join(chain_dir, file))
             count += 1
             print(f"  {name}")
+    export_ui()
     print(f"{count}개 내보냄 → {os.path.relpath(DST, ROOT)}")
 
 
