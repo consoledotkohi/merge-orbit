@@ -1,0 +1,6 @@
+# XcodeGen으로 생성 (project.yml이 원본)
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
