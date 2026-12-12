@@ -21,10 +21,10 @@ struct MovingPiece: View {
                 switch piece.entrance {
                 case .none: arrived = true
                 case .pop:
-                    withAnimation(.spring(duration: 0.38, bounce: 0.49)) { arrived = true }
+                    withAnimation(.spring(duration: 0.23, bounce: 0.36)) { arrived = true }
                 case .fly:
-                    withAnimation(.easeOut(duration: 0.32)) { arrived = true }
-                    try? await Task.sleep(for: .milliseconds(320))
+                    withAnimation(.easeOut(duration: 0.21)) { arrived = true }
+                    try? await Task.sleep(for: .milliseconds(210))
                     if !Task.isCancelled { Haptics.land() }
                 }
             }

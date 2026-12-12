@@ -9,7 +9,7 @@ struct EffectsLayer: View {
         TimelineView(.animation) { timeline in
             Canvas { context, _ in
                 for effect in effects {
-                    let t = CGFloat(timeline.date.timeIntervalSince(effect.start) / effect.duration)
+                    let t = CGFloat(timeline.date.timeIntervalSince(effect.start) / (effect.duration * 0.45))
                     guard t >= 0, t < 1 else { continue }
                     var local = context
                     local.translateBy(x: CGFloat(effect.position.column) * stride + side / 2,

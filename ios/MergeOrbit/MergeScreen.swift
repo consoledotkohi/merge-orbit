@@ -1,26 +1,45 @@
 import SwiftUI
 import MergeOrbitCore
 
-/** S1 머지 화면: 위 줄 → (주문 줄: 다음 작업) → 보드 → 아래 줄 */
+/** S1 머지 화면: 위 줄 → 주문 줄 → 보드 → 아래 줄 */
 struct MergeScreen: View {
     @State private var store = GameStore()
+    @State private var boardFrame = CGRect.zero
+    @State private var receipts: [Receipt] = []
+    @State private var page: StationPage?
     @State private var storageFrame: CGRect = .zero
     @State private var drawerFrame: CGRect = .zero
     @State private var dragLocation: CGPoint?
 
     var body: some View {
-        VStack(spacing: 6) {
-            TopBar(store: store)
-            StationHeader(store: store)
+        VStack(spacing: 4) {
+            TopBar(page: $page, store: store)
+            if store.game.station.orders.isEmpty {
+                StationHeader(store: store)
+            } else {
+                OrderStrip(store: store) { delivery, target in
+                    let start = BoardView.center(of: delivery.position, in: boardFrame)
+                    receipts.append(Receipt(delivery: delivery, start: start, target: target))
+                }
+            }
             BoardView(
                 store: store,
+                boardFrame: $boardFrame,
                 onDropOutside: { position, point in
                     if isOverStorage(point) { store.store(from: position) }
                 },
                 onDragMove: { dragLocation = $0 }
             )
-            BottomBar(store: store, isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
+            BottomBar(page: $page, store: store, isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
         }
+        .overlay {
+            ForEach(receipts) { receipt in
+                RewardFlight(receipt: receipt) {
+                    receipts.removeAll { $0.id == receipt.id }
+                }
+            }
+        }
+        .coordinateSpace(name: "station")
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .background(StarField().ignoresSafeArea())
@@ -69,6 +88,9 @@ struct MergeScreen: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+        .sheet(item: $page) { destination in
+            StationMenu(store: store, root: destination)
+        }
         .preferredColorScheme(.dark)
     }
 
@@ -89,12 +111,19 @@ struct StorageFrameKey: PreferenceKey {
 // MARK: - 위 줄 (M1~M5)
 
 private struct TopBar: View {
+    @Binding var page: StationPage?
     let store: GameStore
 
     var body: some View {
         HStack(spacing: 5) {
-            // M1 레벨 칸 (레벨/경험치 시스템은 다음 작업)
-            Chip(icon: "star.fill", tint: Theme.selection, text: "1")
+            Button { page = .profile } label: {
+                Chip(icon: "star.fill", tint: Theme.selection, text: String(store.game.station.level))
+                    .overlay(alignment: .bottom) {
+                        ProgressView(value: Double(store.game.station.experience),
+                                     total: Double(store.game.station.experiencePerLevel))
+                            .tint(Theme.selection).padding(.horizontal, 12)
+                    }
+            }
 
             // M2 에너지 칸 + M2a 배수 토글
             HStack(spacing: 0) {
@@ -102,7 +131,7 @@ private struct TopBar: View {
                     Chip(
                         icon: "topbar-energy",
                         tint: Theme.energy,
-                        text: store.game.energy.isFull ? "가득" : "\(store.game.energy.current)",
+                        text: "\(store.game.energy.current)",
                         dimmed: store.game.energy.current == 0
                     )
                     .pulse(store.energyBumpToken)
@@ -117,12 +146,14 @@ private struct TopBar: View {
                 }
             }
 
-            // M3 크레딧, M4 다크 매터 (재화는 주문 작업 때 연결)
-            Chip(icon: "topbar-credit", tint: Theme.credit, text: "0")
-            Chip(icon: "topbar-darkmatter", tint: Theme.darkMatter, text: "0")
-
-            Image("btn-shop").resizable().frame(width: 36, height: 36)
-                .opacity(0.65).accessibilityLabel("상점 준비 중")
+            Chip(icon: "topbar-credit", tint: Theme.credit, text: String(store.game.station.credits))
+                .pulse(store.game.station.credits)
+            Button { page = .matter } label: {
+                Chip(icon: "topbar-darkmatter", tint: Theme.darkMatter, text: String(store.game.station.darkMatter))
+            }
+            Button { page = .shop } label: {
+                Image("btn-shop").resizable().frame(width: 36, height: 36).accessibilityLabel("상점")
+            }
         }
         .buttonStyle(.plain)
     }
@@ -145,7 +176,7 @@ private struct Chip: View {
                     Image(icon).resizable().frame(width: 30, height: 30)
                 }
             }
-            .opacity(dimmed ? 0.4 : 1)
+            .clipShape(Circle()).opacity(dimmed ? 0.4 : 1)
             .accessibilityHidden(true)
             Text(text)
                 .font(.system(size: 15, weight: .heavy, design: .rounded))
@@ -167,6 +198,7 @@ private struct Chip: View {
 // MARK: - 아래 줄 (M8~M10)
 
 private struct BottomBar: View {
+    @Binding var page: StationPage?
     let store: GameStore
     let isStorageHighlighted: Bool
 
@@ -192,7 +224,7 @@ private struct BottomBar: View {
             }
 
             // M9 정보 바
-            InfoBar(store: store)
+            Button { page = .catalog } label: { InfoBar(store: store) }
 
             // M9a 정리
             Button { store.sortBoard() } label: {
@@ -200,8 +232,9 @@ private struct BottomBar: View {
                     .pulse(store.sortToken).accessibilityLabel("정리")
             }
 
-            Image("btn-village").resizable().frame(width: 62, height: 62)
-                .opacity(0.65).accessibilityLabel("마을 준비 중")
+            Button { page = .village } label: {
+                Image("btn-village").resizable().frame(width: 62, height: 62).accessibilityLabel("마을")
+            }
         }
         .buttonStyle(.plain)
     }
@@ -226,12 +259,11 @@ private struct InfoBar: View {
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.panelEdge)
             default:
-                Text("비보")
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Theme.panel)
-                Text("같은 걸 두 개 겹치면 퓨전 코어가 합쳐 줘.")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.panelEdge)
+                HStack(spacing: 4) {
+                    BiboPortrait().frame(width: 28, height: 28)
+                    Text("같은 물건을 겹쳐 봐!")
+                        .font(.caption.bold())
+                }
             }
         }
         .lineLimit(2)
@@ -249,22 +281,22 @@ private struct StorageDrawer: View {
     let store: GameStore
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(0..<store.game.storageCapacity, id: \.self) { slot in
-                Button { store.retrieve(slot: slot) } label: {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8).fill(Theme.cell)
-                        if slot < store.game.storage.count {
-                            Image(store.game.storage[slot].assetName)
-                                .resizable()
-                                .scaledToFit()
-                                .padding(4)
+        VStack {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5)) {
+                ForEach(0..<store.game.storageCapacity, id: \.self) { slot in
+                    Button { store.retrieve(slot: slot) } label: {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 8).fill(Theme.cell)
+                            if slot < store.game.storage.count {
+                                ItemArt(name: store.game.storage[slot].assetName)
+                            }
                         }
+                        .frame(width: 52, height: 52)
                     }
-                    .frame(width: 52, height: 52)
+                    .disabled(slot >= store.game.storage.count)
                 }
-                .disabled(slot >= store.game.storage.count)
             }
+            StorageExpansion(store: store)
         }
         .buttonStyle(.plain)
         .padding(8)
@@ -328,7 +360,7 @@ private struct DiscoveryBanner: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(item.assetName).resizable().scaledToFit().frame(width: 34, height: 34)
+            ItemArt(name: item.assetName).frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 0) {
                 Text("도감에 추가!").font(.system(size: 12, weight: .heavy, design: .rounded)).foregroundStyle(Theme.credit)
                 Text(item.name).font(.system(size: 15, weight: .heavy, design: .rounded)).foregroundStyle(.white)
@@ -352,7 +384,7 @@ private struct StationHeader: View {
     var body: some View {
         let scraps = BoardLayout.allPositions.filter { store.game.board[$0] == .scrap }.count
         HStack(spacing: 10) {
-            Image("vivo-joy").resizable().scaledToFit().frame(width: 52, height: 52)
+            BiboPortrait().frame(width: 44, height: 44)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text("오빗 7호").font(.headline.bold())
@@ -372,5 +404,31 @@ private struct StationHeader: View {
         .background(Theme.panel.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge))
         .foregroundStyle(.white)
+    }
+}
+
+
+struct StorageExpansion: View {
+    let store: GameStore
+
+    var body: some View {
+        if let price = store.game.storageExpansionPrice {
+            let credits = price.currency == .credits
+            let balance = credits ? store.game.station.credits : store.game.station.darkMatter
+            Button {
+                store.expandStorage()
+            } label: {
+                HStack {
+                    Image(credits ? "topbar-credit" : "topbar-darkmatter").resizable().frame(width: 24, height: 24)
+                    Text("한 칸 확장 · \(price.amount) \(credits ? "크레딧" : "다크 매터")")
+                    Text("보유 \(balance)").foregroundStyle(.secondary)
+                }
+                .font(.caption.bold()).frame(height: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!store.game.canExpandStorage)
+        } else {
+            Text("최대 용량").font(.caption.bold())
+        }
     }
 }

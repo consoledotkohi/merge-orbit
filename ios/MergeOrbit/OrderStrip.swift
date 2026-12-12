@@ -1,0 +1,143 @@
+import SwiftUI
+import MergeOrbitCore
+
+struct OrderStrip: View {
+    let store: GameStore
+    let delivered: (Delivery, CGPoint) -> Void
+    @State private var replacing: SupplyOrder?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    ForEach(store.game.station.orders) { order in
+                        card(order)
+                            .frame(width: (proxy.size.width - 12) / 3)
+                            .contentShape(Rectangle())
+                            .onLongPressGesture { replacing = order }
+                            .accessibilityAction(named: "주문 교체") { replacing = order }
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(height: 98)
+        .sheet(item: $replacing) { order in
+            let price = order.replacementCost(at: store.now)
+            VStack(spacing: 14) {
+                Text("\(order.guestName) · \(order.item.name)").font(.headline)
+                Text("보유 \(store.game.station.credits) 크레딧")
+                if price > 0 {
+                    Text("무료 교체까지 \(Int(ceil(order.freeReplacementAt.timeIntervalSince(store.now))))초")
+                }
+                Button(price == 0 ? "무료 교체" : "\(price) 크레딧으로 교체") {
+                    if store.replaceOrder(id: order.id, maxCost: price) { replacing = nil }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(price > store.game.station.credits)
+                Button("취소") { replacing = nil }
+            }
+            .presentationDetents([.height(260)])
+        }
+    }
+
+    private func card(_ order: SupplyOrder) -> some View {
+        let ready = store.game.board.count(of: order.item) > 0
+        let edge = ready ? Theme.energy : order.isDaily ? Theme.credit : Theme.panelEdge
+        return VStack(spacing: 3) {
+            HStack(spacing: 6) {
+                GuestPortrait(name: order.guestName).frame(width: 36, height: 36)
+                Button {
+                    if let position = BoardLayout.allPositions.first(where: { store.game.board[$0] == .item(order.item) }) {
+                        store.tap(position)
+                    }
+                } label: {
+                    ItemArt(name: order.item.assetName).frame(width: 42, height: 42)
+                        .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(alignment: .bottomTrailing) {
+                            if ready { Image(systemName: "checkmark.circle.fill").foregroundStyle(.black, Theme.energy) }
+                        }
+                }
+                .accessibilityLabel(order.item.name)
+            }
+            HStack(spacing: 3) {
+                Image("topbar-credit").resizable().frame(width: 15, height: 15)
+                Text(String(order.credits))
+                Image(systemName: "hexagon.fill").foregroundStyle(Theme.selection)
+                Text(String(order.cores))
+                if order.isDaily {
+                    Image("topbar-darkmatter").resizable().frame(width: 14, height: 14)
+                    Text(String(order.darkMatter))
+                }
+            }
+            .frame(height: 16)
+            GeometryReader { geo in
+                if ready {
+                    Button {
+                        let frame = geo.frame(in: .named("station"))
+                        if let result = store.deliver(orderID: order.id) {
+                            delivered(result, CGPoint(x: frame.midX, y: frame.minY))
+                        }
+                    } label: {
+                        Text("완료").frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Theme.energy, in: Capsule()).foregroundStyle(Theme.boardFrame)
+                    }
+                } else {
+                    Text(order.isDaily ? "일일 · \(order.item.name)" : order.item.name)
+                        .foregroundStyle(order.isDaily ? Theme.credit : Theme.selection)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(height: 24)
+        }
+        .lineLimit(1).minimumScaleFactor(0.7)
+        .font(.system(size: 12, weight: .heavy, design: .rounded))
+        .buttonStyle(.plain)
+        .padding(5)
+        .background(LinearGradient(colors: [edge.opacity(0.55), Theme.panel], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(edge, lineWidth: 2))
+    }
+}
+
+struct Receipt: Identifiable {
+    let delivery: Delivery
+    let start: CGPoint
+    let target: CGPoint
+    var id: Int { delivery.order.id }
+}
+
+struct RewardFlight: View {
+    let receipt: Receipt
+    let finish: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var arrived = false
+
+    var body: some View {
+        let result = receipt.delivery
+        ZStack {
+            ItemArt(name: result.order.item.assetName).frame(width: 44, height: 44)
+                .opacity(arrived ? 0 : 1)
+                .position(arrived || reduced ? receipt.target : receipt.start)
+            if arrived {
+                VStack {
+                    if result.leveledUp { Text("레벨 업!") }
+                    Text("+\(result.credits) 크레딧")
+                    Text("+\(result.order.cores) 코어")
+                    if result.darkMatter > 0 { Text("+\(result.darkMatter) 다크 매터") }
+                }
+                .font(.caption.bold()).foregroundStyle(Theme.credit)
+                .padding(8).background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 10))
+                .position(receipt.target)
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .allowsHitTesting(false)
+        .task {
+            withAnimation(reduced ? nil : .easeOut(duration: 0.24)) { arrived = true }
+            try? await Task.sleep(for: .seconds(result.leveledUp ? 1.6 : 0.9))
+            finish()
+        }
+    }
+}
