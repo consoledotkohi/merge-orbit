@@ -29,7 +29,7 @@ def yuri_defs(p):
             lin(p, "hairS", [(0, "#A97660"), (1, "#6E4636")]) +
             rad(p, "lens", [(0, "#FFFFFF"), (.45, "#BFEAFF"), (1, "#4F9BD8")], cx=".35", cy=".3", r=".8") +
             lin(p, "rim", [(0, "#F2F5FF"), (.5, "#B9C3E8"), (1, "#6E79AA")], horiz=False) +
-            rad(p, "iris", [(0, "#8A6CC0"), (.6, "#4A3768"), (1, "#2A1F3E")], cx=".5", cy=".75", r=".8") +
+            rad(p, "iris", [(0, "#6E5068"), (.7, "#3A2833"), (1, "#2A1E26")], cx=".5", cy=".35", r=".8") +
             lin(p, "suit", [(0, "#FFC9B6"), (.4, "#FFA48A"), (1, "#D9725C")]) +
             lin(p, "suitD", [(0, "#F08E76"), (1, "#C4604C")]) +
             lin(p, "scarf", [(0, "#B39CFF"), (.5, "#8A6CFF"), (1, "#5E44C2")], horiz=False) +
@@ -38,83 +38,108 @@ def yuri_defs(p):
             lin(p, "metal", [(0, "#8E99C9"), (.3, "#F2F5FF"), (1, "#5F6A9B")]) +
             lin(p, "boot", [(0, "#8A7FB0"), (1, "#4A4068")], horiz=False))
 
-def eye_open(p, x, y, rx=8.5, ry=11, look=(0, 0), sparkle_eye=False, watery=False):
+def eye_open(p, x, y, rx=10, ry=12, look=(0, 0), sparkle_eye=False, watery=False):
+    # simple round dark eyes: scaled from the old size args
+    rx, ry = rx * .62, ry * .7
     lx, ly = look
-    s = f'<ellipse cx="{x}" cy="{y}" rx="{rx}" ry="{ry}" fill="url(#{p}iris)"/>'
-    s += f'<ellipse cx="{x+lx}" cy="{y+ry*.35+ly:.1f}" rx="{rx*.55:.1f}" ry="{ry*.35:.1f}" fill="#B49AE6" opacity=".55"/>'
+    s = f'<ellipse cx="{x}" cy="{y}" rx="{rx:.1f}" ry="{ry:.1f}" fill="url(#{p}iris)"/>'
+    s += f'<ellipse cx="{x+lx*.5:.1f}" cy="{y+ry*.5+ly*.5:.1f}" rx="{rx*.55:.1f}" ry="{ry*.25:.1f}" fill="#8A6A7E" opacity=".45"/>'
     if sparkle_eye:
-        s += f'<polygon points="{star5_pts(x-rx*.25+lx, y-ry*.3+ly, rx*.62, rx*.26)}" fill="#fff"/>'
+        s += f'<polygon points="{star5_pts(x-rx*.15+lx*.4, y-ry*.2+ly*.4, rx*.7, rx*.3)}" fill="#fff"/>'
     else:
-        s += f'<circle cx="{x-rx*.3+lx:.1f}" cy="{y-ry*.35+ly:.1f}" r="{rx*.42:.1f}" fill="#fff"/>'
-    s += f'<circle cx="{x+rx*.38+lx:.1f}" cy="{y+ry*.25+ly:.1f}" r="{rx*.18:.1f}" fill="#fff" opacity=".9"/>'
+        s += f'<circle cx="{x-rx*.28+lx*.4:.1f}" cy="{y-ry*.32+ly*.4:.1f}" r="{rx*.42:.1f}" fill="#fff"/>'
+        s += f'<circle cx="{x+rx*.35+lx*.4:.1f}" cy="{y+ry*.28+ly*.4:.1f}" r="{rx*.18:.1f}" fill="#fff" opacity=".9"/>'
     if watery:
-        s += f'<path d="M{x-rx},{y+ry*.3:.1f} Q{x},{y+ry*1.25:.1f} {x+rx},{y+ry*.3:.1f}" fill="#8FD3FF" opacity=".75"/>'
-        s += f'<circle cx="{x+rx*.1:.1f}" cy="{y-ry*.05:.1f}" r="{rx*.22:.1f}" fill="#fff"/>'
-    s += f'<path d="M{x-rx-1.2},{y-ry*.55:.1f} Q{x},{y-ry-3:.1f} {x+rx+1.2},{y-ry*.55:.1f}" stroke="#3A2A3A" stroke-width="2.4" fill="none" stroke-linecap="round"/>'
+        s += f'<path d="M{x-rx:.1f},{y+ry*.2:.1f} Q{x},{y+ry*1.3:.1f} {x+rx:.1f},{y+ry*.2:.1f}" fill="#9FDCFF" opacity=".75"/>'
     return s
 
 def yuri_head(p, cx, cy, expr="smile", s=1.0):
     g = f'<g transform="translate({cx} {cy}) scale({s})">'
-    # hair back
-    g += f'<path d="M-50,0 C-54,-50 54,-50 50,0 C51,12 47,22 42,26 L-42,26 C-47,22 -51,12 -50,0Z" fill="url(#{p}hairS)"/>'
-    g += '<path d="M44,24 Q58,30 62,20 Q54,22 49,12Z M-44,24 Q-58,30 -62,20 Q-54,22 -49,12Z" fill="#8B5E4A"/>'
-    # ears + face
-    g += f'<circle cx="-41" cy="10" r="7" fill="url(#{p}skin)"/><circle cx="41" cy="10" r="7" fill="#F2BBA2"/>'
-    g += f'<ellipse cx="0" cy="6" rx="42" ry="38" fill="url(#{p}skin)"/>'
-    g += '<path d="M30,34 Q40,22 41,6" stroke="#E6A68C" stroke-width="2" fill="none" opacity=".5" stroke-linecap="round"/>'
-    # blush + oil smudge
-    bl = .8 if expr in ("fluster", "moved") else .45
-    g += f'<ellipse cx="-27" cy="20" rx="7" ry="4" fill="#FF8FA8" opacity="{bl}" filter="url(#{p}soft)"/><ellipse cx="27" cy="20" rx="7" ry="4" fill="#FF8FA8" opacity="{bl}" filter="url(#{p}soft)"/>'
-    g += '<path d="M18,25 q4,-2.4 8,0.6" stroke="#6E5E70" stroke-width="3" fill="none" stroke-linecap="round" opacity=".5"/><circle cx="30" cy="31.6" r="1.1" fill="#6E5E70" opacity=".4"/>'
-    # eyes / brows / mouth by expression
-    L, Rx, ey = -17, 17, 10
-    brow = lambda d1, d2, y=-8: (f'<path d="M{L-7},{y+d1} L{L+6},{y-d1}" stroke="#7A5040" stroke-width="2.2" stroke-linecap="round"/>'
-                                 f'<path d="M{Rx-6},{y-d2} L{Rx+7},{y+d2}" stroke="#7A5040" stroke-width="2.2" stroke-linecap="round"/>')
-    if expr == "smile":
-        g += eye_open(p, L, ey) + eye_open(p, Rx, ey) + brow(1, 1)
-        g += '<path d="M-7,24 Q0,33 7,24 Z" fill="#C2506A"/><path d="M-4,28 Q0,31 4,28" fill="#FF9AA8"/>'
-    elif expr == "eager":
-        g += eye_open(p, L, ey, sparkle_eye=True) + eye_open(p, Rx, ey, sparkle_eye=True) + brow(-3, -3, -9)
-        g += '<path d="M-10,22 Q0,36 10,22 Z" fill="#C2506A"/><path d="M-9,22.4 L9,22.4 L8,25 L-8,25Z" fill="#fff"/><path d="M-5,30 Q0,33 5,30" fill="#FF9AA8"/>'
-        g += sparkle(52, -30, 6) + sparkle(-54, -20, 4, .8)
+    g += '<circle cx="0" cy="-4" r="56" fill="#8FD3FF" opacity=".08"/>'
+    # hair back: rounded bob
+    g += f'<path d="M-46,-4 C-50,-50 50,-50 46,-4 C48,14 46,28 38,35 Q31,38 28,30 L-28,30 Q-31,38 -38,35 C-46,28 -48,14 -46,-4Z" fill="url(#{p}hairS)"/>'
+    # face: mandu shape, narrows softly to a small chin
+    g += f'<circle cx="-39" cy="8" r="6.4" fill="url(#{p}skin)"/><circle cx="39" cy="8" r="6.4" fill="#F2BBA2"/>'
+    g += f'<path d="M-40,2 C-40,-28 40,-28 40,2 C40,24 22,40 0,40 C-22,40 -40,24 -40,2Z" fill="url(#{p}skin)"/>'
+    g += '<path d="M26,32 Q37,22 39,6" stroke="#EDB29A" stroke-width="2" fill="none" opacity=".45" stroke-linecap="round"/>'
+    # soft blush + tiny oil dot
+    bl = .6 if expr in ("fluster", "moved") else .45
+    g += f'<ellipse cx="-24" cy="20" rx="7.5" ry="4.2" fill="#FF9FB4" opacity="{bl}" filter="url(#{p}soft)"/><ellipse cx="24" cy="20" rx="7.5" ry="4.2" fill="#FF9FB4" opacity="{bl}" filter="url(#{p}soft)"/>'
+    g += '<circle cx="29" cy="25" r="1.3" fill="#7A6A7A" opacity=".4"/>'
+    L, Rx, ey = -19, 19, 9
+    def brow(a1, a2, y=-7):
+        return (f'<path d="M{L-5},{y+a1} Q{L},{y-1.6} {L+5},{y-a1}" stroke="#8B5E4A" stroke-width="1.7" fill="none" stroke-linecap="round"/>'
+                f'<path d="M{Rx-5},{y-a2} Q{Rx},{y-1.6} {Rx+5},{y+a2}" stroke="#8B5E4A" stroke-width="1.7" fill="none" stroke-linecap="round"/>')
+    D = "#3A2833"
+    def dash(x, y, w=7, tilt=0, wob=False):
+        if wob:
+            return f'<path d="M{x-w},{y} q{w/3:.1f},-2.4 {w*2/3:.1f},0 t{w*2/3:.1f},0 t{w*2/3:.1f},0" stroke="{D}" stroke-width="2.8" fill="none" stroke-linecap="round"/>'
+        return f'<path d="M{x-w},{y+tilt} Q{x},{y-.6} {x+w},{y-tilt}" stroke="{D}" stroke-width="3.2" fill="none" stroke-linecap="round"/>'
+    def ss(y=26, w=5, sw=2.3, col="#7A4A40", **_):
+        # plain straight mouth
+        return f'<path d="M{-w},{y} L{w},{y}" stroke="{col}" stroke-width="{sw}" stroke-linecap="round"/>'
+    def arc(x, y, w=7.5, h=5.5, sw=3):
+        # smiling squint eye (∩)
+        return f'<path d="M{x-w},{y+h*.4:.1f} Q{x},{y-h:.1f} {x+w},{y+h*.4:.1f}" stroke="{D}" stroke-width="{sw}" fill="none" stroke-linecap="round"/>'
+    STYLE = globals().get("FACE_STYLE", "C")
+    # one fixed face (flat squint eyes + short straight mouth); emotions are overlays only
+    if expr == "heart":
+        for hx in (L, Rx):
+            g += (f'<path d="M{hx},{ey+5} C{hx-9},{ey-1} {hx-6},{ey-8} {hx},{ey-3.5} C{hx+6},{ey-8} {hx+9},{ey-1} {hx},{ey+5}Z" fill="#FF6F9C"/>'
+                  f'<ellipse cx="{hx-3}" cy="{ey-2.6}" rx="1.8" ry="1.2" fill="#fff" opacity=".85"/>')
     elif expr == "surprise":
-        g += eye_open(p, L, ey, 9.5, 12.5) + eye_open(p, Rx, ey, 9.5, 12.5)
-        g += '<path d="M-24,-14 Q-16,-20 -9,-15 M9,-15 Q16,-20 24,-14" stroke="#7A5040" stroke-width="2.2" fill="none" stroke-linecap="round"/>'
-        g += '<ellipse cx="0" cy="28" rx="4.5" ry="5.5" fill="#C2506A"/><ellipse cx="0" cy="30" rx="2.6" ry="2.4" fill="#FF9AA8"/>'
-        g += '<path d="M44,-34 L48,-42 M52,-28 L60,-32 M-44,-34 L-48,-42" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>'
+        g += f'<ellipse cx="{L}" cy="{ey}" rx="3.6" ry="4.6" fill="{D}"/><ellipse cx="{Rx}" cy="{ey}" rx="3.6" ry="4.6" fill="{D}"/>'
+        g += f'<circle cx="{L-1.1}" cy="{ey-1.6}" r="1.3" fill="#fff"/><circle cx="{Rx-1.1}" cy="{ey-1.6}" r="1.3" fill="#fff"/>'
     elif expr == "fluster":
-        g += eye_open(p, L, ey, 8, 10, look=(1.5, 0)) + eye_open(p, Rx, ey, 8, 10, look=(1.5, 0))
-        g += '<path d="M-23,-10 Q-17,-6 -9,-9 M9,-9 Q17,-6 23,-10" stroke="#7A5040" stroke-width="2.2" fill="none" stroke-linecap="round"/>'
-        g += '<path d="M-9,27 q3,-3 6,0 t6,0 t6,0" stroke="#A8405C" stroke-width="2.2" fill="none" stroke-linecap="round"/>'
-        g += '<path d="M46,-14 C50,-6 54,-2 54,3 C54,8 50,10 46,10 C42,10 38,8 38,3 C38,-2 42,-6 46,-14Z" fill="#BFEAFF"/><ellipse cx="43" cy="2" rx="2" ry="3" fill="#fff"/>'
-        g += '<path d="M-36,-2 L-44,-6 M-36,4 L-46,4" stroke="#8FD3FF" stroke-width="2" stroke-linecap="round" opacity=".8"/>'
-    elif expr == "moved":
-        g += eye_open(p, L, ey, 9.5, 12, watery=True) + eye_open(p, Rx, ey, 9.5, 12, watery=True)
-        g += '<path d="M-23,-10 Q-17,-15 -9,-12 M9,-12 Q17,-15 23,-10" stroke="#7A5040" stroke-width="2.2" fill="none" stroke-linecap="round"/>'
-        g += '<path d="M-7,26 Q-3,23 0,26 Q3,23 7,26 Q4,31 0,30 Q-4,31 -7,26Z" fill="#C2506A"/>'
-        g += '<path d="M-22,18 C-21,23 -20,26 -22,29 C-24,26 -23,23 -22,18Z" fill="#8FD3FF"/><path d="M22,18 C23,23 24,26 22,29 C20,26 21,23 22,18Z" fill="#8FD3FF"/>'
+        g += dash(L, ey, wob=True) + dash(Rx, ey, wob=True)
+    else:
+        g += dash(L, ey, w=8) + dash(Rx, ey, w=8)
+    g += brow(.4, .4, -9) if expr == "surprise" else brow(.6, .6, -6)
+    if expr == "surprise":
+        g += '<ellipse cx="0" cy="27.5" rx="2.8" ry="3.4" fill="#9A4F5C"/>'
+        g += '<path d="M40,-32 L44,-39 M47,-26 L54,-29 M-40,-32 L-44,-39" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>'
+    elif expr == "fluster":
+        g += '<path d="M-6,27 q1.5,-2.6 3,0 t3,0 t3,0 t3,0" stroke="#7A4A40" stroke-width="2" fill="none" stroke-linecap="round"/>'
+        g += '<path d="M40,-14 C43,-7 46,-4 46,0 C46,4 43,6 40,6 C37,6 34,4 34,0 C34,-4 37,-7 40,-14Z" fill="#BFEAFF"/><ellipse cx="38" cy="-.5" rx="1.6" ry="2.6" fill="#fff"/>'
+    else:
+        g += '<path d="M0,27 L7,26.4" stroke="#7A4A40" stroke-width="2.4" stroke-linecap="round"/>'
+    if expr == "tears":
+        g += f'<path d="M{L-2},{ey+3} C{L-3},{ey+10} {L-1},{ey+16} {L-3},{ey+23}" stroke="#9FDCFF" stroke-width="3.6" fill="none" stroke-linecap="round" opacity=".9"/>'
+        g += f'<path d="M{Rx+2},{ey+3} C{Rx+3},{ey+10} {Rx+1},{ey+16} {Rx+3},{ey+23}" stroke="#9FDCFF" stroke-width="3.6" fill="none" stroke-linecap="round" opacity=".9"/>'
+    elif expr == "sweat":
+        g += '<path d="M40,-14 C43,-7 46,-4 46,0 C46,4 43,6 40,6 C37,6 34,4 34,0 C34,-4 37,-7 40,-14Z" fill="#BFEAFF"/><ellipse cx="38" cy="-.5" rx="1.6" ry="2.6" fill="#fff"/>'
+    elif expr == "heart":
+        g += '<path d="M44,-30 c-3,-4 -9,-1 -6,4 l6,5 6,-5 c3,-5 -3,-8 -6,-4Z" fill="#FF9AD5"/>'
     elif expr == "think":
-        g += eye_open(p, L, ey, look=(-2, -2.5)) + eye_open(p, Rx, ey, look=(-2, -2.5))
-        g += '<path d="M-23,-9 L-10,-10" stroke="#7A5040" stroke-width="2.2" stroke-linecap="round"/><path d="M10,-14 Q17,-19 24,-13" stroke="#7A5040" stroke-width="2.2" fill="none" stroke-linecap="round"/>'
-        g += '<path d="M-2,27 Q4,25 9,27" stroke="#A8405C" stroke-width="2.4" fill="none" stroke-linecap="round"/>'
-        g += '<circle cx="-50" cy="-34" r="3" fill="#E8EBFF"/><circle cx="-58" cy="-44" r="4.4" fill="#E8EBFF"/><circle cx="-68" cy="-56" r="6" fill="#E8EBFF"/>'
+        g += '<circle cx="-46" cy="-30" r="3" fill="#E8EBFF"/><circle cx="-54" cy="-40" r="4.4" fill="#E8EBFF"/><circle cx="-64" cy="-52" r="6" fill="#E8EBFF"/>'
     elif expr == "sleepy":
-        g += f'<path d="M{L-7},{ey} Q{L},{ey+5} {L+7},{ey}" stroke="#3A2A3A" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
-        g += f'<path d="M{Rx-7},{ey} Q{Rx},{ey+5} {Rx+7},{ey}" stroke="#3A2A3A" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
-        g += brow(0, 0, -6)
-        g += '<ellipse cx="2" cy="28" rx="3.4" ry="2.6" fill="#C2506A"/>'
-        g += '<circle cx="12" cy="20" r="5" fill="#DDF4FF" opacity=".75"/><circle cx="10.4" cy="18.4" r="1.4" fill="#fff"/>'
-        g += '<text x="46" y="-30" font-family="system-ui,sans-serif" font-weight="800" font-size="16" fill="#C9D1F2">Z</text><text x="58" y="-46" font-family="system-ui,sans-serif" font-weight="800" font-size="11" fill="#C9D1F2" opacity=".8">z</text>'
-    # bangs + tufts
-    g += (f'<path d="M-47,2 C-50,-44 50,-44 47,2 L41,0 L36,-12 L28,-2 L19,-16 L9,-4 L-2,-19 L-12,-5 L-22,-17 L-30,-2 L-37,-13 L-41,0Z" fill="url(#{p}hair)"/>')
-    g += '<path d="M-4,-42 Q2,-58 12,-56 Q6,-52 6,-42Z M10,-41 Q22,-52 28,-46 Q20,-46 18,-38Z" fill="#8B5E4A"/>'
-    g += '<path d="M-36,-26 Q-26,-40 -6,-41" stroke="#D4A48C" stroke-width="3.6" fill="none" stroke-linecap="round" opacity=".7"/>'
-    # goggles
-    g += '<path d="M-49,-18 Q0,-36 49,-18" stroke="#4A3A5A" stroke-width="5" fill="none"/>'
-    for gx in (-14, 14):
-        g += f'<circle cx="{gx}" cy="-27" r="12" fill="url(#{p}rim)"/><circle cx="{gx}" cy="-27" r="8.6" fill="url(#{p}lens)"/>'
-        g += f'<path d="M{gx-5},-30 Q{gx-3},-34 {gx+1},-34.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/>'
-    g += '<rect x="-3" y="-30" width="6" height="5" rx="2" fill="#8E99C9"/>'
+        g += '<circle cx="12" cy="21" r="4.6" fill="#DDF4FF" opacity=".75"/><circle cx="10.6" cy="19.6" r="1.3" fill="#fff"/>'
+        g += '<text x="42" y="-28" font-family="system-ui,sans-serif" font-weight="800" font-size="15" fill="#C9D1F2">Z</text><text x="54" y="-42" font-family="system-ui,sans-serif" font-weight="800" font-size="10" fill="#C9D1F2" opacity=".8">z</text>'
+    # side locks framing the cheeks (bob, ends curl inward)
+    g += f'<path d="M-44,-10 C-49,8 -46,26 -35,35 C-33,30 -36,22 -36,14 C-36,6 -34,0 -31,-4Z" fill="url(#{p}hair)"/>'
+    g += f'<path d="M44,-10 C49,8 46,26 35,35 C33,30 36,22 36,14 C36,6 34,0 31,-4Z" fill="url(#{p}hair)"/>'
+    # side-swept bangs: big swoop to the left from a part on the right, short fringe to the right
+    g += (f'<path d="M14,-48 C-8,-48 -36,-38 -43,-6 C-38,-12 -33,-14 -29,-12 C-26,-20 -20,-25 -12,-26 '
+          f'C-8,-20 -2,-17 4,-18 C8,-24 11,-30 14,-34Z" fill="url(#{p}hair)"/>')
+    g += f'<path d="M14,-48 C31,-46 45,-32 44,-8 C40,-14 36,-16 32,-14 C30,-24 24,-30 17,-31Z" fill="url(#{p}hair)"/>'
+    g += '<path d="M-20,-34 C-12,-40 2,-42 10,-41" stroke="#6E4636" stroke-width="1.4" fill="none" opacity=".35" stroke-linecap="round"/>'
+    # small ahoge
+    g += '<path d="M10,-47 C9,-58 18,-62 22,-57 C17,-58 14,-54 15,-47Z" fill="#8B5E4A"/>'
+    # one soft highlight band
+    g += '<path d="M-28,-31 Q-12,-42 8,-42" stroke="#DDB49C" stroke-width="3.4" fill="none" stroke-linecap="round" opacity=".75"/>'
+    g += '<path d="M22,-40 Q32,-34 36,-26" stroke="#DDB49C" stroke-width="3" fill="none" stroke-linecap="round" opacity=".6"/>'
+    # astronaut bubble helmet (front glass) + collar ring
+    g += '<circle cx="0" cy="-4" r="57" fill="#DDF4FF" opacity=".10"/>'
+    g += '<circle cx="0" cy="-4" r="57" fill="none" stroke="#8FD3FF" stroke-width="4" opacity=".35"/>'
+    g += '<circle cx="0" cy="-4" r="56" fill="none" stroke="#F2FAFF" stroke-width="2" opacity=".85"/>'
+    g += '<path d="M-44,-30 A50,50 0 0 1 -14,-56" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" opacity=".7"/>'
+    g += '<path d="M-50,-8 A50,50 0 0 1 -47,-22" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" opacity=".55"/>'
+    g += '<path d="M46,14 A50,50 0 0 1 24,42" stroke="#8FD3FF" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".6"/>'
+    g += '<rect x="-1.4" y="-72" width="2.8" height="12" rx="1.4" fill="#B9C3E8"/><circle cx="0" cy="-73" r="3.6" fill="#FF9AD5"/><circle cx="-1.1" cy="-74.2" r="1.1" fill="#fff"/>'
+    g += f'<ellipse cx="0" cy="53" rx="36" ry="10" fill="#6E79AA"/><ellipse cx="0" cy="50" rx="36" ry="10" fill="url(#{p}rim)"/>'
+    g += '<path d="M-34,52 Q0,64 34,52" stroke="#8FD3FF" stroke-width="3" fill="none"/>'
+    g += '<path d="M-28,45 Q-14,42 0,42" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" opacity=".8"/>'
+    g += '<circle cx="22" cy="54" r="2.2" fill="#F0B45C"/>'
     return g + '</g>'
 
 def yuri_full(p):
@@ -122,7 +147,7 @@ def yuri_full(p):
     s += ground(p, 100, 246, 96)
     # scarf tail behind
     s += f'<path d="M112,126 C132,132 142,150 156,160 C150,166 144,164 140,162 C130,152 120,144 106,140Z" fill="url(#{p}scarf)"/>'
-    s += glyph(146, 158, 1.3)
+    s += glyph(147, 157, 2.0)
     s += '<path d="M150,163 l3,6 M144,163 l1,6 M156,160 l5,4" stroke="#F0B45C" stroke-width="1.6" stroke-linecap="round"/>'
     # legs + boots
     s += f'<rect x="80" y="198" width="17" height="30" rx="5" fill="url(#{p}suitD)"/><rect x="103" y="198" width="17" height="30" rx="5" fill="url(#{p}suitD)"/>'
@@ -157,7 +182,7 @@ def yuri_full(p):
     s += '<rect x="92" y="114" width="16" height="12" fill="#F0B39C"/>'
     s += f'<path d="M72,128 Q100,112 128,128 Q130,136 126,140 Q100,128 74,140 Q70,136 72,128Z" fill="url(#{p}scarf)"/>'
     s += f'<path d="M108,132 Q118,136 120,152 Q114,156 108,152 Q110,142 104,136Z" fill="url(#{p}scarf)"/>'
-    s += glyph(86, 129, 1.1) + glyph(100, 125, 1.1) + glyph(114, 129, 1.1) + glyph(113, 146, 1)
+    s += glyph(113.5, 146, 1.5)
     s += '<path d="M76,128 Q100,116 124,128" stroke="#D9CCFF" stroke-width="1.6" fill="none" opacity=".8"/>'
     s += yuri_head(p, 100, 74, "smile")
     return s
@@ -244,7 +269,7 @@ def save(path, vb, body, w, h):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w").write(svgdoc(vb, body, w, h))
 
-YURI_EX = [("smile", "기본 웃음"), ("eager", "의욕"), ("surprise", "놀람"), ("fluster", "당황"), ("moved", "감동"), ("think", "생각 중"), ("sleepy", "졸림")]
+YURI_EX = [("smile", "기본"), ("tears", "눈물"), ("sweat", "땀"), ("heart", "하트 눈"), ("surprise", "놀람"), ("fluster", "당황"), ("think", "생각 중"), ("sleepy", "졸림")]
 VIVO_EX = [("joy", "^_^ 기쁨"), ("grumpy", "-_- 투덜"), ("surprise", "O_O 놀람"), ("fluster", ">_< 당황"), ("silence", "… 침묵"), ("love", "♥")]
 
 save(os.path.join(CH, "yuri", "yuri-full.svg"), "0 0 200 260", yuri_full("yf_"), 400, 520)
@@ -252,22 +277,23 @@ yface = {}
 for k, n in YURI_EX:
     p = f"y{k[:3]}_"
     body = f'<defs>{yuri_defs(p)}{common(p)}</defs>' + f'<path d="M50,160 Q48,140 70,134 Q100,124 130,134 Q152,140 150,160Z" fill="url(#{p}suit)"/>' \
-           + f'<path d="M66,138 Q100,122 134,138 Q136,146 132,150 Q100,138 68,150 Q64,146 66,138Z" fill="url(#{p}scarf)"/>' + glyph(84, 140, 1.1) + glyph(100, 134, 1.1) + glyph(116, 140, 1.1) \
-           + yuri_head(p, 100, 82, k, 1.12)
+           + f'<path d="M66,138 Q100,122 134,138 Q136,146 132,150 Q100,138 68,150 Q64,146 66,138Z" fill="url(#{p}scarf)"/>' \
+           + yuri_head(p, 100, 84, k, 1.0)
     yface[k] = body
     save(os.path.join(CH, "yuri", f"yuri-face-{k}.svg"), "0 0 200 160", body, 400, 320)
 
-vfull = f'<defs>{common("vf_")}</defs>' + ground("vf_", 100, 182, 70) + vivo("vf_", 100, 100, "grumpy")
-save(os.path.join(CH, "vivo", "vivo-full.svg"), "0 0 200 200", vfull, 400, 400)
+VS = 0.96  # vivo scale vs yuri (dome top at yuri shoulder height)
+vfull = f'<defs>{common("vf_")}</defs>' + ground("vf_", 100, 246, 70 * VS) + vivo("vf_", 100, 174, "grumpy", VS)
+save(os.path.join(CH, "vivo", "vivo-full.svg"), "0 0 200 260", vfull, 400, 520)
 vface = {}
 for k, n in VIVO_EX:
     p = f"v{k[:3]}_"
-    body = f'<defs>{common(p)}</defs>' + vivo(p, 100, 92, k, 1.15)
+    body = f'<defs>{common(p)}</defs>' + vivo(p, 100, 92, k, VS * 1.12)
     vface[k] = body
     save(os.path.join(CH, "vivo", f"vivo-face-{k}.svg"), "0 0 200 170", body, 400, 340)
 
 # lineup: vivo top at yuri waist (belt ~ y190; yuri ground 246)
-line = f'<defs>{common("lu_")}</defs>' + yuri_full("lu_") + f'<g transform="translate(150 0)">' + ground("lv_", 100, 246, 46) + vivo("lv_", 100, 210, "joy", .42) + '</g>'
+line = f'<defs>{common("lu_")}</defs>' + yuri_full("lu_") + f'<g transform="translate(150 0)">' + ground("lv_", 100, 246, 70 * VS) + vivo("lv_", 100, 174, "joy", VS) + '</g>'
 
 def tile(vb, body, label, w):
     return f'<div class="t" style="width:{w}px"><svg viewBox="{vb}">{body}</svg><div class="n">{label}</div></div>'
@@ -280,7 +306,7 @@ h3{{font-size:15px;margin:8px 0}}
 .t svg{{width:100%;height:auto;display:block}}.n{{font-size:12px;color:#CFD6FF}}
 </style></head><body>
 <h3>유리 · 비보 (입체 v2)</h3>
-<div class="row">{tile("0 0 200 260", yuri_full("pyf_"), "유리 전신", 220)}{tile("0 0 200 200", f'<defs>{common("pvf_")}</defs>' + ground("pvf_", 100, 182, 70) + vivo("pvf_", 100, 100, "grumpy"), "비보 전신", 220)}{tile("0 0 350 260", line, "크기 비교 (비보 = 유리 허리 높이)", 300)}</div>
+<div class="row">{tile("0 0 200 260", yuri_full("pyf_"), "유리 전신", 220)}{tile("0 0 200 260", f'<defs>{common("pvf_")}</defs>' + ground("pvf_", 100, 246, 70 * VS) + vivo("pvf_", 100, 174, "grumpy", VS), "비보 전신", 220)}{tile("0 0 350 260", line, "크기 비교 (비보 = 유리 어깨 높이)", 300)}</div>
 <h3>유리 표정 7종</h3>
 <div class="row">{"".join(tile("0 0 200 160", yface[k].replace(f'y{k[:3]}_', f'q{k[:3]}_'), n, 132) for k, n in YURI_EX)}</div>
 <h3>비보 표정 6종</h3>
