@@ -37,6 +37,7 @@ public struct MergeGame: Codable, Sendable {
     public private(set) var storage: [Item]
     public private(set) var storageCapacity: Int
     public private(set) var chapter: Int
+    public private(set) var station: StationProgress
     /** 처음 만들어 본 아이템 (도감) */
     public private(set) var discovered: Set<Item>
 
@@ -52,6 +53,7 @@ public struct MergeGame: Codable, Sendable {
         self.storage = []
         self.storageCapacity = storageCapacity
         self.chapter = chapter
+        self.station = StationProgress(board: board, now: energy.lastRegenAt)
         self.discovered = []
     }
 
@@ -141,6 +143,17 @@ public struct MergeGame: Codable, Sendable {
 
     // MARK: 보관함
 
+    public static let maximumStorageCapacity = 10
+    public var storageExpansionPrice: StoragePrice? { .next(after: storageCapacity) }
+    public var storageExpansionCost: Int? { storageExpansionPrice?.amount }
+    public var canExpandStorage: Bool { storageExpansionPrice.map(station.canPay) ?? false }
+
+    public mutating func expandStorage() -> Bool {
+        guard let price = storageExpansionPrice, station.pay(price) else { return false }
+        storageCapacity += 1
+        return true
+    }
+
     /** 보드의 아이템을 보관함에 넣기 (생성기는 넣을 수 없음) */
     public mutating func store(from position: BoardPosition) -> StorageResult {
         guard case .item(let item) = board[position] else { return .notStorable }
@@ -192,5 +205,50 @@ public struct MergeGame: Codable, Sendable {
         for (index, position) in freePositions.enumerated() {
             board[position] = index < items.count ? .item(items[index]) : .empty
         }
+    }
+}
+
+extension MergeGame {
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        board = try values.decode(Board.self, forKey: .board)
+        energy = try values.decode(Energy.self, forKey: .energy)
+        multiplier = try values.decode(EnergyMultiplier.self, forKey: .multiplier)
+        storage = try values.decode([Item].self, forKey: .storage)
+        storageCapacity = try values.decode(Int.self, forKey: .storageCapacity)
+        chapter = try values.decode(Int.self, forKey: .chapter)
+        discovered = try values.decode(Set<Item>.self, forKey: .discovered)
+        // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
+        station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
+            ?? StationProgress(board: board, now: .now)
+    }
+
+    public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
+
+    /// 이전 단계의 요청을 재전송해도 코어가 두 번 빠지지 않도록 현재 견적과 비교한다.
+    public mutating func build(_ building: Building, now: Date) -> Bool {
+        guard buildings.contains(building), station.build(building) else { return false }
+        if building.id == Building.branchOffice && building.stage + 1 == building.maxStage {
+            storageCapacity = min(storageCapacity + 1, Self.maximumStorageCapacity)
+        }
+        refreshDay(now: now)
+        return true
+    }
+
+    public mutating func refreshDay(now: Date) {
+        station.resetDay(board: board, now: now)
+    }
+
+    public mutating func deliver(orderID: Int, now: Date) -> Delivery? {
+        refreshDay(now: now)
+        let delivery = station.fulfill(id: orderID, board: &board, now: now)
+        if delivery?.leveledUp == true { energy.refill(now: now) }
+        return delivery
+    }
+
+    /// 유료 교체는 사용자가 확인한 상한을 전달한 경우에만 허용한다.
+    public mutating func replaceOrder(id: Int, now: Date, maxCost: Int = 0) -> Bool {
+        refreshDay(now: now)
+        return station.replace(id: id, board: board, now: now, maxCost: maxCost)
     }
 }
