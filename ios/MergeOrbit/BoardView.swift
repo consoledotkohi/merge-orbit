@@ -23,6 +23,8 @@ struct BoardView: View {
     private struct DragState: Equatable {
         let from: BoardPosition
         var location: CGPoint
+        /** 손가락 가로 속도로 기울기 (도) */
+        var tilt: Double = 0
     }
 
     @State private var dragState: DragState?
@@ -56,21 +58,19 @@ struct BoardView: View {
                     .zIndex(isDragSource ? 1 : 0)
                 }
 
-                ForEach(store.pieceList) { piece in
-                    let lifted = dragState?.from == piece.position
-                    let home = center(of: piece.position, side: side)
-                    MovingPiece(piece: piece, stride: side + spacing,
-                                pulse: store.squishTokens[piece.id, default: 0],
-                                shake: store.shakeTokens[piece.id, default: 0],
-                                lifted: lifted)
+                // 들어 올린 자리에 남는 흐린 그림자
+                if let dragState, store.game.board[dragState.from].isMovable {
+                    CellContent(cell: store.game.board[dragState.from])
                         .frame(width: side, height: side)
-                        .scaleEffect(lifted ? 1.10 : 1)
-                        .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: 6, y: 4)
-                        .position(lifted ? dragState?.location ?? home : home)
-                        .animation(lifted || reduced ? nil : .spring(duration: 0.21, bounce: 0.27),
-                                   value: lifted ? dragState?.location ?? home : home)
+                        .opacity(0.22)
+                        .saturation(0)
+                        .position(center(of: dragState.from, side: side))
                         .allowsHitTesting(false)
-                        .zIndex(lifted ? 3 : 1)
+                }
+
+                let hintCell = selectedItemCell
+                ForEach(store.pieceList) { piece in
+                    pieceView(piece, side: side, hovered: hovered, hintCell: hintCell)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -97,6 +97,35 @@ struct BoardView: View {
         }
     }
 
+    // MARK: 말
+
+    private func pieceView(_ piece: Piece, side: CGFloat, hovered: BoardPosition?, hintCell: Cell?) -> some View {
+        let lifted = dragState?.from == piece.position
+        let home = center(of: piece.position, side: side)
+        let target: CGPoint = lifted ? (liftedPosition(hovered: hovered, side: side) ?? home) : home
+        let idle = dragState == nil
+        let isHint = idle && hintCell != nil && piece.cell == hintCell && store.selected != piece.position
+        return MovingPiece(
+            piece: piece,
+            stride: side + spacing,
+            pulse: store.squishTokens[piece.id, default: 0],
+            shake: store.shakeTokens[piece.id, default: 0],
+            lifted: lifted,
+            tilt: dragState?.tilt ?? 0,
+            isMergeTarget: isMergeTarget(piece.position, hovered: hovered),
+            isSelected: idle && store.selected == piece.position,
+            isHint: isHint
+        )
+        .frame(width: side, height: side)
+        .scaleEffect(lifted ? 1.2 : 1)
+        .shadow(color: .black.opacity(lifted ? 0.55 : 0), radius: lifted ? 10 : 0, y: lifted ? 9 : 0)
+        .animation(.spring(duration: 0.2, bounce: 0.5), value: lifted)
+        .position(target)
+        .animation(pieceAnimation(lifted: lifted, at: piece.position), value: target)
+        .allowsHitTesting(false)
+        .zIndex(lifted ? 3 : 1)
+    }
+
     // MARK: 드래그
 
     private func dragGesture(from position: BoardPosition, side: CGFloat) -> some Gesture {
@@ -109,10 +138,13 @@ struct BoardView: View {
                 }
                 if let target = cellPosition(at: value.location, side: side),
                    target != dragState.flatMap({ cellPosition(at: $0.location, side: side) }),
-                   isMergeTarget(target, hovered: target) {
+                   dragState != nil,
+                   MergeGame.merge(store.game.board[position], store.game.board[target]) != nil,
+                   target != position {
                     Haptics.hoverMergeTarget()
                 }
-                dragState = DragState(from: position, location: value.location)
+                let tilt = max(-16, min(16, value.velocity.width / 70))
+                dragState = DragState(from: position, location: value.location, tilt: tilt)
                 onDragMove(global(value.location))
             }
             .onEnded { value in
@@ -131,6 +163,31 @@ struct BoardView: View {
                     onDropOutside(position, global(value.location))
                 }
             }
+    }
+
+    /** 선택한 아이템 (같은 아이템 힌트용) */
+    private var selectedItemCell: Cell? {
+        guard let selected = store.selected, case .item = store.game.board[selected] else { return nil }
+        return store.game.board[selected]
+    }
+
+    /** 들고 있는 말 위치: 합칠 수 있는 칸 위면 그 칸 쪽으로 자석처럼 끌린다 */
+    private func liftedPosition(hovered: BoardPosition?, side: CGFloat) -> CGPoint? {
+        guard let dragState else { return nil }
+        guard let hovered, isMergeTarget(hovered, hovered: hovered) else { return dragState.location }
+        let magnet = center(of: hovered, side: side)
+        return CGPoint(x: dragState.location.x * 0.55 + magnet.x * 0.45,
+                       y: dragState.location.y * 0.55 + magnet.y * 0.45 - side * 0.12)
+    }
+
+    /** 놓은 뒤 제자리로: 통통 튀는 스프링. 정리 중에는 위에서부터 파도처럼 시차 */
+    private func pieceAnimation(lifted: Bool, at position: BoardPosition) -> Animation? {
+        if reduced { return nil }
+        if lifted { return .interactiveSpring(duration: 0.12) }
+        if store.isSorting {
+            return .spring(duration: 0.45, bounce: 0.3).delay(Double(position.row * 2 + position.column) * 0.018)
+        }
+        return .spring(duration: 0.32, bounce: 0.38)
     }
 
     private func isMergeTarget(_ position: BoardPosition, hovered: BoardPosition?) -> Bool {

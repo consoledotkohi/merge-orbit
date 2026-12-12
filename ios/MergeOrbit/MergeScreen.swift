@@ -3,6 +3,7 @@ import MergeOrbitCore
 
 /** S1 머지 화면: 위 줄 → 주문 줄 → 보드 → 아래 줄 */
 struct MergeScreen: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var store = GameStore()
     @State private var boardFrame = CGRect.zero
     @State private var receipts: [Receipt] = []
@@ -12,12 +13,25 @@ struct MergeScreen: View {
     @State private var dragLocation: CGPoint?
 
     var body: some View {
-        VStack(spacing: 4) {
+        GeometryReader { proxy in
+            let layout = StationLayout(size: proxy.size, hasOrders: !store.game.station.orders.isEmpty)
+            station(layout)
+                .frame(width: layout.width)
+                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(StarField().ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private func station(_ layout: StationLayout) -> some View {
+        VStack(spacing: layout.gap) {
             TopBar(page: $page, store: store)
             if store.game.station.orders.isEmpty {
                 StationHeader(store: store)
             } else {
-                OrderStrip(store: store) { delivery, target in
+                OrderStrip(store: store, height: layout.header) { delivery, target in
                     let start = BoardView.center(of: delivery.position, in: boardFrame)
                     receipts.append(Receipt(delivery: delivery, start: start, target: target))
                 }
@@ -30,7 +44,9 @@ struct MergeScreen: View {
                 },
                 onDragMove: { dragLocation = $0 }
             )
-            BottomBar(page: $page, store: store, isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
+            .frame(height: layout.boardHeight)
+            BottomBar(page: $page, store: store, size: layout.controls,
+                      isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
         }
         .overlay {
             ForEach(receipts) { receipt in
@@ -40,14 +56,11 @@ struct MergeScreen: View {
             }
         }
         .coordinateSpace(name: "station")
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(StarField().ignoresSafeArea())
         .overlay(alignment: .bottom) {
             if store.isStorageOpen {
                 StorageDrawer(store: store)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drawerFrame = $0 }
-                    .padding(.bottom, 62)
+                    .padding(.bottom, layout.controls)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -83,6 +96,8 @@ struct MergeScreen: View {
         .animation(.spring(duration: 0.3), value: store.isStorageOpen)
         .animation(.easeOut(duration: 0.2), value: store.isEnergyPanelOpen)
         .task {
+            // 효과음 합성, 진동 엔진 준비를 첫 터치 전에 끝내 둔다
+            Haptics.prepare()
             while !Task.isCancelled {
                 store.tick()
                 try? await Task.sleep(for: .seconds(1))
@@ -91,12 +106,37 @@ struct MergeScreen: View {
         .sheet(item: $page) { destination in
             StationMenu(store: store, root: destination)
         }
-        .preferredColorScheme(.dark)
+        .transaction { if reduced { $0.animation = nil; $0.disablesAnimations = true } }
     }
 
     private func isOverStorage(_ point: CGPoint) -> Bool {
         storageFrame.insetBy(dx: -8, dy: -8).contains(point)
             || (store.isStorageOpen && drawerFrame.contains(point))
+    }
+}
+
+// Reserve the controls first. The limiting axis determines the same width
+// for the station, order rail and board, even on a short display.
+private struct StationLayout {
+    let gap: CGFloat
+    let controls: CGFloat
+    let width: CGFloat
+    let header: CGFloat
+    let boardHeight: CGFloat
+
+    init(size: CGSize, hasOrders: Bool) {
+        let columns = CGFloat(BoardLayout.columns)
+        let rows = CGFloat(BoardLayout.rows)
+        // BoardView adds a 4pt rim on both sides and 2.5pt between cells.
+        let inset: CGFloat = 2 * 4 - 2.5
+        let fullHeight = (size.width - inset) * rows / columns + inset
+        let spare = size.height - fullHeight - 36
+        gap = min(5, max(3, spare / 45))
+        controls = min(70, max(52, spare * 0.32))
+        let available = size.height - 36 - controls - gap * 3
+        header = hasOrders ? min(132, max(80, available - fullHeight)) : 56
+        boardHeight = min(fullHeight, available - header)
+        width = (boardHeight - inset) * columns / rows + inset
     }
 }
 
@@ -200,17 +240,18 @@ private struct Chip: View {
 private struct BottomBar: View {
     @Binding var page: StationPage?
     let store: GameStore
+    let size: CGFloat
     let isStorageHighlighted: Bool
 
     var body: some View {
         HStack(spacing: 6) {
             // M8 창고
             Button { store.isStorageOpen.toggle() } label: {
-                Image("btn-storage").resizable().frame(width: 62, height: 62)
+                Image("btn-storage").resizable().frame(width: size, height: size)
                     .overlay {
                         Text("\(store.game.storage.count)/\(store.game.storageCapacity)")
                             .font(.system(size: 11, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white).offset(y: 15)
+                            .foregroundStyle(.white).offset(y: size * 0.24)
                     }
                     .pulse(store.storageBumpToken)
                     .scaleEffect(isStorageHighlighted ? 1.1 : 1)
@@ -233,7 +274,7 @@ private struct BottomBar: View {
             }
 
             Button { page = .village } label: {
-                Image("btn-village").resizable().frame(width: 62, height: 62).accessibilityLabel("마을")
+                Image("btn-village").resizable().frame(width: size, height: size).accessibilityLabel("마을")
             }
         }
         .buttonStyle(.plain)
@@ -379,18 +420,18 @@ private struct DiscoveryBanner: View {
 }
 
 private struct StationHeader: View {
+    @State private var hintVisible = true
     let store: GameStore
 
     var body: some View {
         let scraps = BoardLayout.allPositions.filter { store.game.board[$0] == .scrap }.count
         HStack(spacing: 10) {
-            BiboPortrait().frame(width: 44, height: 44)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            if hintVisible {
+                BiboHint(text: scraps == 0 ? "고철을 모두 치웠어요!" : "고철 옆에서 합치면 칸이 열려요") {
+                    hintVisible = false
+                }
+            } else {
                 Text("오빗 7호").font(.headline.bold())
-                Text(scraps == 0 ? "고철을 모두 치웠어요!" : "고철 옆에서 합치면 칸이 열려요")
-                    .font(.caption.bold()).foregroundStyle(Theme.selection)
-                    .lineLimit(1).minimumScaleFactor(0.75)
             }
             Spacer(minLength: 0)
             Image("cell-scrap").resizable().frame(width: 30, height: 30)
@@ -399,8 +440,8 @@ private struct StationHeader: View {
                 .contentTransition(.numericText())
                 .accessibilityLabel("남은 고철 \(scraps)개")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+        .frame(height: 56)
         .background(Theme.panel.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge))
         .foregroundStyle(.white)
@@ -419,7 +460,7 @@ struct StorageExpansion: View {
                 store.expandStorage()
             } label: {
                 HStack {
-                    Image(credits ? "topbar-credit" : "topbar-darkmatter").resizable().frame(width: 24, height: 24)
+                    Image(credits ? "topbar-credit" : "topbar-darkmatter").resizable().clipShape(Circle()).frame(width: 24, height: 24)
                     Text("한 칸 확장 · \(price.amount) \(credits ? "크레딧" : "다크 매터")")
                     Text("보유 \(balance)").foregroundStyle(.secondary)
                 }

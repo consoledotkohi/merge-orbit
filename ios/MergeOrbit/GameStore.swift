@@ -27,6 +27,8 @@ struct BoardEffect: Identifiable {
         case scrap
         /** 생성기에서 뿅 */
         case spawn(chain: ItemChain)
+        /** 떠오르는 글자 (콤보, 최고 단계) */
+        case text(String, gold: Bool)
     }
 
     let id: Int
@@ -39,6 +41,7 @@ struct BoardEffect: Identifiable {
         case .merge(_, let tier): tier >= ItemSpecial.bigMergeLevel ? 1.4 : 0.9
         case .scrap: 0.9
         case .spawn: 0.5
+        case .text: 1.1
         }
     }
 }
@@ -67,6 +70,12 @@ final class GameStore {
     private(set) var energyBumpToken = 0
     private(set) var storageBumpToken = 0
     private(set) var sortToken = 0
+    /** 정리 직후: 말들이 파도처럼 시차를 두고 움직인다 */
+    private(set) var isSorting = false
+    /** 연속 합치기 콤보 */
+    private(set) var combo = 0
+    private var lastMergeAt: Date = .distantPast
+    static let comboWindow: TimeInterval = 2.0
 
     private var nextID = 0
     private var toastTask: Task<Void, Never>?
@@ -137,9 +146,17 @@ final class GameStore {
             selected = position
 
             let (chain, level) = Self.chainAndTier(of: cell)
+            let mergedAt = Date.now
+            combo = mergedAt.timeIntervalSince(lastMergeAt) < Self.comboWindow ? combo + 1 : 1
+            lastMergeAt = mergedAt
             addEffect(.merge(chain: chain, tier: level), at: position)
             for scrap in cleared { addEffect(.scrap, at: scrap) }
-            Haptics.merge(level: level)
+            if case .item(let item) = cell, item.isMaxLevel {
+                addEffect(.text("최고 단계!", gold: true), at: position)
+            } else if combo >= 2 {
+                addEffect(.text("콤보 ×\(combo)", gold: combo >= 5), at: position)
+            }
+            Haptics.merge(level: level, combo: combo)
             if !cleared.isEmpty { Haptics.scrapBreak() }
             if level >= ItemSpecial.bigMergeLevel { boardShakeToken += 1 }
             if case .item(let item) = cell, !before.contains(item) { showDiscovery(item) }
@@ -250,8 +267,13 @@ final class GameStore {
         }
         selected = nil
         sortToken += 1
+        isSorting = true
         Haptics.sort()
         save()
+        Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            isSorting = false
+        }
     }
 
     func cycleMultiplier() {
