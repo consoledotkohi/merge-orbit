@@ -246,7 +246,16 @@ final class GameStore {
 
     @discardableResult
     func build(_ building: Building) -> Bool {
-        guard game.build(building, now: .now) else { return false }
+        guard game.build(building, now: .now) else {
+            if game.board.emptyCount == 0 && game.buildings.contains(building) && building.isUnlocked,
+               let cost = building.cost, game.station.cores >= cost {
+                showToast("생성기를 놓을 빈칸이 필요해요")
+            }
+            return false
+        }
+        for position in BoardLayout.allPositions where game.board[position].isMovable && pieceID(at: position) == nil {
+            addPiece(at: position, entrance: .pop)
+        }
         save()
         return true
     }
