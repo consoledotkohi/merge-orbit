@@ -34,7 +34,7 @@ FRAMING = {
 # to the head, leaving the original full-body art and facial features intact.
 ACCESSORIES = {
     # first path, following element, transform
-    "tinkerbot": ('<path d="M114,118', '<ellipse cx="100" cy="162"', 'translate(48 48) scale(.60 .60)'),
+    "tinkerbot": ('<path d="M114,118', '<ellipse cx="100" cy="162"', 'translate(51 60) scale(.57 .50)'),
     "porong": ('<path d="M84,160', '<path d="M42,242', 'translate(28 74) scale(.72 .54)'),
     "murimuri": ('<path d="M100,104', '<ellipse cx="100" cy="108"', 'translate(52 54) scale(.48)'),
     "kkumul": ('<path d="M56,124', '<ellipse cx="66" cy="126"', 'translate(27 53) scale(.60 .58)'),
@@ -74,7 +74,12 @@ def export(source, tmp, window=None):
             a = svg.index(start)
             b = svg.index(end, a)
             svg = f'{svg[:a]}<g transform="{transform}">{svg[a:b]}</g>{svg[b:]}'
+        if guest == "porong":
+            # Leave the spoon and motion marks outside the portrait.
+            svg = svg[:svg.index('<g transform="rotate(22 160 200)')] + '</svg>'
         if guest == "murimuri":
+            # Omit the raised hand when it is detached from the cropped body.
+            svg = svg[:svg.index('<path d="M78,186')] + svg[svg.index('<g transform="translate(52 54)'):]
             # Speech bubbles are separate UI in the order strip.
             svg = svg[:svg.index('<path d="M140,86')] + '</svg>'
     if window:
@@ -88,7 +93,11 @@ def export(source, tmp, window=None):
     image = Image.open(png).convert("RGBA")
     if guest in ACCESSORIES or guest in ("pengla", "fros", "lumiwhale") or name.startswith("yuri-"):
         mask = Image.new("L", image.size)
-        ImageDraw.Draw(mask).ellipse((0, 0, image.width-1, image.height-1), fill=255)
+        draw = ImageDraw.Draw(mask)
+        draw.ellipse((0, 0, image.width-1, image.height-1), fill=255)
+        if guest in ("pengla", "kkumul", "tinkerbot"):
+            # Keep the antenna tips inside the square above the circular bust.
+            draw.rectangle((image.width // 8, 0, 7 * image.width // 8, image.height // 2), fill=255)
         image = Image.composite(image, Image.new("RGBA", image.size), mask)
     result = Image.new("RGBA", (288, 288))
     result.paste(image.resize((276, 276), Image.Resampling.LANCZOS), (6, 6))

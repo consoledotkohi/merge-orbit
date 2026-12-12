@@ -3,36 +3,37 @@ import SwiftUI
 struct GuestPortrait: View {
     let name: String
 
-    private var identifier: String? {
+    var displayName: String { guest?.name ?? name }
+
+    var guest: (identifier: String, name: String)? {
         switch name.filter({ !$0.isWhitespace }) {
-        case "틴커봇", "로봇상인": "tinkerbot"
-        case "뽀롱이", "꼬마외계인": "porong"
-        case "펭글라", "펭귄족": "pengla"
-        case "프로스", "얼음정령": "fros"
-        case "무리무리", "식물족": "murimuri"
-        case "꾸물상단", "애벌레캐러밴": "kkumul"
-        case "옥토선장", "문어선장": "octo"
-        case "루미웨일", "우주고래": "lumiwhale"
-        // Chapters 5–7 use species names until character names are confirmed.
-        case "전기생명체": "electric"
-        case "도마뱀엔지니어": "lizard"
-        case "메아리족": "echo"
-        case "학자부엉이": "owl"
-        case "등대지기": "keeper"
-        case "별의아이": "starchild"
+        case "틴커봇", "로봇상인": ("tinkerbot", "틴커봇")
+        case "뽀롱이", "꼬마외계인": ("porong", "뽀롱이")
+        case "펭글라", "펭귄족": ("pengla", "펭글라")
+        case "프로스", "얼음정령": ("fros", "프로스")
+        case "무리무리", "식물족": ("murimuri", "무리무리")
+        case "꾸물상단", "애벌레캐러밴": ("kkumul", "꾸물 상단")
+        case "옥토선장", "문어선장": ("octo", "옥토 선장")
+        case "루미웨일", "우주고래": ("lumiwhale", "루미웨일")
+        case "스파키", "전기생명체", "번개공": ("electric", "스파키")
+        case "렙토", "도마뱀엔지니어", "도마뱀기술자": ("lizard", "렙토")
+        case "에코링", "메아리족", "반투명메아리종족": ("echo", "에코링")
+        case "부엉교수", "학자부엉이": ("owl", "부엉 교수")
+        case "올드루멘", "등대지기", "늙은거북등대지기": ("keeper", "올드 루멘")
+        case "노바", "별의아이", "별아이": ("starchild", "노바")
         default: nil
         }
     }
 
     var body: some View {
         Group {
-            if let identifier {
+            if let identifier = guest?.identifier {
                 Image("\(identifier)-face").resizable().scaledToFit()
             } else {
                 Image(systemName: "person.crop.circle").resizable().scaledToFit()
             }
         }
-        .accessibilityLabel(Text(name))
+        .accessibilityLabel(Text(displayName))
     }
 }
 
@@ -91,7 +92,7 @@ struct GuestAffinity: View {
         HStack(spacing: 10) {
             GuestPortrait(name: name).frame(width: size, height: size).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(name).font(.headline)
+                Text(GuestPortrait(name: name).displayName).font(.headline)
                 Text("호감도 \(stage)단계 · \(isResident ? "입주 완료" : "미입주")").font(.caption)
                 if let story { Text(story).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
             }
