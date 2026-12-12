@@ -64,6 +64,11 @@ struct BoardView: View {
                 }
             }
             .frame(width: size.width, height: size.height)
+            .overlay {
+                if !reduced && !store.effects.isEmpty {
+                    EffectsLayer(effects: store.effects, side: side, stride: side + spacing)
+                }
+            }
             .coordinateSpace(name: "board")
             .background {
                 GeometryReader { board in
@@ -72,6 +77,7 @@ struct BoardView: View {
                         .onChange(of: board.frame(in: .global).origin) { _, origin in boardOrigin = origin }
                 }
             }
+            .rattle(reduced ? 0 : store.boardShakeToken)
             .padding(4)
             .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 14))
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -273,8 +273,9 @@ final class GameStore {
     private func addEffect(_ kind: BoardEffect.Kind, at position: BoardPosition) {
         nextID += 1
         effects.append(BoardEffect(id: nextID, kind: kind, position: position, start: .now))
+        let duration = effects.last?.duration ?? 0
         Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(duration))
             removeExpiredEffects()
         }
     }
