@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="p1_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="p1_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="p1_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter></defs>
+<ellipse cx="60" cy="97" rx="16.6" ry="5" fill="#04061A" opacity=".45" filter="url(#p1_blur)"/>
+<ellipse cx="60" cy="96.5" rx="10.8" ry="2.6" fill="#04061A" opacity=".55" filter="url(#p1_blur1)"/>
+<polygon points="64.4,64.0 50.8,82.7 60.1,82.7 55.9,98.0 71.2,77.6 61.9,77.6 66.1,64.0" fill="#C98538" stroke="#C98538" stroke-width="2" stroke-linejoin="round"/><polygon points="63.6,63.2 50.0,82.0 59.4,82.0 55.1,97.2 70.5,76.8 61.1,76.8 65.3,63.2" fill="#C98538" stroke="#C98538" stroke-width="2" stroke-linejoin="round"/><polygon points="62.9,62.5 49.3,81.2 58.6,81.2 54.4,96.5 69.7,76.1 60.4,76.1 64.6,62.5" fill="#C98538" stroke="#C98538" stroke-width="2" stroke-linejoin="round"/><polygon points="62.1,61.8 48.5,80.5 57.9,80.5 53.6,95.8 69.0,75.3 59.6,75.3 63.9,61.8" fill="#C98538" stroke="#C98538" stroke-width="2" stroke-linejoin="round"/><polygon points="61.4,61.0 47.8,79.7 57.1,79.7 52.9,95.0 68.2,74.6 58.9,74.6 63.1,61.0" fill="#FFD98A" stroke="#FFD98A" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="58.4,70.0 52.8,77.7 56.6,77.7 54.9,84.0 61.2,75.6 57.4,75.6 59.1,70.0" fill="#FFF3D6" opacity=".7"/>
+<circle cx="76" cy="66" r="1.6" fill="#FFE9A8"/><circle cx="42" cy="88" r="1.2" fill="#FFE9A8"/>
+</svg>

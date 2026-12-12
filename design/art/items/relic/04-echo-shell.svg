@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="r4_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="r4_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="r4_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<radialGradient id="r4_sh" cx=".45" cy=".25" r=".85"><stop offset="0" stop-color="#FFF6FC"/><stop offset="0.5" stop-color="#FFC2E4"/><stop offset="1" stop-color="#D46EAE"/></radialGradient>
+<radialGradient id="r4_pearl" cx=".36" cy=".32" r=".75"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".55" stop-color="#EDE8FF"/><stop offset="1" stop-color="#A9A0D6"/></radialGradient></defs>
+<ellipse cx="60" cy="97" rx="29.4" ry="5" fill="#04061A" opacity=".45" filter="url(#r4_blur)"/>
+<ellipse cx="60" cy="96.5" rx="19.2" ry="2.6" fill="#04061A" opacity=".55" filter="url(#r4_blur1)"/>
+<path d="M24,82 Q22,50 60,46 Q98,50 96,82 Q60,98 24,82Z" fill="url(#r4_sh)"/>
+<path d="M60,90 L26.2,70.4" stroke="#C9609E" stroke-width="1.4" opacity=".45"/><path d="M60,90 L31.6,61.1" stroke="#C9609E" stroke-width="1.4" opacity=".45"/><path d="M60,90 L39.9,53.8" stroke="#C9609E" stroke-width="1.4" opacity=".45"/><path d="M60,90 L50.1,49.3" stroke="#C9609E" stroke-width="1.4" opacity=".45"/><path d="M60,90 L61.3,48.0" stroke="#C9609E" stroke-width="1.4" opacity=".45"/><path d="M60,90 L72.3,50.1" stroke="#C9609E" stroke-width="1.4" opacity=".45"/><path d="M60,90 L82.2,55.2" stroke="#C9609E" stroke-width="1.4" opacity=".45"/><path d="M60,90 L89.8,63.0" stroke="#C9609E" stroke-width="1.4" opacity=".45"/><path d="M60,90 L94.6,72.6" stroke="#C9609E" stroke-width="1.4" opacity=".45"/>
+<path d="M28,76 Q32,54 56,50" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" opacity=".9"/>
+<path d="M50,86 L44,96 L76,96 L70,86Z" fill="#E98CC2"/>
+<path d="M48,90 L72,90" stroke="#FFE3F4" stroke-width="1.2"/>
+<circle cx="82" cy="88" r="7" fill="url(#r4_pearl)"/><path d="M83.4,94.5 A7,7 0 0 0 88.5,89.4" stroke="#8FD3FF" stroke-width="1.0" fill="none" opacity=".4" stroke-linecap="round"/><ellipse cx="79.5" cy="85.1" rx="2.2" ry="1.4" fill="#fff" opacity=".9" transform="rotate(-35 79.5 85.1)"/><circle cx="81.7" cy="83.7" r="0.5" fill="#fff" opacity=".9"/>
+<path d="M98,56 Q104,62 98,68 M104,50 Q114,62 104,74" stroke="#8FD3FF" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".7"/>
+<path d="M30,38 Q30.88,41.12 34,42 Q30.88,42.88 30,46 Q29.12,42.88 26,42 Q29.12,41.12 30,38Z" fill="#fff" opacity="0.85"/>
+</svg>

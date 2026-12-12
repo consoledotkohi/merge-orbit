@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><radialGradient id="g6_halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#8FD3FF" stop-opacity=".44"/><stop offset=".6" stop-color="#8FD3FF" stop-opacity=".15"/><stop offset="1" stop-color="#8FD3FF" stop-opacity="0"/></radialGradient></defs><circle cx="60" cy="58" r="54" fill="url(#g6_halo)"/><defs><filter id="g6_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="g6_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="g6_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<linearGradient id="g6_bag" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#C9F0FF"/><stop offset="0.35" stop-color="#8FD3FF"/><stop offset="1" stop-color="#3F78C7"/></linearGradient>
+<linearGradient id="g6_tank" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFE3A3"/><stop offset="0.35" stop-color="#FFF3D6"/><stop offset="1" stop-color="#C98538"/></linearGradient>
+<linearGradient id="g6_pocket" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE3F4"/><stop offset="1" stop-color="#E98CC2"/></linearGradient></defs>
+<ellipse cx="60" cy="97" rx="35.9" ry="5" fill="#04061A" opacity=".45" filter="url(#g6_blur)"/>
+<ellipse cx="60" cy="96.5" rx="23.4" ry="2.6" fill="#04061A" opacity=".55" filter="url(#g6_blur1)"/>
+<rect x="22" y="48" width="14" height="42" fill="url(#g6_tank)"/><ellipse cx="29.0" cy="90" rx="7.0" ry="3" fill="url(#g6_tank)"/><ellipse cx="29.0" cy="48" rx="7.0" ry="3" fill="#FFF3D6"/>
+<rect x="84" y="48" width="14" height="42" fill="url(#g6_tank)"/><ellipse cx="91.0" cy="90" rx="7.0" ry="3" fill="url(#g6_tank)"/><ellipse cx="91.0" cy="48" rx="7.0" ry="3" fill="#FFF3D6"/>
+<path d="M36,44 Q36,28 60,28 Q84,28 84,44 L84,88 Q84,96 76,96 L44,96 Q36,96 36,88Z" fill="url(#g6_bag)"/>
+<path d="M36,46 Q60,38 84,46 L84,54 Q60,46 36,54Z" fill="#5B9BE6"/>
+<path d="M36,46 Q60,38 84,46" stroke="#E3F6FF" stroke-width="1.6" fill="none"/>
+<rect x="44" y="62" width="32" height="26" rx="7" fill="url(#g6_pocket)"/>
+<rect x="44" y="62" width="32" height="6" rx="3" fill="#FFF0FA"/>
+<circle cx="60" cy="70" r="2.4" fill="#F0B45C"/>
+<polygon points="60.00,74.50 61.18,77.38 64.28,77.61 61.90,79.62 62.65,82.64 60.00,81.00 57.35,82.64 58.10,79.62 55.72,77.61 58.82,77.38" fill="#fff" opacity=".9"/>
+<path d="M40,46 L40,88" stroke="#fff" stroke-width="2.6" stroke-linecap="round" opacity=".8"/>
+<path d="M50,28 Q60,18 70,28" stroke="#3F78C7" stroke-width="3.6" fill="none" stroke-linecap="round"/>
+<rect x="74" y="12" width="2" height="18" rx="1" fill="#9AA5D3"/><circle cx="75" cy="12" r="2.6" fill="#FF9AD5"/>
+<rect x="25" y="52" width="2.4" height="34" rx="1.2" fill="#fff" opacity=".8"/>
+<path d="M100,26 Q100.88,29.12 104,30 Q100.88,30.88 100,34 Q99.12,30.88 96,30 Q99.12,29.12 100,26Z" fill="#E3F6FF" opacity="0.85"/>
+</svg>

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="a8_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="a8_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="a8_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<radialGradient id="a8_halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#B9A4FF" stop-opacity=".85"/><stop offset=".35" stop-color="#8A6CFF" stop-opacity=".5"/><stop offset=".7" stop-color="#8FD3FF" stop-opacity=".15"/><stop offset="1" stop-color="#8FD3FF" stop-opacity="0"/></radialGradient>
+<radialGradient id="a8_core" cx=".38" cy=".35" r=".7"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".25" stop-color="#C9F6FF"/><stop offset=".5" stop-color="#8FD3FF"/><stop offset=".82" stop-color="#8A6CFF"/><stop offset="1" stop-color="#4B3AA8"/></radialGradient>
+<linearGradient id="a8_ring" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF0C8"/><stop offset=".45" stop-color="#F0B45C"/><stop offset="1" stop-color="#A9672A"/></linearGradient>
+<linearGradient id="a8_orbit" x1="0" x2="1"><stop offset="0" stop-color="#8FD3FF"/><stop offset=".5" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FF9AD5"/></linearGradient>
+<radialGradient id="a8_stud" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".4" stop-color="#8FD3FF"/><stop offset="1" stop-color="#3F78C7"/></radialGradient>
+<linearGradient id="a8_ped" x1="0" x2="1"><stop offset="0" stop-color="#8E99C9"/><stop offset=".3" stop-color="#F2F5FF"/><stop offset="1" stop-color="#5F6A9B"/></linearGradient>
+<filter id="a8_glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter>
+</defs>
+<circle cx="60" cy="52" r="52" fill="url(#a8_halo)"/>
+<ellipse cx="60" cy="97" rx="46.0" ry="5" fill="#04061A" opacity=".45" filter="url(#a8_blur)"/>
+<ellipse cx="60" cy="96.5" rx="30.0" ry="2.6" fill="#04061A" opacity=".55" filter="url(#a8_blur1)"/>
+<!-- pedestal -->
+<rect x="40" y="84" width="40" height="8" fill="url(#a8_ped)"/>
+<ellipse cx="60" cy="92" rx="20" ry="5" fill="url(#a8_ped)"/>
+<ellipse cx="60" cy="84" rx="20" ry="5" fill="#DDE3FB"/>
+<ellipse cx="60" cy="84" rx="12" ry="2.8" fill="#8A6CFF" opacity=".6" filter="url(#a8_soft)"/>
+<!-- back half of orbit ring -->
+<g transform="rotate(-16 60 46)"><path d="M6,46 A54,15 0 0 1 114,46" stroke="url(#a8_orbit)" stroke-width="2.6" fill="none" opacity=".45"/></g>
+<!-- core -->
+<circle cx="60" cy="46" r="26" fill="#8FD3FF" opacity=".55" filter="url(#a8_glow)"/>
+<circle cx="60" cy="46" r="21" fill="url(#a8_core)"/>
+<path d="M47,46 A13,13 0 0 1 60,33" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".85"/>
+<path d="M73,46 A13,13 0 0 1 60,59" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" opacity=".5"/>
+<ellipse cx="52.5" cy="38" rx="5" ry="3.2" fill="#fff" opacity=".9" transform="rotate(-35 52.5 38)"/>
+<!-- torus -->
+<circle cx="61" cy="48" r="32" stroke="#7A4A1C" stroke-width="13" fill="none" opacity=".55"/>
+<circle cx="60" cy="46" r="32" stroke="url(#a8_ring)" stroke-width="13" fill="none"/>
+<path d="M60,46 m-36.5,0 a36.5,36.5 0 0 1 9,-24" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" opacity=".9" transform="rotate(10 60 46)"/>
+<path d="M30,36 A33,33 0 0 1 49,15" stroke="#FFF6DD" stroke-width="4" fill="none" stroke-linecap="round" opacity=".55"/>
+<path d="M60,46 m26,0 a26,26 0 0 1 -26,26" stroke="#8FD3FF" stroke-width="2" fill="none" opacity=".7"/>
+<path d="M60,46 m-26,0 a26,26 0 0 1 26,-26" stroke="#9A5E22" stroke-width="2" fill="none" opacity=".55"/>
+<circle cx="37.4" cy="23.4" r="4" fill="url(#a8_stud)"/><circle cx="36.2" cy="22.1" r="1.2" fill="#fff"/><circle cx="82.6" cy="23.4" r="4" fill="url(#a8_stud)"/><circle cx="81.4" cy="22.1" r="1.2" fill="#fff"/><circle cx="82.6" cy="68.6" r="4" fill="url(#a8_stud)"/><circle cx="81.4" cy="67.3" r="1.2" fill="#fff"/><circle cx="37.4" cy="68.6" r="4" fill="url(#a8_stud)"/><circle cx="36.2" cy="67.3" r="1.2" fill="#fff"/>
+<!-- front half of orbit ring -->
+<g transform="rotate(-16 60 46)"><path d="M6,46 A54,15 0 0 0 114,46" stroke="url(#a8_orbit)" stroke-width="3" fill="none" stroke-linecap="round"/>
+<circle cx="99" cy="55" r="3" fill="#fff"/></g>
+<path d="M100,7 Q101.54,12.46 107,14 Q101.54,15.54 100,21 Q98.46,15.54 93,14 Q98.46,12.46 100,7Z" fill="#fff" opacity="1"/><path d="M16,75 Q17.1,78.9 21,80 Q17.1,81.1 16,85 Q14.9,81.1 11,80 Q14.9,78.9 16,75Z" fill="#fff" opacity="0.9"/><path d="M104,76.5 Q104.77,79.23 107.5,80 Q104.77,80.77 104,83.5 Q103.23,80.77 100.5,80 Q103.23,79.23 104,76.5Z" fill="#fff" opacity="0.8"/><path d="M20,11 Q20.66,13.34 23,14 Q20.66,14.66 20,17 Q19.34,14.66 17,14 Q19.34,13.34 20,11Z" fill="#fff" opacity="0.7"/>
+</svg>

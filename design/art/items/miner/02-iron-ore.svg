@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="a2_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="a2_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="a2_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<linearGradient id="a2_top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E9E3F8"/><stop offset="1" stop-color="#BCB3DD"/></linearGradient>
+<linearGradient id="a2_front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9189BE"/><stop offset="1" stop-color="#736BA2"/></linearGradient>
+<linearGradient id="a2_ore" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC09E"/><stop offset="1" stop-color="#DD8466"/></linearGradient>
+</defs>
+<ellipse cx="60" cy="97" rx="25.8" ry="5" fill="#04061A" opacity=".45" filter="url(#a2_blur)"/>
+<ellipse cx="60" cy="96.5" rx="16.8" ry="2.6" fill="#04061A" opacity=".55" filter="url(#a2_blur1)"/>
+<polygon points="34,88 32,74 40,60 56,52 74,56 86,70 86,86 70,96 46,96" fill="#5F578A" stroke="#5F578A" stroke-width="3" stroke-linejoin="round"/>
+<polygon points="32,74 40,60 48,68 46,86 34,88" fill="#A39BCB"/>
+<polygon points="48,68 70,66 73,85 60,95 46,86" fill="url(#a2_front)"/>
+<polygon points="70,66 74,56 86,70 86,86 73,85" fill="#665E94"/>
+<polygon points="40,60 56,52 74,56 70,66 48,68" fill="url(#a2_top)" stroke="#D6CFEF" stroke-width="2" stroke-linejoin="round"/>
+<ellipse cx="52" cy="58" rx="8" ry="2.6" fill="#fff" opacity=".5" filter="url(#a2_soft)"/>
+<!-- ore nugget -->
+<polygon points="51,81 55,74 65,74 69,81 65,88 55,88" fill="url(#a2_ore)"/>
+<polygon points="55,74 65,74 67,78 53,78" fill="#FFDCC6"/>
+<polygon points="65,74 69,81 65,88 64,79" fill="#C7705A" opacity=".8"/>
+<circle cx="57" cy="76" r="1.2" fill="#fff" opacity=".9"/>
+<polygon points="36,80 38,77 42,77 43,80 41,83 37,83" fill="url(#a2_ore)"/>
+<polygon points="77,76 79,73 82,74 82,78 79,79" fill="#C7705A"/>
+<!-- crystals -->
+<polygon points="59,63 64,44 63.5,64.5" fill="#E3F7FF"/>
+<polygon points="63.5,64.5 64,44 69,61" fill="#6EB9EC"/>
+<polygon points="46,65 47.5,54 49,66.5" fill="#E3F7FF"/>
+<polygon points="49,66.5 47.5,54 52.5,64" fill="#6EB9EC"/>
+<path d="M60.5,61 L63.6,48" stroke="#fff" stroke-width="1" stroke-linecap="round" opacity=".9"/>
+</svg>

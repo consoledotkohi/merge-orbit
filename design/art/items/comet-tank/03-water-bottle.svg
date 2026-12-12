@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="c3_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="c3_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="c3_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<linearGradient id="c3_glass" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#DDF1FF"/><stop offset="0.3" stop-color="#F6FBFF"/><stop offset="0.7" stop-color="#BCDDF5"/><stop offset="1" stop-color="#86AEDB"/></linearGradient>
+<linearGradient id="c3_water" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#A9E2FF"/><stop offset="0.35" stop-color="#D8F3FF"/><stop offset="0.75" stop-color="#6FB8EA"/><stop offset="1" stop-color="#3F7FC6"/></linearGradient>
+<linearGradient id="c3_cap" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFC6E8"/><stop offset="0.35" stop-color="#FFE3F4"/><stop offset="1" stop-color="#C9609E"/></linearGradient>
+</defs>
+<ellipse cx="60" cy="97" rx="21.2" ry="5" fill="#04061A" opacity=".45" filter="url(#c3_blur)"/>
+<ellipse cx="60" cy="96.5" rx="13.8" ry="2.6" fill="#04061A" opacity=".55" filter="url(#c3_blur1)"/>
+<rect x="42" y="50" width="36" height="44" rx="10" fill="url(#c3_glass)"/>
+<path d="M42,68 L78,68 L78,84 Q78,94 68,94 L52,94 Q42,94 42,84Z" fill="url(#c3_water)"/>
+<ellipse cx="60" cy="68" rx="18" ry="3.6" fill="#E6F7FF"/>
+<path d="M50,50 L50,44 Q50,40 54,40 L66,40 Q70,40 70,44 L70,50Z" fill="url(#c3_glass)"/>
+<rect x="50" y="30" width="20" height="10" fill="url(#c3_cap)"/><ellipse cx="60.0" cy="40" rx="10.0" ry="3" fill="url(#c3_cap)"/><ellipse cx="60.0" cy="30" rx="10.0" ry="3" fill="#FFE3F4"/>
+<rect x="47" y="56" width="3.4" height="32" rx="1.7" fill="#fff" opacity=".7"/>
+<rect x="44" y="74" width="32" height="10" rx="2" fill="#fff" opacity=".85"/>
+<path d="M50,79 Q55,75 60,79 T70,79" stroke="#8FD3FF" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+</svg>

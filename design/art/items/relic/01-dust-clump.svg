@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="r1_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="r1_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="r1_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<radialGradient id="r1_d" cx=".36" cy=".32" r=".75"><stop offset="0" stop-color="#ECE8F7"/><stop offset="0.6" stop-color="#BDB5D8"/><stop offset="1" stop-color="#857DAA"/></radialGradient></defs>
+<ellipse cx="60" cy="97" rx="20.2" ry="5" fill="#04061A" opacity=".45" filter="url(#r1_blur)"/>
+<ellipse cx="60" cy="96.5" rx="13.2" ry="2.6" fill="#04061A" opacity=".55" filter="url(#r1_blur1)"/>
+<circle cx="50" cy="84" r="10" fill="url(#r1_d)"/><circle cx="68" cy="84" r="11" fill="url(#r1_d)"/><circle cx="59" cy="74" r="12" fill="url(#r1_d)"/><circle cx="44" cy="90" r="7" fill="url(#r1_d)"/><circle cx="76" cy="90" r="7" fill="url(#r1_d)"/><circle cx="60" cy="88" r="10" fill="url(#r1_d)"/>
+<ellipse cx="55" cy="68" rx="5" ry="2.4" fill="#fff" opacity=".5" filter="url(#r1_soft)"/>
+<circle cx="56" cy="84" r="1.4" fill="#5F5786"/><circle cx="64" cy="84" r="1.4" fill="#5F5786"/>
+<path d="M57.5,88 Q60,90 62.5,88" stroke="#5F5786" stroke-width="1" fill="none" stroke-linecap="round" opacity=".7"/>
+<circle cx="82" cy="72" r="1.6" fill="#BDB5D8"/><circle cx="38" cy="76" r="1.2" fill="#BDB5D8"/><circle cx="86" cy="80" r="1" fill="#BDB5D8"/>
+</svg>

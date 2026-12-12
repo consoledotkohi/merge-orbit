@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="s2_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="s2_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="s2_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter><linearGradient id="s2_stem" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFF6EA"/><stop offset="0.4" stop-color="#F6E6D2"/><stop offset="1" stop-color="#C9B09A"/></linearGradient><radialGradient id="s2_cap" cx=".36" cy=".25" r=".75"><stop offset="0" stop-color="#FFE3F4"/><stop offset="0.5" stop-color="#FF9AD5"/><stop offset="1" stop-color="#C9609E"/></radialGradient></defs>
+<ellipse cx="60" cy="97" rx="20.2" ry="5" fill="#04061A" opacity=".45" filter="url(#s2_blur)"/>
+<ellipse cx="60" cy="96.5" rx="13.2" ry="2.6" fill="#04061A" opacity=".55" filter="url(#s2_blur1)"/>
+<g transform="rotate(0 60 95)"><path d="M53.0,95 L54.12,77 L65.88,77 L67.0,95 Q60,97.52 53.0,95Z" fill="url(#s2_stem)"/><rect x="55.8" y="79" width="2.0" height="14" rx="1.0" fill="#fff" opacity=".7"/><ellipse cx="60" cy="78.5" rx="18.0" ry="4.4" fill="#C98AB8"/><ellipse cx="60" cy="79.5" rx="7.7" ry="2.0" fill="#7A4A86" opacity=".35"/><path d="M40.0,77 C40.0,51.0 80.0,51.0 80.0,77 Q60,81.4 40.0,77Z" fill="url(#s2_cap)"/><ellipse cx="52.8" cy="63.0" rx="8.0" ry="3.6" fill="#fff" opacity=".4" filter="url(#s2_soft)"/><path d="M64.0,79.4 Q76.8,77.4 79.0,71.0" stroke="#8FD3FF" stroke-width="1" fill="none" opacity=".45" stroke-linecap="round"/></g>
+</svg>

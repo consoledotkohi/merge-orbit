@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="h4_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="h4_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="h4_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<radialGradient id="h4_t" cx=".36" cy=".32" r=".78"><stop offset="0" stop-color="#FFE0E4"/><stop offset=".45" stop-color="#FF8FA8"/><stop offset="1" stop-color="#C24A70"/></radialGradient>
+</defs>
+<ellipse cx="60" cy="97" rx="30.4" ry="5" fill="#04061A" opacity=".45" filter="url(#h4_blur)"/>
+<ellipse cx="60" cy="96.5" rx="19.8" ry="2.6" fill="#04061A" opacity=".55" filter="url(#h4_blur1)"/>
+<ellipse cx="60" cy="68" rx="32" ry="28" fill="url(#h4_t)"/>
+<path d="M44,46 Q42,68 48,92" stroke="#E36A8C" stroke-width="1.6" fill="none" opacity=".45"/>
+<path d="M76,46 Q80,68 72,92" stroke="#B5406A" stroke-width="1.6" fill="none" opacity=".45"/>
+<path d="M66,95 A32,28 0 0 0 91,72" stroke="#8FD3FF" stroke-width="3" fill="none" opacity=".4" stroke-linecap="round"/>
+<ellipse cx="46" cy="56" rx="9" ry="5.5" fill="#fff" opacity=".9" transform="rotate(-35 46 56)"/>
+<circle cx="56" cy="50" r="1.8" fill="#fff"/>
+<polygon points="48.00,70.00 49.06,72.54 51.80,72.76 49.71,74.56 50.35,77.24 48.00,75.80 45.65,77.24 46.29,74.56 44.20,72.76 46.94,72.54" fill="#fff" opacity=".55"/>
+<polygon points="60.80,31.40 63.70,40.40 73.16,40.38 65.50,45.93 68.44,54.92 60.80,49.34 53.16,54.92 56.10,45.93 48.44,40.38 57.90,40.40" fill="#3E8F6E" stroke="#3E8F6E" stroke-width="1.4" stroke-linejoin="round"/><polygon points="60.00,30.00 62.90,39.00 72.36,38.98 64.70,44.53 67.64,53.52 60.00,47.94 52.36,53.52 55.30,44.53 47.64,38.98 57.10,39.00" fill="#7EDBA6" stroke="#7EDBA6" stroke-width="1.4" stroke-linejoin="round"/><polygon points="59.40,35.70 60.93,40.10 65.58,40.19 61.87,43.00 63.22,47.46 59.40,44.80 55.58,47.46 56.93,43.00 53.22,40.19 57.87,40.10" fill="#CFF7DE" opacity=".7"/><rect x="58.6" y="33.2" width="2.8" height="9.8" rx="1.4" fill="#4FA57E"/><rect x="58.6" y="33.2" width="1.1" height="9.8" rx=".5" fill="#B6F0CC"/>
+<path d="M84,45.5 Q84.99,49.01 88.5,50 Q84.99,50.99 84,54.5 Q83.01,50.99 79.5,50 Q83.01,49.01 84,45.5Z" fill="#fff" opacity="0.9"/>
+</svg>

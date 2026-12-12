@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="r2_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="r2_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="r2_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<linearGradient id="r2_pot" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#BDEDE0"/><stop offset="0.35" stop-color="#E6FAF3"/><stop offset="0.75" stop-color="#7CC4B4"/><stop offset="1" stop-color="#4A8E84"/></linearGradient>
+<linearGradient id="r2_in" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3E7A72"/><stop offset="1" stop-color="#69A99C"/></linearGradient></defs>
+<ellipse cx="60" cy="97" rx="23.9" ry="5" fill="#04061A" opacity=".45" filter="url(#r2_blur)"/>
+<ellipse cx="60" cy="96.5" rx="15.6" ry="2.6" fill="#04061A" opacity=".55" filter="url(#r2_blur1)"/>
+<path d="M40,66 L46,62 L52,68 L58,60 L64,66 L70,61 L76,66 L80,64 Q84,80 74,94 L46,94 Q36,80 40,66Z" fill="url(#r2_pot)"/>
+<path d="M42,66 L46,63 L52,69 L58,61 L64,67 L70,62 L76,67 L78,66 Q74,72 60,72 Q46,72 42,66Z" fill="url(#r2_in)"/>
+<path d="M40,78 Q60,86 81,78 L80,84 Q60,92 41,84Z" fill="#F0B45C" opacity=".85"/>
+<path d="M50,82 l3,3 3,-3 3,3 3,-3 3,3 3,-3 3,3" stroke="#FFF3D6" stroke-width="1" fill="none"/>
+<path d="M45,72 Q44,82 48,90" stroke="#fff" stroke-width="2.4" fill="none" opacity=".75" stroke-linecap="round"/>
+<polygon points="82,90 90,86 94,92 86,96" fill="#7CC4B4"/><polygon points="82,90 90,86 88,88 83,91" fill="#E6FAF3"/>
+<polygon points="30,94 34,88 38,93" fill="#4A8E84"/>
+</svg>

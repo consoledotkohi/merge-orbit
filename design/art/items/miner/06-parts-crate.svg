@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="a6_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="a6_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="a6_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<radialGradient id="a6_halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#8FD3FF" stop-opacity=".42"/><stop offset=".6" stop-color="#8FD3FF" stop-opacity=".14"/><stop offset="1" stop-color="#8FD3FF" stop-opacity="0"/></radialGradient>
+<linearGradient id="a6_left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9AD8FF"/><stop offset="1" stop-color="#5B9BE6"/></linearGradient>
+<linearGradient id="a6_right" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A86D4"/><stop offset="1" stop-color="#3461A8"/></linearGradient>
+<linearGradient id="a6_in" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16285A"/><stop offset="1" stop-color="#2B4C8C"/></linearGradient>
+<radialGradient id="a6_gface" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#FFF2CC"/><stop offset="1" stop-color="#E9A54E"/></radialGradient>
+<linearGradient id="a6_wr" x1="0" x2="1"><stop offset="0" stop-color="#8E99C9"/><stop offset=".4" stop-color="#F4F6FF"/><stop offset="1" stop-color="#9AA5D3"/></linearGradient>
+<linearGradient id="a6_gold" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFE3A3"/><stop offset="1" stop-color="#D9963F"/></linearGradient>
+</defs>
+<circle cx="60" cy="58" r="56" fill="url(#a6_halo)"/>
+<ellipse cx="60" cy="97" rx="39.6" ry="5" fill="#04061A" opacity=".45" filter="url(#a6_blur)"/>
+<ellipse cx="60" cy="96.5" rx="25.8" ry="2.6" fill="#04061A" opacity=".55" filter="url(#a6_blur1)"/>
+<polygon points="60,38 92,54 60,70 28,54" fill="#BFE6FF" stroke="#BFE6FF" stroke-width="3" stroke-linejoin="round"/>
+<polygon points="60.0,39.92 88.16,54.0 60.0,68.08 31.84,54.0" fill="url(#a6_in)"/>
+<!-- contents -->
+<g transform="rotate(-24 50 40)">
+<rect x="46" y="20" width="8" height="34" rx="4" fill="url(#a6_wr)"/>
+<path d="M50,8 a9,9 0 1 0 0.1,0 Z M47,10 L53,10 L53,19 L47,19Z" fill="url(#a6_wr)" fill-rule="evenodd"/>
+<rect x="48" y="24" width="1.6" height="26" rx=".8" fill="#fff" opacity=".9"/>
+</g>
+<path d="M67.95,32.27 L68.19,29.15 L71.81,29.15 L72.05,32.27 L74.02,33.08 L76.40,31.05 L78.95,33.60 L76.92,35.98 L77.73,37.95 L80.85,38.19 L80.85,41.81 L77.73,42.05 L76.92,44.02 L78.95,46.40 L76.40,48.95 L74.02,46.92 L72.05,47.73 L71.81,50.85 L68.19,50.85 L67.95,47.73 L65.98,46.92 L63.60,48.95 L61.05,46.40 L63.08,44.02 L62.27,42.05 L59.15,41.81 L59.15,38.19 L62.27,37.95 L63.08,35.98 L61.05,33.60 L63.60,31.05 L65.98,33.08Z" transform="translate(1.6 2.2)" fill="#A86827"/><path d="M67.95,32.27 L68.19,29.15 L71.81,29.15 L72.05,32.27 L74.02,33.08 L76.40,31.05 L78.95,33.60 L76.92,35.98 L77.73,37.95 L80.85,38.19 L80.85,41.81 L77.73,42.05 L76.92,44.02 L78.95,46.40 L76.40,48.95 L74.02,46.92 L72.05,47.73 L71.81,50.85 L68.19,50.85 L67.95,47.73 L65.98,46.92 L63.60,48.95 L61.05,46.40 L63.08,44.02 L62.27,42.05 L59.15,41.81 L59.15,38.19 L62.27,37.95 L63.08,35.98 L61.05,33.60 L63.60,31.05 L65.98,33.08Z" transform="translate(0.8 1.1)" fill="#C07B31"/>
+<path d="M67.95,32.27 L68.19,29.15 L71.81,29.15 L72.05,32.27 L74.02,33.08 L76.40,31.05 L78.95,33.60 L76.92,35.98 L77.73,37.95 L80.85,38.19 L80.85,41.81 L77.73,42.05 L76.92,44.02 L78.95,46.40 L76.40,48.95 L74.02,46.92 L72.05,47.73 L71.81,50.85 L68.19,50.85 L67.95,47.73 L65.98,46.92 L63.60,48.95 L61.05,46.40 L63.08,44.02 L62.27,42.05 L59.15,41.81 L59.15,38.19 L62.27,37.95 L63.08,35.98 L61.05,33.60 L63.60,31.05 L65.98,33.08Z" fill="url(#a6_gface)"/>
+<circle cx="70" cy="40" r="3" fill="#7A4A1C"/>
+<path d="M62.5,35 A9,9 0 0 1 67,31.5" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".9"/>
+<rect x="36" y="46" width="12" height="9" rx="2.5" fill="#FF9AD5" transform="rotate(14 42 50)"/>
+<rect x="36" y="46" width="12" height="3" rx="1.5" fill="#FFD0EC" transform="rotate(14 42 50)"/>
+<!-- front faces -->
+<polygon points="28,54 60,70 60,96 28,80" fill="url(#a6_left)" stroke="#7DBDF7" stroke-width="3" stroke-linejoin="round"/>
+<polygon points="60,70 92,54 92,80 60,96" fill="url(#a6_right)" stroke="#3F73BE" stroke-width="3" stroke-linejoin="round"/>
+<path d="M29,55 L60,71 L91,55" stroke="#E4F5FF" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" opacity=".9"/>
+<polygon points="36,66 52,74 52,82 36,74" fill="#fff" opacity=".8" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+<path d="M39,70 L49,75 M39,73.5 L46,77" stroke="#5B9BE6" stroke-width="1.4" stroke-linecap="round"/>
+<polygon points="57.5,71 62.5,71 62.5,96 57.5,96" fill="url(#a6_gold)"/>
+<polygon points="28,56 32,58 32,81 28,79" fill="#F0B45C"/>
+<polygon points="88,58 92,56 92,79 88,81" fill="#B9772F"/>
+<path d="M66,78 L88,67" stroke="#8FD3FF" stroke-width="1" opacity=".5" stroke-linecap="round"/>
+<path d="M26,26.5 Q26.77,29.23 29.5,30 Q26.77,30.77 26,33.5 Q25.23,30.77 22.5,30 Q25.23,29.23 26,26.5Z" fill="#CFF0FF" opacity="0.7"/>
+</svg>

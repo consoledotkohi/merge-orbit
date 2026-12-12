@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><radialGradient id="s7_halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#8FD3FF" stop-opacity=".44"/><stop offset=".6" stop-color="#8FD3FF" stop-opacity=".15"/><stop offset="1" stop-color="#8FD3FF" stop-opacity="0"/></radialGradient></defs><circle cx="60" cy="58" r="54" fill="url(#s7_halo)"/><defs><filter id="s7_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="s7_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="s7_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter><linearGradient id="s7_stem" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFF6EA"/><stop offset="0.4" stop-color="#F6E6D2"/><stop offset="1" stop-color="#C9B09A"/></linearGradient><radialGradient id="s7_cap" cx=".36" cy=".25" r=".75"><stop offset="0" stop-color="#F2FCFF"/><stop offset="0.45" stop-color="#8FD3FF"/><stop offset="1" stop-color="#3F78C7"/></radialGradient>
+<linearGradient id="s7_metal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFE3A3"/><stop offset="0.3" stop-color="#FFF3D6"/><stop offset="0.6" stop-color="#F0B45C"/><stop offset="1" stop-color="#A9672A"/></linearGradient>
+<radialGradient id="s7_glass" cx=".4" cy=".4" r=".7"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.5" stop-color="#CDEFFF"/><stop offset="1" stop-color="#7FB6E6"/></radialGradient>
+<filter id="s7_glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter></defs>
+<ellipse cx="60" cy="97" rx="32.2" ry="5" fill="#04061A" opacity=".45" filter="url(#s7_blur)"/>
+<ellipse cx="60" cy="96.5" rx="21.0" ry="2.6" fill="#04061A" opacity=".55" filter="url(#s7_blur1)"/>
+<path d="M50,22 A10,10 0 0 1 70,22" stroke="#C98538" stroke-width="3.4" fill="none" stroke-linecap="round"/>
+<path d="M50,22 A10,10 0 0 1 70,22" stroke="#FFE3A3" stroke-width="1.2" fill="none" stroke-linecap="round" transform="translate(-.6 -.6)"/>
+<ellipse cx="60" cy="60" rx="30" ry="28" fill="#8FD3FF" opacity=".5" filter="url(#s7_glow)"/>
+<ellipse cx="60" cy="60" rx="24" ry="26" fill="url(#s7_glass)" opacity=".92"/>
+<circle cx="60" cy="64" r="12" fill="#E3FBFF" filter="url(#s7_glow)"/>
+<g transform="rotate(0 60 78)"><path d="M56.5,78 L57.06,68 L62.94,68 L63.5,78 Q60,79.26 56.5,78Z" fill="url(#s7_stem)"/><rect x="57.9" y="70" width="1.0" height="6" rx="0.5" fill="#fff" opacity=".7"/><ellipse cx="60" cy="69.5" rx="9.9" ry="2.4" fill="#9CCDF0"/><ellipse cx="60" cy="70.5" rx="3.9" ry="1.1" fill="#7A4A86" opacity=".35"/><path d="M49.0,68 C49.0,53.7 71.0,53.7 71.0,68 Q60,70.4 49.0,68Z" fill="url(#s7_cap)"/><path d="M52.1,64.2 Q53.4,58.6 58.9,57.8" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".9"/><path d="M62.2,69.3 Q69.2,68.2 70.0,64.7" stroke="#8FD3FF" stroke-width="1" fill="none" opacity=".45" stroke-linecap="round"/></g>
+<circle cx="48" cy="56" r="1.8" fill="#fff"/><circle cx="72" cy="50" r="1.4" fill="#fff"/><circle cx="66" cy="44" r="1.1" fill="#E3FBFF"/><circle cx="52" cy="46" r="1" fill="#E3FBFF"/>
+<path d="M42,52 Q44,40 54,36" stroke="#fff" stroke-width="3" fill="none" opacity=".85" stroke-linecap="round"/>
+<path d="M36,60 Q60,52 84,60" stroke="#C98538" stroke-width="2.4" fill="none" opacity=".7"/>
+<rect x="42" y="30" width="36" height="6" fill="url(#s7_metal)"/><ellipse cx="60.0" cy="36" rx="18.0" ry="4" fill="url(#s7_metal)"/><ellipse cx="60.0" cy="30" rx="18.0" ry="4" fill="#FFF3D6"/>
+<polygon points="56,26 64,26 66,30 54,30" fill="#F0B45C"/>
+<rect x="38" y="84" width="44" height="6" fill="url(#s7_metal)"/><ellipse cx="60.0" cy="90" rx="22.0" ry="5" fill="url(#s7_metal)"/><ellipse cx="60.0" cy="84" rx="22.0" ry="5" fill="#FFF3D6"/>
+<path d="M96,31.5 Q96.99,35.01 100.5,36 Q96.99,36.99 96,40.5 Q95.01,36.99 91.5,36 Q95.01,35.01 96,31.5Z" fill="#E3F6FF" opacity="0.85"/><path d="M22,67 Q22.66,69.34 25,70 Q22.66,70.66 22,73 Q21.34,70.66 19,70 Q21.34,69.34 22,67Z" fill="#fff" opacity="0.7"/>
+</svg>

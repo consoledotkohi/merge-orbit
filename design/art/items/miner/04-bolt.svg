@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="a4_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="a4_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="a4_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<linearGradient id="a4_shaft" x1="0" x2="1"><stop offset="0" stop-color="#7C87B8"/><stop offset=".3" stop-color="#F2F5FF"/><stop offset=".55" stop-color="#BAC4EA"/><stop offset="1" stop-color="#5F6A9B"/></linearGradient>
+<linearGradient id="a4_top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFF3CF"/><stop offset="1" stop-color="#F6C670"/></linearGradient>
+<linearGradient id="a4_front" x1="0" x2="1"><stop offset="0" stop-color="#F0B45C"/><stop offset=".35" stop-color="#FFE3A3"/><stop offset=".6" stop-color="#E7A24D"/><stop offset="1" stop-color="#C98538"/></linearGradient>
+<linearGradient id="a4_ao" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1A1F40" stop-opacity=".55"/><stop offset="1" stop-color="#1A1F40" stop-opacity="0"/></linearGradient>
+</defs>
+<ellipse cx="60" cy="97" rx="18.4" ry="5" fill="#04061A" opacity=".45" filter="url(#a4_blur)"/>
+<ellipse cx="60" cy="96.5" rx="12.0" ry="2.6" fill="#04061A" opacity=".55" filter="url(#a4_blur1)"/>
+<rect x="50" y="44" width="20" height="48" fill="url(#a4_shaft)"/>
+<ellipse cx="60" cy="92" rx="10" ry="3.6" fill="url(#a4_shaft)"/>
+<rect x="50" y="44" width="20" height="12" fill="url(#a4_ao)"/>
+<path d="M50,56 Q60,60.6 70,54.8" stroke="#66719F" stroke-width="2" fill="none" opacity=".75" stroke-linecap="round"/><path d="M50,57.8 Q60,62.4 70,56.6" stroke="#fff" stroke-width="1" fill="none" opacity=".55" stroke-linecap="round"/><path d="M50,63 Q60,67.6 70,61.8" stroke="#66719F" stroke-width="2" fill="none" opacity=".75" stroke-linecap="round"/><path d="M50,64.8 Q60,69.4 70,63.6" stroke="#fff" stroke-width="1" fill="none" opacity=".55" stroke-linecap="round"/><path d="M50,70 Q60,74.6 70,68.8" stroke="#66719F" stroke-width="2" fill="none" opacity=".75" stroke-linecap="round"/><path d="M50,71.8 Q60,76.4 70,70.6" stroke="#fff" stroke-width="1" fill="none" opacity=".55" stroke-linecap="round"/><path d="M50,77 Q60,81.6 70,75.8" stroke="#66719F" stroke-width="2" fill="none" opacity=".75" stroke-linecap="round"/><path d="M50,78.8 Q60,83.4 70,77.6" stroke="#fff" stroke-width="1" fill="none" opacity=".55" stroke-linecap="round"/><path d="M50,84 Q60,88.6 70,82.8" stroke="#66719F" stroke-width="2" fill="none" opacity=".75" stroke-linecap="round"/><path d="M50,85.8 Q60,90.4 70,84.6" stroke="#fff" stroke-width="1" fill="none" opacity=".55" stroke-linecap="round"/>
+<rect x="54" y="58" width="2.2" height="32" rx="1.1" fill="#fff" opacity=".85"/>
+<polygon points="36,30 48.0,39 48.0,50 36,41" fill="#F0B45C" stroke="#F0B45C" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="48.0,39 72.0,39 72.0,50 48.0,50" fill="url(#a4_front)" stroke="#E7A24D" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="72.0,39 84,30 84,41 72.0,50" fill="#B4722C" stroke="#B4722C" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="84,30 72.0,39 48.0,39 36,30 48.0,21 72.0,21" fill="url(#a4_top)" stroke="#FFE8B4" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="69.12,30.0 64.56,33.42 55.44,33.42 50.879999999999995,30.0 55.44,26.58 64.56,26.58" fill="#C88138"/>
+<polygon points="69.12,30.0 64.56,33.42 55.44,33.42 50.879999999999995,30.0 50.879999999999995,32.0 69.12,32.0" fill="#F7CF83" opacity=".7"/>
+<rect x="53" y="41" width="3" height="7" rx="1.5" fill="#fff" opacity=".9"/>
+<path d="M50.0,22.5 L70.0,22.5" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".9"/>
+<path d="M37.5,31 L48.0,40" stroke="#fff" stroke-width="1.2" stroke-linecap="round" opacity=".6"/>
+<path d="M75,31.5 Q75.99,35.01 79.5,36 Q75.99,36.99 75,40.5 Q74.01,36.99 70.5,36 Q74.01,35.01 75,31.5Z" fill="#fff" opacity="0.9"/>
+</svg>

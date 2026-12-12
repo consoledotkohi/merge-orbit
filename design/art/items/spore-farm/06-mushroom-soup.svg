@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><radialGradient id="s6_halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FF9AD5" stop-opacity=".44"/><stop offset=".6" stop-color="#FF9AD5" stop-opacity=".15"/><stop offset="1" stop-color="#FF9AD5" stop-opacity="0"/></radialGradient></defs><circle cx="60" cy="58" r="54" fill="url(#s6_halo)"/><defs><filter id="s6_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="s6_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="s6_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<linearGradient id="s6_bowl" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFF0FA"/><stop offset="0.35" stop-color="#FFD6EE"/><stop offset="0.75" stop-color="#E98CC2"/><stop offset="1" stop-color="#B25C92"/></linearGradient>
+<radialGradient id="s6_soup" cx=".4" cy=".4" r=".7"><stop offset="0" stop-color="#FFF4DE"/><stop offset="1" stop-color="#F2C98E"/></radialGradient>
+<linearGradient id="s6_spoon" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8E99C9"/><stop offset="0.3" stop-color="#F2F5FF"/><stop offset="0.6" stop-color="#B9C3E8"/><stop offset="1" stop-color="#5F6A9B"/></linearGradient>
+</defs>
+<ellipse cx="60" cy="97" rx="36.8" ry="5" fill="#04061A" opacity=".45" filter="url(#s6_blur)"/>
+<ellipse cx="60" cy="96.5" rx="24.0" ry="2.6" fill="#04061A" opacity=".55" filter="url(#s6_blur1)"/>
+<ellipse cx="60" cy="93" rx="14" ry="3.4" fill="#B25C92"/>
+<ellipse cx="60" cy="58" rx="34" ry="10" fill="#B25C92"/>
+<ellipse cx="60" cy="59" rx="30" ry="8" fill="url(#s6_soup)"/>
+<g><ellipse cx="50" cy="58" rx="6" ry="2.6" fill="#E6DEFF"/><ellipse cx="50" cy="57.4" rx="5" ry="1.8" fill="#C9B8FF"/>
+<ellipse cx="68" cy="61" rx="5.5" ry="2.3" fill="#FFE3F4"/><ellipse cx="68" cy="60.4" rx="4.6" ry="1.6" fill="#FF9AD5"/>
+<ellipse cx="62" cy="55" rx="3.6" ry="1.6" fill="#7EDBA6"/><circle cx="44" cy="62" r="1.2" fill="#7EDBA6"/><circle cx="76" cy="57" r="1.2" fill="#7EDBA6"/></g>
+<g transform="rotate(28 84 50)"><rect x="82" y="26" width="5" height="34" rx="2.5" fill="url(#s6_spoon)"/><rect x="83" y="28" width="1.5" height="28" rx=".8" fill="#fff"/></g>
+<path d="M26,58 A34,32 0 0 0 94,58 Q60,72 26,58Z" fill="url(#s6_bowl)"/>
+<path d="M26,58 Q60,72 94,58" stroke="#FFF0FA" stroke-width="3" fill="none" stroke-linecap="round"/>
+<path d="M33,66 Q37,80 48,86" stroke="#fff" stroke-width="3" fill="none" opacity=".85" stroke-linecap="round"/>
+<path d="M48,48 Q44,40 50,34 Q56,28 52,20" stroke="#fff" stroke-width="2.6" fill="none" opacity=".55" stroke-linecap="round"/>
+<path d="M64,46 Q60,38 66,32 Q72,26 68,18" stroke="#fff" stroke-width="2.2" fill="none" opacity=".45" stroke-linecap="round"/>
+<polygon points="60.00,73.50 61.18,76.38 64.28,76.61 61.90,78.62 62.65,81.64 60.00,80.00 57.35,81.64 58.10,78.62 55.72,76.61 58.82,76.38" fill="#fff" opacity=".7"/>
+<path d="M24,34.5 Q24.77,37.23 27.5,38 Q24.77,38.77 24,41.5 Q23.23,38.77 20.5,38 Q23.23,37.23 24,34.5Z" fill="#FFE3F4" opacity="0.7"/>
+</svg>

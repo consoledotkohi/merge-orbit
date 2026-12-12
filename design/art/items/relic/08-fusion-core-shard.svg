@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><radialGradient id="r8_halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#B9A4FF" stop-opacity=".85"/><stop offset=".35" stop-color="#8A6CFF" stop-opacity=".5"/><stop offset=".7" stop-color="#8FD3FF" stop-opacity=".15"/><stop offset="1" stop-color="#8FD3FF" stop-opacity="0"/></radialGradient></defs><circle cx="60" cy="52" r="52" fill="url(#r8_halo)"/><defs><filter id="r8_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="r8_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="r8_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<linearGradient id="r8_ped" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8E99C9"/><stop offset="0.3" stop-color="#F2F5FF"/><stop offset="0.6" stop-color="#B9C3E8"/><stop offset="1" stop-color="#5F6A9B"/></linearGradient>
+<filter id="r8_glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter></defs>
+<ellipse cx="60" cy="97" rx="41.4" ry="5" fill="#04061A" opacity=".45" filter="url(#r8_blur)"/>
+<ellipse cx="60" cy="96.5" rx="27.0" ry="2.6" fill="#04061A" opacity=".55" filter="url(#r8_blur1)"/>
+<rect x="42" y="86" width="36" height="6" fill="url(#r8_ped)"/><ellipse cx="60.0" cy="92" rx="18.0" ry="5" fill="url(#r8_ped)"/><ellipse cx="60.0" cy="86" rx="18.0" ry="5" fill="#E6EAFB"/>
+<path d="M50,86 L54,80 L66,80 L70,86Z" fill="#8E99C9"/>
+<ellipse cx="60" cy="86" rx="14" ry="3" fill="#8A6CFF" opacity=".7" filter="url(#r8_soft)"/>
+<ellipse cx="60" cy="50" rx="24" ry="32" fill="#B9A4FF" opacity=".6" filter="url(#r8_glow)"/>
+<polygon points="60.0,18.0 76.0,34.0 56.0,44.0" fill="#CDC4EF" stroke="#CDC4EF" stroke-width=".6" stroke-linejoin="round"/><polygon points="76.0,34.0 80.0,58.0 56.0,44.0" fill="#836CD8" stroke="#836CD8" stroke-width=".6" stroke-linejoin="round"/><polygon points="80.0,58.0 68.0,78.0 56.0,44.0" fill="#6A4FD0" stroke="#6A4FD0" stroke-width=".6" stroke-linejoin="round"/><polygon points="68.0,78.0 52.0,80.0 56.0,44.0" fill="#745BD3" stroke="#745BD3" stroke-width=".6" stroke-linejoin="round"/><polygon points="52.0,80.0 40.0,60.0 56.0,44.0" fill="#8D78DB" stroke="#8D78DB" stroke-width=".6" stroke-linejoin="round"/><polygon points="40.0,60.0 44.0,34.0 56.0,44.0" fill="#D4CCF1" stroke="#D4CCF1" stroke-width=".6" stroke-linejoin="round"/><polygon points="44.0,34.0 60.0,18.0 56.0,44.0" fill="#F8F7FD" stroke="#F8F7FD" stroke-width=".6" stroke-linejoin="round"/>
+<polygon points="44,34 60,18 62,30 52,40" fill="#fff" opacity=".6"/>
+<circle cx="60" cy="50" r="8" fill="#fff" opacity=".85" filter="url(#r8_soft)"/>
+<circle cx="60" cy="50" r="4" fill="#fff"/>
+<path d="M76,34 L70,46 L80,58" stroke="#FF9AD5" stroke-width="1.6" fill="none" opacity=".8" stroke-linejoin="round"/>
+<polygon points="24.0,40.0 30.0,36.0 28.0,40.0" fill="#FEFEFF"/><polygon points="30.0,36.0 32.0,44.0 28.0,40.0" fill="#8872D9"/><polygon points="32.0,44.0 26.0,46.0 28.0,40.0" fill="#7158D2"/><polygon points="26.0,46.0 24.0,40.0 28.0,40.0" fill="#AA9BE4"/>
+<polygon points="92.0,62.0 98.0,58.0 96.0,62.0" fill="#FEFEFF"/><polygon points="98.0,58.0 100.0,66.0 96.0,62.0" fill="#8872D9"/><polygon points="100.0,66.0 94.0,68.0 96.0,62.0" fill="#7158D2"/><polygon points="94.0,68.0 92.0,62.0 96.0,62.0" fill="#AA9BE4"/>
+<polygon points="86.0,22.0 90.0,20.0 88.0,23.0" fill="#F0EDFA"/><polygon points="90.0,20.0 91.0,25.0 88.0,23.0" fill="#9481DD"/><polygon points="91.0,25.0 87.0,26.0 88.0,23.0" fill="#6D52D1"/><polygon points="87.0,26.0 86.0,22.0 88.0,23.0" fill="#B9ACE9"/>
+<g transform="rotate(-18 60 50)"><path d="M10,50 A50,12 0 0 0 110,50" stroke="#E3F6FF" stroke-width="2.4" fill="none" stroke-linecap="round" opacity=".9"/></g>
+<path d="M102,9 Q103.54,14.46 109,16 Q103.54,17.54 102,23 Q100.46,17.54 95,16 Q100.46,14.46 102,9Z" fill="#fff" opacity="1"/><path d="M16,15.5 Q16.99,19.01 20.5,20 Q16.99,20.99 16,24.5 Q15.01,20.99 11.5,20 Q15.01,19.01 16,15.5Z" fill="#fff" opacity="0.9"/><path d="M106,80.5 Q106.77,83.23 109.5,84 Q106.77,84.77 106,87.5 Q105.23,84.77 102.5,84 Q105.23,83.23 106,80.5Z" fill="#fff" opacity="0.8"/><path d="M14,71 Q14.66,73.34 17,74 Q14.66,74.66 14,77 Q13.34,74.66 11,74 Q13.34,73.34 14,71Z" fill="#fff" opacity="0.7"/>
+</svg>

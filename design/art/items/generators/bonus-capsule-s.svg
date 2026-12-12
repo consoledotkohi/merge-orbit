@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="ks_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="ks_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="ks_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter></defs>
+<ellipse cx="60" cy="97" rx="14.7" ry="5" fill="#04061A" opacity=".45" filter="url(#ks_blur)"/>
+<ellipse cx="60" cy="96.5" rx="9.6" ry="2.6" fill="#04061A" opacity=".55" filter="url(#ks_blur1)"/>
+<defs><radialGradient id="ks_top" cx=".38" cy=".3" r=".8"><stop offset="0" stop-color="#FFFFFF"/><stop offset="0.45" stop-color="#FFD0EC"/><stop offset="1" stop-color="#E070AE"/></radialGradient>
+<radialGradient id="ks_bot" cx=".38" cy=".1" r=".9"><stop offset="0" stop-color="#F2F5FF"/><stop offset="0.5" stop-color="#B9C3E8"/><stop offset="1" stop-color="#5F6A9B"/></radialGradient>
+<linearGradient id="ks_band" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE3A3"/><stop offset="0.35" stop-color="#FFF3D6"/><stop offset="0.7" stop-color="#F0B45C"/><stop offset="1" stop-color="#B9772F"/></linearGradient>
+<filter id="ks_glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3"/></filter></defs><path d="M44,79 A16,16 0 0 0 76,79Z" fill="url(#ks_bot)"/><path d="M44,79 A16,16 0 0 1 76,79Z" fill="url(#ks_top)" opacity=".95"/><polygon points="60.00,68.76 61.03,71.50 63.96,71.63 61.67,73.46 62.45,76.29 60.00,74.68 57.55,76.29 58.33,73.46 56.04,71.63 58.97,71.50" fill="#FFD98A"/><rect x="44" y="77.6" width="32" height="2.9" rx="1.4" fill="url(#ks_band)"/><circle cx="60" cy="79" r="2.2" fill="#8FD3FF"/><circle cx="59.4" cy="78.4" r="0.8" fill="#fff"/><path d="M48.5,73.9 Q50.1,66.5 57.1,64.9" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".9"/><path d="M63.2,94.2 A16,16 0 0 0 75.2,82.2" stroke="#8FD3FF" stroke-width="1.1" fill="none" opacity=".45" stroke-linecap="round"/>
+</svg>

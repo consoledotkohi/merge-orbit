@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="l2_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="l2_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="l2_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter></defs>
+<ellipse cx="60" cy="97" rx="21.2" ry="5" fill="#04061A" opacity=".45" filter="url(#l2_blur)"/>
+<ellipse cx="60" cy="96.5" rx="13.8" ry="2.6" fill="#04061A" opacity=".55" filter="url(#l2_blur1)"/>
+<polygon points="62.4,55.0 68.4,69.0 83.4,70.0 72.4,80.0 75.4,95.0 62.4,87.0 56.4,77.0" fill="#B9842F" stroke="#B9842F" stroke-width="2" stroke-linejoin="round"/><polygon points="61.2,53.5 67.2,67.5 82.2,68.5 71.2,78.5 74.2,93.5 61.2,85.5 55.2,75.5" fill="#B9842F" stroke="#B9842F" stroke-width="2" stroke-linejoin="round"/>
+<polygon points="60.0,52.0 66.0,66.0 63.0,70.0" fill="#FDF4DC" stroke="#FDF4DC" stroke-width=".6" stroke-linejoin="round"/><polygon points="66.0,66.0 81.0,67.0 63.0,70.0" fill="#F1CF8F" stroke="#F1CF8F" stroke-width=".6" stroke-linejoin="round"/><polygon points="81.0,67.0 70.0,77.0 63.0,70.0" fill="#ECC173" stroke="#ECC173" stroke-width=".6" stroke-linejoin="round"/><polygon points="70.0,77.0 73.0,92.0 63.0,70.0" fill="#E9B860" stroke="#E9B860" stroke-width=".6" stroke-linejoin="round"/><polygon points="73.0,92.0 60.0,84.0 63.0,70.0" fill="#EABB67" stroke="#EABB67" stroke-width=".6" stroke-linejoin="round"/><polygon points="60.0,84.0 54.0,74.0 63.0,70.0" fill="#F0CE8E" stroke="#F0CE8E" stroke-width=".6" stroke-linejoin="round"/><polygon points="54.0,74.0 60.0,52.0 63.0,70.0" fill="#FFFBEA" stroke="#FFFBEA" stroke-width=".6" stroke-linejoin="round"/>
+<path d="M54,74 L60,84 L73,92" stroke="#fff" stroke-width="1" fill="none" opacity=".5"/>
+<path d="M60,52 L54,74" stroke="#fff" stroke-width="1.4" opacity=".7" stroke-linecap="round"/>
+<circle cx="48" cy="60" r="1.6" fill="#FFF3D6"/><circle cx="84" cy="58" r="1.2" fill="#FFF3D6"/>
+</svg>

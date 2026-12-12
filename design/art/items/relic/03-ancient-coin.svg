@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="240" height="240">
+<defs><filter id="r3_blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.6"/></filter>
+<filter id="r3_blur1" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+<filter id="r3_soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.4"/></filter>
+<radialGradient id="r3_face" cx=".36" cy=".32" r=".75"><stop offset="0" stop-color="#FFF3D6"/><stop offset="0.6" stop-color="#F2C77A"/><stop offset="1" stop-color="#D49A4C"/></radialGradient>
+<linearGradient id="r3_edge" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#E2A04A"/><stop offset="1" stop-color="#9A5E22"/></linearGradient></defs>
+<ellipse cx="60" cy="97" rx="23.0" ry="5" fill="#04061A" opacity=".45" filter="url(#r3_blur)"/>
+<ellipse cx="60" cy="96.5" rx="15.0" ry="2.6" fill="#04061A" opacity=".55" filter="url(#r3_blur1)"/>
+<g transform="rotate(-12 60 72)">
+<ellipse cx="64" cy="72" rx="20" ry="24" fill="url(#r3_edge)"/>
+<rect x="60" y="48" width="4" height="48" fill="url(#r3_edge)"/>
+<ellipse cx="60" cy="72" rx="20" ry="24" fill="url(#r3_face)"/>
+<ellipse cx="60" cy="72" rx="15.5" ry="19" fill="none" stroke="#C98538" stroke-width="1.6" opacity=".7"/>
+<ellipse cx="60.6" cy="72.8" rx="15.5" ry="19" fill="none" stroke="#FFF3D6" stroke-width=".8" opacity=".8"/>
+<polygon points="60.80,64.00 63.15,69.76 69.36,70.22 64.60,74.24 66.09,80.28 60.80,77.00 55.51,80.28 57.00,74.24 52.24,70.22 58.45,69.76" fill="#C98538" opacity=".7"/>
+<polygon points="60.00,63.00 62.35,68.76 68.56,69.22 63.80,73.24 65.29,79.28 60.00,76.00 54.71,79.28 56.20,73.24 51.44,69.22 57.65,68.76" fill="#FBD995"/>
+<ellipse cx="52" cy="60" rx="4" ry="6" fill="#fff" opacity=".45" filter="url(#r3_soft)"/>
+</g>
+</svg>
