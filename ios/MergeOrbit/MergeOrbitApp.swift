@@ -4,7 +4,7 @@ import SwiftUI
 struct MergeOrbitApp: App {
     var body: some Scene {
         WindowGroup {
-            BoardView()
+            MergeScreen()
         }
     }
 }
