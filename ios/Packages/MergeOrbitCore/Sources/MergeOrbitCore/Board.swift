@@ -48,6 +48,13 @@ public struct Board: Hashable, Codable, Sendable {
             }
     }
 
+    public var generatorChains: Set<ItemChain> {
+        Set(cells.compactMap { cell in
+            if case .generator(let generator) = cell { return generator.chain }
+            return nil
+        })
+    }
+
     public var emptyCount: Int { cells.filter { $0 == .empty }.count }
     public var scrapCount: Int { cells.filter { $0 == .scrap }.count }
 

@@ -38,6 +38,7 @@ public struct MergeGame: Codable, Sendable {
     public private(set) var storageCapacity: Int
     public private(set) var chapter: Int
     public private(set) var station: StationProgress
+    private var tutorialDropsRemaining: Int?
     /** 처음 만들어 본 아이템 (도감) */
     public private(set) var discovered: Set<Item>
 
@@ -53,12 +54,14 @@ public struct MergeGame: Codable, Sendable {
         self.storage = []
         self.storageCapacity = storageCapacity
         self.chapter = chapter
-        self.station = StationProgress(board: board, now: energy.lastRegenAt)
+        self.station = StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
         self.discovered = []
     }
 
     public static func newGame(now: Date) -> MergeGame {
-        MergeGame(energy: Energy(now: now))
+        var game = MergeGame(energy: Energy(now: now))
+        game.tutorialDropsRemaining = 4
+        return game
     }
 
     // MARK: 드래그
@@ -108,8 +111,18 @@ public struct MergeGame: Codable, Sendable {
 
     // MARK: 생성기
 
+    public var availableMultipliers: [EnergyMultiplier] {
+        var options = [EnergyMultiplier.x1]
+        if station.projects.completed(Building.boilerRoom) { options.append(.x2) }
+        if station.projects.completed(Building.turbine) { options.append(.x4) }
+        if station.projects.completed(Building.resonanceTower) { options.append(.x8) }
+        return options
+    }
+
     public mutating func cycleMultiplier() {
-        multiplier = multiplier.next(chapter: chapter)
+        let options = availableMultipliers
+        let index = options.firstIndex(of: multiplier) ?? -1
+        multiplier = options[(index + 1) % options.count]
     }
 
     /** 기본 생성기 탭: 에너지를 쓰고 가장 가까운 빈칸에 아이템 생산 */
@@ -123,7 +136,10 @@ public struct MergeGame: Codable, Sendable {
         guard energy.spend(multiplier.energyCost, now: now) else { return .notEnoughEnergy }
 
         var level = multiplier.baseLevel
-        if Double.random(in: 0..<1, using: &rng) < multiplier.bonusChance {
+        let chance = multiplier == .x1 ? Double(generator.level + 1) / 20 : multiplier.bonusChance
+        if let remaining = tutorialDropsRemaining, remaining > 0 {
+            tutorialDropsRemaining = remaining - 1
+        } else if Double.random(in: 0..<1, using: &rng) < chance {
             level += 1
         }
         let item = Item(chain: generator.chain, level: min(level, ItemChain.maxLevel))
@@ -218,30 +234,42 @@ extension MergeGame {
         storageCapacity = try values.decode(Int.self, forKey: .storageCapacity)
         chapter = try values.decode(Int.self, forKey: .chapter)
         discovered = try values.decode(Set<Item>.self, forKey: .discovered)
+        tutorialDropsRemaining = try values.decodeIfPresent(Int.self, forKey: .tutorialDropsRemaining)
         // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
-            ?? StationProgress(board: board, now: .now)
+            ?? StationProgress(board: board, chapter: chapter, now: .now)
     }
 
     public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
 
     /// 이전 단계의 요청을 재전송해도 코어가 두 번 빠지지 않도록 현재 견적과 비교한다.
     public mutating func build(_ building: Building, now: Date) -> Bool {
-        guard buildings.contains(building), station.build(building) else { return false }
-        if building.id == Building.branchOffice && building.stage + 1 == building.maxStage {
+        guard buildings.contains(building) else { return false }
+        var placement: (BoardPosition, Generator)?
+        if let chain = building.generatorUnlock, !board.generatorChains.contains(chain) {
+            guard let free = board.nearestEmpty(to: BoardPosition(column: 3, row: 7)) else { return false }
+            placement = (free, Generator(chain: chain))
+        }
+        guard station.build(building) else { return false }
+        if let (position, generator) = placement { board[position] = .generator(generator) }
+        if building.id == Building.branchOffice && building.finishes {
             storageCapacity = min(storageCapacity + 1, Self.maximumStorageCapacity)
+        }
+        if building.finishes && buildings.allSatisfy(\.isComplete) {
+            station.completeChapter()
+            if chapter < 7 { chapter += 1 }
         }
         refreshDay(now: now)
         return true
     }
 
     public mutating func refreshDay(now: Date) {
-        station.resetDay(board: board, now: now)
+        station.refreshOrders(board: board, chapter: chapter, now: now)
     }
 
     public mutating func deliver(orderID: Int, now: Date) -> Delivery? {
         refreshDay(now: now)
-        let delivery = station.fulfill(id: orderID, board: &board, now: now)
+        let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now)
         if delivery?.leveledUp == true { energy.refill(now: now) }
         return delivery
     }
@@ -249,6 +277,6 @@ extension MergeGame {
     /// 유료 교체는 사용자가 확인한 상한을 전달한 경우에만 허용한다.
     public mutating func replaceOrder(id: Int, now: Date, maxCost: Int = 0) -> Bool {
         refreshDay(now: now)
-        return station.replace(id: id, board: board, now: now, maxCost: maxCost)
+        return station.replace(id: id, board: board, chapter: chapter, now: now, maxCost: maxCost)
     }
 }

@@ -7,8 +7,19 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public let isDaily: Bool
     public let freeReplacementAt: Date
 
-    public var guestID: String { item.chain == .miner ? "tinkerbot" : "porong" }
-    public var guestName: String { item.chain == .miner ? "틴커봇" : "뽀롱이" }
+    private var guest: (id: String, name: String) {
+        switch item.chain {
+        case .miner: ("tinkerbot", "틴커봇")
+        case .hydrofarm: ("porong", "뽀롱이")
+        case .cometTank: id.isMultiple(of: 2) ? ("pengla", "펭글라") : ("fros", "프로스")
+        case .sporeFarm: id.isMultiple(of: 2) ? ("murimuri", "무리무리") : ("kkumul", "꾸물 상단")
+        case .cargoDock: id.isMultiple(of: 2) ? ("octo", "옥토 선장") : ("lumiwhale", "루미웨일")
+        case .plasma: id.isMultiple(of: 2) ? ("electric", "스파키") : ("lizard", "렙토")
+        case .relic: id.isMultiple(of: 2) ? ("echo", "에코링") : ("owl", "부엉 교수")
+        }
+    }
+    public var guestID: String { guest.id }
+    public var guestName: String { guest.name }
     private var value: Int { 1 << (item.level - 1) }
     private var multiplier: Int { isDaily ? 2 : 1 }
     public var experience: Int { value * multiplier }
@@ -51,10 +62,10 @@ public struct StationProgress: Codable, Equatable, Sendable {
     public var level: Int { attainedLevel ?? 1 }
     public var experiencePerLevel: Int { Int((50 * pow(Double(level), 1.3)).rounded(.up)) }
 
-    init(board: Board, now: Date) {
+    init(board: Board, chapter: Int, now: Date) {
         nextReset = Self.nextMidnight(after: now)
         for slot in 0..<3 {
-            issue(slot: slot, board: board, now: now)
+            issue(slot: slot, board: board, chapter: chapter, now: now)
         }
     }
 
@@ -62,14 +73,36 @@ public struct StationProgress: Codable, Equatable, Sendable {
         Calendar.current.dateInterval(of: .day, for: date)!.end
     }
 
-    /// 첫 칸은 항상 2단계다. 새 주문은 다른 칸과 겹치지 않게 하고 이미 만든 물건을 우선한다.
-    private mutating func issue(slot: Int, board: Board, now: Date) {
-        let levels = slot == 0 ? 2...2 : 3...4
-        let available = levels.flatMap { level in
-            [ItemChain.miner, .hydrofarm].map { Item(chain: $0, level: level) }
-        }.filter { candidate in !orders.contains { $0.item == candidate } }
+    private func orderLevels(chapter: Int) -> ClosedRange<Int> {
+        switch chapter {
+        case 1: 2...4
+        case 2, 3: 3...5
+        case 4: 4...6
+        case 5: 4...7
+        case 6: 5...7
+        default: 6...8
+        }
+    }
+
+    /// 첫 칸은 현재 챕터의 가장 쉬운 단계다. 새 주문은 이미 만든 물건을 우선한다.
+    private mutating func issue(slot: Int, board: Board, chapter: Int, now: Date) {
+        let orderLevels = orderLevels(chapter: chapter)
+        let lowest = orderLevels.lowerBound
+        let levels = slot == 0 ? lowest...lowest : (lowest + 1)...orderLevels.upperBound
+        let active = board.generatorChains
+        let chains = ItemChain.allCases.filter { active.contains($0) || $0.unlockChapter == 1 }
+        let candidates = levels.flatMap { level in chains.map { Item(chain: $0, level: level) } }
+        let available = candidates.filter { candidate in !orders.contains { $0.item == candidate } }
         let ready = available.filter { board.count(of: $0) > 0 }
-        let options = ready.isEmpty ? available : ready
+        // 챕터 전환 직후에는 이전 주문이 새 챕터의 최저 단계를 모두 차지할 수 있다.
+        let options: [Item]
+        if !ready.isEmpty {
+            options = ready
+        } else if !available.isEmpty {
+            options = available
+        } else {
+            options = candidates
+        }
         // 새 보드에서는 철광석, 금속판, 우주 상추 순으로 시작한다.
         let item = options[nextID < 3 ? 0 : nextID % options.count]
         nextID += 1
@@ -83,16 +116,24 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
     }
 
-    mutating func resetDay(board: Board, now: Date) {
+    mutating func refreshOrders(board: Board, chapter: Int, now: Date) {
         let newDay = now >= nextReset
         if newDay {
             nextReset = Self.nextMidnight(after: now)
             dailyCompleted = 0
         }
+        let count = projects.completed(Building.plaza) ? 5 : projects.completed(Building.garden) ? 4 : 3
+        while orders.count < count {
+            issue(slot: orders.count, board: board, chapter: chapter, now: now)
+        }
         let daily = dailyCompleted < dailyLimit
         if orders[2].isDaily != daily || (newDay && daily) {
-            issue(slot: 2, board: board, now: now)
+            issue(slot: 2, board: board, chapter: chapter, now: now)
         }
+    }
+
+    mutating func completeChapter() {
+        darkMatter += 30
     }
 
     mutating func build(_ building: Building) -> Bool {
@@ -123,15 +164,15 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return true
     }
 
-    mutating func replace(id: Int, board: Board, now: Date, maxCost: Int) -> Bool {
+    mutating func replace(id: Int, board: Board, chapter: Int, now: Date, maxCost: Int) -> Bool {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return false }
         let price = orders[slot].replacementCost(at: now)
         guard price <= maxCost, spendCredits(price) else { return false }
-        issue(slot: slot, board: board, now: now)
+        issue(slot: slot, board: board, chapter: chapter, now: now)
         return true
     }
 
-    mutating func fulfill(id: Int, board: inout Board, now: Date) -> Delivery? {
+    mutating func fulfill(id: Int, board: inout Board, chapter: Int, now: Date) -> Delivery? {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return nil }
         let order = orders[slot]
         guard let position = BoardLayout.allPositions.first(where: { board[$0] == .item(order.item) })
@@ -150,7 +191,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         credits += delivery.credits
         cores += order.cores
         darkMatter += delivery.darkMatter
-        issue(slot: slot, board: board, now: now)
+        issue(slot: slot, board: board, chapter: chapter, now: now)
         return delivery
     }
 }

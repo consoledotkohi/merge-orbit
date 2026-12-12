@@ -6,13 +6,19 @@ private let start = Date(timeIntervalSince1970: 1_780_000_000)
 private let first = BoardPosition(column: 0, row: 0)
 
 /// Every chapter-one item occurs nine times, enough for repeat deliveries.
-private func stockedGame() -> MergeGame {
+private func stockedGame(lateItems: Bool = false) -> MergeGame {
     var board = Board()
     let catalog = (2...4).flatMap { level in
         [ItemChain.miner, .hydrofarm].map { Item(chain: $0, level: level) }
     }
     for (index, position) in BoardLayout.allPositions.prefix(54).enumerated() {
         board[position] = .item(catalog[index % catalog.count])
+    }
+    if lateItems {
+        for level in 5...7 {
+            board[BoardPosition(column: level - 5, row: 8)] = .item(Item(chain: .miner, level: level))
+            board[BoardPosition(column: level - 2, row: 8)] = .item(Item(chain: .hydrofarm, level: level))
+        }
     }
     return MergeGame(board: board, energy: Energy(current: 12, now: start))
 }
@@ -37,11 +43,12 @@ private func finish(_ id: Int, in game: inout MergeGame) throws {
         if site.isComplete { return }
         let built = game.build(site, now: start)
         try #require(built)
+        if site.stage + 1 == site.maxStage { return }
     }
 }
 
 private func unlockedGame() throws -> MergeGame {
-    var game = try funded(stockedGame(), cores: 1000)
+    var game = try funded(stockedGame(lateItems: true), cores: 1000)
     try finish(11, in: &game)
     try finish(12, in: &game)
     try finish(15, in: &game)
@@ -255,13 +262,31 @@ struct ProgressionTests {
         for _ in 4..<capacity { #expect(game.expandStorage() == true) }
         for site in 41...45 { try finish(site, in: &game) }
         let before = game.station
-        try finish(46, in: &game)
+        // 지점의 마지막 단계는 즉시 5장으로 이동하므로 4장의 견적을 먼저 보관한다.
+        for _ in 0..<2 {
+            let next = try #require(game.buildings.first { $0.id == 46 })
+            #expect(game.build(next, now: start) == true)
+            #expect(game.storageCapacity == capacity)
+        }
+        let last = try #require(game.buildings.first { $0.id == 46 })
+        let finalCost = try #require(last.cost)
+        #expect(game.build(last, now: start) == true)
+        #expect(game.chapter == 5)
         #expect(game.storageCapacity == min(capacity + 1, 10))
         #expect(game.station.credits == before.credits)
-        #expect(game.station.darkMatter == before.darkMatter)
+        #expect(game.station.darkMatter == before.darkMatter + 30)
         #expect(game.storageExpansionPrice == StoragePrice.next(after: min(capacity + 1, 10)))
-        let last = try #require(game.buildings.last)
+        #expect(finalCost == 30)
+        let completed = game.station
+        let slots = game.storageCapacity
         #expect(game.build(last, now: start) == false)
+        #expect(game.station == completed)
+        #expect(game.storageCapacity == slots)
+        let saved = try JSONEncoder().encode(game)
+        var resumed = try JSONDecoder().decode(MergeGame.self, from: saved)
+        #expect(resumed.build(last, now: start) == false)
+        #expect(resumed.storageCapacity == slots)
+        #expect(resumed.station == completed)
     }
 
     @Test func constructionRequiresCoresAndCurrentQuote() throws {
@@ -276,5 +301,126 @@ struct ProgressionTests {
         #expect(game.buildings[0].stage == 1)
         #expect(game.station.dailyLimit == 0)
         #expect(game.buildings.reduce(0) { $0 + $1.maxStage } == 15)
+    }
+}
+
+struct ChapterFlowTests {
+    @Test func firstConstructionFromProductionWithoutSeededResources() throws {
+        var game = MergeGame.newGame(now: start)
+        var rng = FixedRandom(value: .max)
+        for order in game.station.orders {
+            let generator = try #require(BoardLayout.allPositions.first {
+                game.board[$0] == .generator(Generator(chain: order.item.chain))
+            })
+            for _ in 0..<(1 << (order.item.level - 1)) {
+                let produced = game.tapGenerator(at: generator, now: start, using: &rng)
+                guard case .produced = produced else {
+                    Issue.record("생산 실패")
+                    return
+                }
+            }
+            for level in 1..<order.item.level {
+                let cell = Cell.item(Item(chain: order.item.chain, level: level))
+                let matches = BoardLayout.allPositions.filter { game.board[$0] == cell }
+                try #require(matches.count.isMultiple(of: 2))
+                for i in stride(from: 0, to: matches.count, by: 2) {
+                    game.drag(from: matches[i], to: matches[i + 1])
+                }
+            }
+            #expect(game.deliver(orderID: order.id, now: start) != nil)
+        }
+        #expect(game.energy.current == 90)
+        #expect(game.station.credits == 30)
+        #expect(game.station.cores == 3)
+        let gate = game.buildings[0]
+        #expect(game.build(gate, now: start) == true)
+        #expect(game.station.cores == 0)
+        let saved = try JSONEncoder().encode(game)
+        let restored = try JSONDecoder().decode(MergeGame.self, from: saved)
+        #expect(restored.buildings[0].stage == 1)
+        #expect(restored.station.deliveries == 3)
+    }
+
+
+    @Test func progressThroughAllChaptersWithReloads() throws {
+        var game = try funded(.newGame(now: start), cores: 5000)
+        let stageCounts = [15, 16, 17, 18, 18, 19, 20]
+        var spent = 0
+        for chapter in 1...7 {
+            #expect(game.chapter == chapter)
+            let buildings = game.buildings
+            #expect(buildings.count == 6)
+            #expect(buildings.reduce(0) { $0 + $1.maxStage } == stageCounts[chapter - 1])
+            for building in buildings {
+                for stage in 0..<building.maxStage {
+                    let quote = try #require(game.buildings.first { $0.id == building.id })
+                    #expect(quote.stage == stage)
+                    let cost = try #require(quote.cost)
+                    let built = game.build(quote, now: start)
+                    try #require(built)
+                    spent += cost
+                    #expect(game.station.cores == 5000 - spent)
+                    #expect(game.build(quote, now: start) == false)
+                }
+            }
+            let data = try JSONEncoder().encode(game)
+            game = try JSONDecoder().decode(MergeGame.self, from: data)
+            #expect(game.chapter == min(chapter + 1, 7))
+            #expect(game.station.darkMatter == chapter * 30)
+            #expect(game.station.dailyLimit == (chapter >= 5 ? 4 : 3))
+            #expect(game.station.orders.count == (chapter >= 6 ? 5 : chapter >= 3 ? 4 : 3))
+            #expect(game.storageCapacity == (chapter >= 4 ? 5 : 4))
+            #expect(game.availableMultipliers == EnergyMultiplier.unlocked(chapter: chapter))
+            #expect(game.board.generatorChains == Set(ItemChain.allCases.filter { $0.unlockChapter <= chapter }))
+            let now = start.addingTimeInterval(60 * Double(chapter))
+            for order in game.station.orders {
+                #expect(game.replaceOrder(id: order.id, now: now) == true)
+            }
+            #expect(game.station.orders.allSatisfy { game.board.generatorChains.contains($0.item.chain) })
+            #expect(Set(game.station.orders.map(\.item)).count == game.station.orders.count)
+        }
+        #expect(game.buildings.allSatisfy { $0.isComplete })
+        #expect(game.station.orders.allSatisfy { (6...8).contains($0.item.level) })
+    }
+
+    @Test func fullBoardDoesNotSpendCoresOrLoseGenerator() throws {
+        var board = Board()
+        for position in BoardLayout.allPositions {
+            board[position] = .item(Item(chain: .miner, level: 1))
+        }
+        var game = try funded(MergeGame(board: board, energy: Energy(now: start)), cores: 100, chapter: 2)
+        for _ in 0..<2 {
+            let site = game.buildings[1]
+            #expect(game.build(site, now: start) == true)
+        }
+        let last = game.buildings[1]
+        let before = game.station
+        #expect(game.build(last, now: start) == false)
+        #expect(game.station == before)
+        #expect(game.board == board)
+        #expect(game.store(from: first) == .success)
+        #expect(game.build(last, now: start) == true)
+        #expect(game.board[first] == .generator(Generator(chain: .cometTank)))
+        #expect(game.availableMultipliers == [.x1])
+        try finish(21, in: &game)
+        try finish(24, in: &game)
+        game.cycleMultiplier()
+        #expect(game.multiplier == .x2)
+    }
+
+    @Test func tutorialUsesFourSuccessfulTapsAcrossReload() throws {
+        var game = MergeGame.newGame(now: start)
+        let miner = BoardPosition(column: 2, row: 7)
+        var bonus = FixedRandom(value: 0)
+        for index in 0..<5 {
+            let production = game.tapGenerator(at: miner, now: start, using: &bonus)
+            guard case .produced(let item, _) = production else {
+                Issue.record("생산 실패")
+                return
+            }
+            #expect(item.level == (index < 4 ? 1 : 2))
+            game = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+        }
+        #expect(game.energy.current == 95)
     }
 }

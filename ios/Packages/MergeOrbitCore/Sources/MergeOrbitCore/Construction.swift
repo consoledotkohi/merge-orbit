@@ -25,8 +25,27 @@ public struct Building: Identifiable, Equatable, Sendable {
 
     // ID는 챕터 번호 × 10 + 챕터 내 순서(1부터). 세이브에 표시명 대신 ID를 기록한다.
     static let controlRoom = 15
+    static let boilerRoom = 24
+    static let garden = 35
+    static let turbine = 45
     static let branchOffice = 46
     static let lightningRail = 54
+    static let resonanceTower = 64
+    static let plaza = 65
+
+    var finishes: Bool { stage + 1 == maxStage }
+    var generatorUnlock: ItemChain? {
+        guard finishes else { return nil }
+        switch id {
+        case 12: return .hydrofarm
+        case 22: return .cometTank
+        case 32: return .sporeFarm
+        case 42: return .cargoDock
+        case 52: return .plasma
+        case 62: return .relic
+        default: return nil
+        }
+    }
 }
 
 struct Construction: Codable, Equatable, Sendable {
