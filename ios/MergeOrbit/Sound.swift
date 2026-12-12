@@ -1,11 +1,13 @@
 import AVFoundation
+import Foundation
 
 /**
  효과음. 아직 사운드 에셋이 없어서 짧은 소리를 코드로 합성해 미리 만들어 둔다.
  - 무음 스위치를 따르고(.ambient) 다른 앱 음악과 섞인다
  - 합치기 소리는 단계와 콤보만큼 음이 올라간다 (반음 단위, 최대 24단)
- - AVAudioEngine은 오디오 서버가 응답하지 않으면 앱을 강제 종료시키므로,
-   실패해도 조용히 넘어가는 AVAudioPlayer(WAV 메모리 재생)를 쓴다
+ - 메인 스레드는 요청만 넘기고, 오디오 호출(세션, 생성, 준비, 재생)은 전부 전용 직렬 큐에서 한다.
+   오디오 서버가 멈춰 재생 호출이 막혀도 UI와 입력은 그대로 돌아가고,
+   막힌 동안 들어온 요청은 쌓지 않고 버린다 (나중에 몰아서 터지지 않게)
  */
 @MainActor
 final class Sound {
@@ -15,62 +17,110 @@ final class Sound {
         case pickup, drop, bounceBack, spawn, land, scrap, error, tick, combo, fanfare
     }
 
-    private enum Key: Hashable {
-        case effect(Effect)
-        case merge(Int)
-    }
-
-    /** 같은 소리가 겹쳐 날 수 있게 소리마다 플레이어 몇 개를 돌려 쓴다 */
-    private var players: [Key: [AVAudioPlayer]] = [:]
-    private var cursor: [Key: Int] = [:]
-    private var preparing = false
-
     var isEnabled = true
+    private var preparing = false
+    private let worker = SoundWorker()
 
     private init() {}
 
-    /** 앱 시작 때 한 번. 합성은 백그라운드에서 하고 끝나면 플레이어를 만든다 */
+    /** 앱 시작 때 한 번. 합성과 플레이어 준비는 오디오 큐에서 */
     func prepare() {
         guard !preparing else { return }
         preparing = true
-        Task.detached(priority: .utility) {
-            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
-            try? AVAudioSession.sharedInstance().setActive(true)
-            var sounds: [(Effect?, Int, Data)] = Effect.allCases.map { (Optional($0), 0, Synth.wav(for: $0)) }
-            sounds += (0..<24).map { (nil, $0, Synth.mergeWAV(step: $0)) }
-            await Sound.shared.install(sounds)
-        }
-    }
-
-    private func install(_ sounds: [(Effect?, Int, Data)]) {
-        for (effect, step, data) in sounds {
-            let key: Key = effect.map(Key.effect) ?? .merge(step)
-            let copies = effect == .tick || effect == nil ? 3 : 2
-            players[key] = (0..<copies).compactMap { _ in
-                let player = try? AVAudioPlayer(data: data)
-                player?.prepareToPlay()
-                return player
-            }
-        }
+        worker.prepare()
     }
 
     func play(_ effect: Effect, volume: Float = 1) {
-        play(.effect(effect), volume: volume)
+        guard isEnabled else { return }
+        worker.play(.effect(effect), volume: volume)
     }
 
     /** 합치기: step = 단계 + 콤보 */
     func merge(step: Int) {
-        play(.merge(min(max(step, 0), 23)), volume: 1)
+        guard isEnabled else { return }
+        worker.play(.merge(min(max(step, 0), 23)), volume: 1)
+    }
+}
+
+enum SoundKey: Hashable, Sendable {
+    case effect(Sound.Effect)
+    case merge(Int)
+}
+
+/**
+ 오디오 전용 직렬 큐. players/cursor는 이 큐에서만 만지고,
+ 메인 스레드와 공유하는 상태(ready, inFlight, mutedUntil)는 lock으로 보호한다.
+ */
+final class SoundWorker: @unchecked Sendable {
+    /** 재생 요청이 이보다 늦게 큐에서 처리되면 버린다 (늦은 효과음 방지) */
+    static let staleAfter: TimeInterval = 0.15
+    /** play() 한 번이 이보다 오래 걸리면 오디오가 아픈 것으로 보고 잠시 끈다 */
+    static let slowCall: TimeInterval = 0.25
+    static let muteAfterSlowCall: TimeInterval = 30
+    /** 동시에 큐에 걸려 있을 수 있는 요청 수. 넘치면 버림 */
+    static let maxInFlight = 2
+
+    private let queue = DispatchQueue(label: "com.mergeorbit.sound", qos: .userInitiated)
+    private let lock = NSLock()
+
+    // lock 보호
+    private var ready = false
+    private var inFlight = 0
+    private var mutedUntil = Date.distantPast
+
+    // queue 전용
+    private var players: [SoundKey: [AVAudioPlayer]] = [:]
+    private var cursor: [SoundKey: Int] = [:]
+
+    func prepare() {
+        queue.async { [self] in
+            try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+            try? AVAudioSession.sharedInstance().setActive(true)
+            for effect in Sound.Effect.allCases {
+                install(.effect(effect), data: Synth.wav(for: effect), copies: effect == .tick ? 3 : 2)
+            }
+            for step in 0..<24 {
+                install(.merge(step), data: Synth.mergeWAV(step: step), copies: 3)
+            }
+            lock.withLock { ready = true }
+        }
     }
 
-    private func play(_ key: Key, volume: Float) {
-        guard isEnabled, let pool = players[key], !pool.isEmpty else { return }
-        let index = cursor[key, default: 0]
-        cursor[key] = (index + 1) % pool.count
-        let player = pool[index]
-        player.volume = volume * 0.8
-        player.currentTime = 0
-        player.play()
+    /** 메인 스레드에서 호출. 막히지 않고 즉시 돌아온다 */
+    func play(_ key: SoundKey, volume: Float) {
+        let issued = Date()
+        let accepted = lock.withLock { () -> Bool in
+            guard ready, inFlight < Self.maxInFlight, issued >= mutedUntil else { return false }
+            inFlight += 1
+            return true
+        }
+        guard accepted else { return }
+
+        queue.async { [self] in
+            defer { lock.withLock { inFlight -= 1 } }
+            guard Date().timeIntervalSince(issued) <= Self.staleAfter,
+                  let pool = players[key], !pool.isEmpty else { return }
+            let index = cursor[key, default: 0]
+            cursor[key] = (index + 1) % pool.count
+            let player = pool[index]
+
+            let start = Date()
+            player.volume = volume * 0.8
+            player.currentTime = 0
+            player.play()
+            if Date().timeIntervalSince(start) > Self.slowCall {
+                let until = Date().addingTimeInterval(Self.muteAfterSlowCall)
+                lock.withLock { mutedUntil = until }
+            }
+        }
+    }
+
+    private func install(_ key: SoundKey, data: Data, copies: Int) {
+        players[key] = (0..<copies).compactMap { _ in
+            let player = try? AVAudioPlayer(data: data)
+            player?.prepareToPlay()
+            return player
+        }
     }
 }
 
