@@ -101,7 +101,7 @@ struct VillageScreen: View {
         .fullScreenCover(isPresented: $showsShop) { ShopScreen(store: store, tab: .cosmetic) }
         .sheet(isPresented: $showsPenguinMarket) { PenguinMarketSheet(store: store) }
         .fullScreenCover(item: Binding(get: { store.cutscene }, set: { store.cutscene = $0 })) { scene in
-            CutscenePlayer(scene: scene) { store.cutscene = nil }
+            CutscenePlayer(scene: scene) { store.finishCutscene(scene) }
         }
     }
 

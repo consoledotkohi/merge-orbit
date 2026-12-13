@@ -76,6 +76,7 @@ final class GameStore {
     /** O5: 재생할 컷신. 건설 완료 창(O4)을 닫으면 이어서 튼다 */
     var cutscene: Cutscene?
     private var pendingCutscene: Cutscene?
+    private var pendingChapterOneScene: ChapterOneScene?
     private var levelUpTask: Task<Void, Never>?
     static let introSeenKey = "story.introSeen"
 
@@ -120,8 +121,10 @@ final class GameStore {
         self.adRewards = adRewards
         self.supplyEligibility = supplyEligibility
         if let data = try? Data(contentsOf: saveURL),
-           let saved = try? JSONDecoder().decode(MergeGame.self, from: data) {
-            game = saved
+           let saved = try? JSONDecoder().decode(StoredGame.self, from: data) {
+            game = saved.game
+            pendingChapterOneScene = saved.pendingChapterOneScene
+            cutscene = pendingChapterOneScene?.cutscene
             if game.startSeasonIfNeeded(now: now) {
                 // 다음 콜드 실행에서도 첫 이행 시각을 읽도록 즉시 저장한다.
                 writeSave()
@@ -131,7 +134,8 @@ final class GameStore {
             game = .newGame(now: now)
             // 튜토리얼 0단계: 첫 실행에만 할머니 편지와 도착 장면
             if !UserDefaults.standard.bool(forKey: Self.introSeenKey) {
-                UserDefaults.standard.set(true, forKey: Self.introSeenKey)
+                pendingChapterOneScene = .intro
+                writeSave()
                 cutscene = .intro
             }
         }
@@ -401,6 +405,7 @@ final class GameStore {
         // 챕터 마지막 스토리 건물을 다 지으면 그 챕터 컷신
         if building.id % 10 == 6, building.stage + 1 == building.maxStage {
             pendingCutscene = Cutscene.chapter(building.id / 10)
+            if building.id == 16 { pendingChapterOneScene = .attic }
         }
         save()
         return true
@@ -409,6 +414,16 @@ final class GameStore {
     func playPendingCutscene() {
         cutscene = pendingCutscene
         pendingCutscene = nil
+    }
+
+    func finishCutscene(_ scene: Cutscene) {
+        guard cutscene?.id == scene.id else { return }
+        if let pending = pendingChapterOneScene, pending.cutscene?.id == scene.id {
+            pendingChapterOneScene = nil
+            writeSave()
+            if pending == .intro { UserDefaults.standard.set(true, forKey: Self.introSeenKey) }
+        }
+        cutscene = nil
     }
 
     func sortBoard() {
@@ -666,7 +681,8 @@ final class GameStore {
     private func writeSave() {
         do {
             try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(game).write(to: saveURL, options: .atomic)
+            let stored = StoredGame(game: game, pendingChapterOneScene: pendingChapterOneScene)
+            try JSONEncoder().encode(stored).write(to: saveURL, options: .atomic)
         } catch {
             print("저장 실패: \(error)")
         }
@@ -674,5 +690,41 @@ final class GameStore {
 
     nonisolated static var defaultSaveURL: URL {
         URL.applicationSupportDirectory.appending(path: "merge-game.json")
+    }
+}
+
+private enum ChapterOneScene: String, Codable {
+    case intro, attic
+
+    var cutscene: Cutscene? {
+        switch self {
+        case .intro: .intro
+        case .attic: Cutscene.chapter(1)
+        }
+    }
+}
+
+/// 진행도와 컷신 대기 상태를 같은 원자적 저장에 기록한다. 이전 저장의 게임 키는 그대로 둔다.
+private struct StoredGame: Codable {
+    let game: MergeGame
+    let pendingChapterOneScene: ChapterOneScene?
+
+    private enum CodingKeys: String, CodingKey { case pendingChapterOneScene }
+
+    init(game: MergeGame, pendingChapterOneScene: ChapterOneScene?) {
+        self.game = game
+        self.pendingChapterOneScene = pendingChapterOneScene
+    }
+
+    init(from decoder: Decoder) throws {
+        game = try MergeGame(from: decoder)
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        pendingChapterOneScene = try values.decodeIfPresent(ChapterOneScene.self, forKey: .pendingChapterOneScene)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try game.encode(to: encoder)
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(pendingChapterOneScene, forKey: .pendingChapterOneScene)
     }
 }

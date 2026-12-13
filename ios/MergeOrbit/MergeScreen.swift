@@ -141,7 +141,7 @@ struct MergeScreen: View {
         .fullScreenCover(item: coverPage) { StationCover(store: store, page: $0) }
         // 마을이 열려 있으면 마을 화면이 컷신을 띄운다
         .fullScreenCover(item: Binding(get: { page == nil ? store.cutscene : nil }, set: { store.cutscene = $0 })) { scene in
-            CutscenePlayer(scene: scene) { store.cutscene = nil }
+            CutscenePlayer(scene: scene) { store.finishCutscene(scene) }
         }
         .overlay {
             if let position = store.cooldownPosition {
