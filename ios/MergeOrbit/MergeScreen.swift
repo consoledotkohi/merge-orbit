@@ -27,7 +27,7 @@ struct MergeScreen: View {
 
     private func station(_ layout: StationLayout) -> some View {
         VStack(spacing: layout.gap) {
-            TopBar(page: $page, store: store)
+            TopBar(page: $page, store: store, narrow: layout.width < 390)
             if store.game.station.orders.isEmpty {
                 StationHeader(store: store)
             } else {
@@ -68,24 +68,33 @@ struct MergeScreen: View {
             .animation(reduced ? nil : .smooth(duration: 0.24), value: store.isStorageOpen)
         }
         .overlay(alignment: .top) {
-            VStack(spacing: 6) {
-                if store.isEnergyPanelOpen {
-                    EnergyPanel(store: store)
-                        .padding(.top, 50)
-                        .transition(reduced ? .opacity : .scale(scale: 0.94, anchor: .top).combined(with: .opacity))
-                }
-                if let item = store.discoveryBanner {
-                    DiscoveryBanner(item: item)
-                        .padding(.top, store.isEnergyPanelOpen ? 0 : 50)
+            ZStack {
+                if let item = store.discoveryBanner, !store.isEnergyPanelOpen {
+                    DiscoveryBanner(item: item).padding(.top, 50)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .animation(reduced ? nil : .smooth(duration: 0.23), value: store.isEnergyPanelOpen)
             .animation(reduced ? nil : .spring(duration: 0.3), value: store.discoveryBanner)
+        }
+        .allowsHitTesting(!store.isEnergyPanelOpen)
+        .accessibilityElement(children: store.isEnergyPanelOpen ? .ignore : .contain)
+        .accessibilityHidden(store.isEnergyPanelOpen)
+        .overlay {
+            ZStack {
+                if store.isEnergyPanelOpen {
+                    Color.black.opacity(0.56).ignoresSafeArea()
+                        .accessibilityHidden(true)
+                    EnergyPanel(store: store)
+                        .padding(.top, 42)
+                        .padding(.bottom, layout.controls)
+                        .transition(reduced ? .opacity : .scale(scale: 0.95).combined(with: .opacity))
+                }
+            }
+            .animation(reduced ? nil : .smooth(duration: 0.2), value: store.isEnergyPanelOpen)
         }
         .overlay {
             ZStack {
-                if let message = store.toast {
+                if let message = store.toast, !store.isEnergyPanelOpen {
                     Text(message)
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
@@ -98,6 +107,9 @@ struct MergeScreen: View {
                 }
             }
             .animation(reduced ? nil : .smooth(duration: 0.24), value: store.toast)
+        }
+        .onChange(of: store.toast) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
         }
         .onPreferenceChange(StorageFrameKey.self) { storageFrame = $0 }
         .task {
@@ -159,43 +171,54 @@ private struct TopBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Binding var page: StationPage?
     let store: GameStore
+    let narrow: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: narrow ? 2 : 5) {
             Button { page = .profile } label: {
-                Chip(icon: "star.fill", tint: Theme.selection, value: store.game.station.level)
+                Chip(narrow: narrow, icon: "star.fill", tint: Theme.selection, value: store.game.station.level)
                     .overlay(alignment: .bottom) {
                         ProgressView(value: Double(store.game.station.experience),
                                      total: Double(store.game.station.experiencePerLevel))
                             .tint(Theme.selection).padding(.horizontal, 12)
                     }
             }
+            .frame(width: narrow ? 52 : 64)
+            .accessibilityLabel("레벨 \(store.game.station.level)")
 
             // M2 에너지 칸 + M2a 배수 토글
             HStack(spacing: 0) {
                 Button { store.isEnergyPanelOpen.toggle() } label: {
                     Chip(
+                        narrow: narrow,
                         icon: "topbar-energy",
                         tint: Theme.energy,
                         value: store.game.energy.current,
-                        dimmed: store.game.energy.current == 0
+                        dimmed: store.game.energy.current == 0,
+                        next: store.game.energy.timeUntilNext(now: store.now)
                     )
                     .pulse(reduced ? 0 : store.energyBumpToken)
                 }
+                .frame(minWidth: narrow ? 61 : 70)
+                .accessibilityLabel("에너지 \(store.game.energy.current), 최대 \(Energy.capacity)")
+                .accessibilityHint("에너지 충전 열기")
                 if store.game.availableMultipliers.count > 1 {
                     Button { store.cycleMultiplier() } label: {
                         Text("x\(store.game.multiplier.rawValue)")
                             .font(.system(size: 13, weight: .heavy, design: .rounded))
                             .foregroundStyle(store.game.multiplier == .x1 ? .gray : Theme.energy)
-                            .frame(width: 34, height: 36)
+                            .frame(width: narrow ? 28 : 34, height: 36)
                     }
                 }
             }
 
-            Chip(icon: "topbar-credit", tint: Theme.credit, value: store.game.station.credits)
+            Chip(narrow: narrow, icon: "topbar-credit", tint: Theme.credit, value: store.game.station.credits)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("크레딧 \(store.game.station.credits)")
             Button { page = .matter } label: {
-                Chip(icon: "topbar-darkmatter", tint: Theme.darkMatter, value: store.game.station.darkMatter)
+                Chip(narrow: narrow, icon: "topbar-darkmatter", tint: Theme.darkMatter, value: store.game.station.darkMatter)
             }
+            .accessibilityLabel("다크 매터 \(store.game.station.darkMatter)")
             Button { page = .shop } label: {
                 Image("btn-shop").resizable().frame(width: 36, height: 36).accessibilityLabel("상점")
             }
@@ -206,36 +229,54 @@ private struct TopBar: View {
 
 private struct Chip: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
+    let narrow: Bool
     let icon: String
     let tint: Color
     let value: Int
     var dimmed = false
+    var next: TimeInterval?
+
+    private var displayValue: String {
+        if value >= 100_000_000 { return "\(value / 100_000_000)억" }
+        if value >= 10_000 { return "\(value / 10_000)만" }
+        return String(value)
+    }
 
     var body: some View {
-        HStack(spacing: 4) {
+        let size: CGFloat = narrow ? 24 : 30
+        HStack(spacing: narrow ? 1 : 3) {
             Group {
                 if icon == "star.fill" {
                     Image(systemName: icon).foregroundStyle(tint)
-                        .frame(width: 30, height: 30)
+                        .frame(width: size, height: size)
                         .background(.blue.opacity(0.45), in: Circle())
                 } else {
-                    Image(icon).resizable().frame(width: 30, height: 30)
+                    Image(icon).resizable().frame(width: size, height: size)
                 }
             }
             .clipShape(Circle()).opacity(dimmed ? 0.4 : 1)
             .accessibilityHidden(true)
-            Text(String(value))
-                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .monospacedDigit()
-                .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
-                .animation(reduced ? nil : .smooth(duration: 0.26), value: value)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            VStack(spacing: 0) {
+                Text(displayValue)
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .monospacedDigit()
+                    .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
+                    .animation(reduced ? nil : .smooth(duration: 0.26), value: value)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if let next {
+                    Text(energyTime(next))
+                        .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Theme.energy)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
             Spacer(minLength: 0)
         }
         .padding(.leading, 1)
-        .padding(.trailing, 6)
+        .padding(.trailing, narrow ? 2 : 4)
         .frame(height: 36)
         .frame(maxWidth: .infinity)
         .background(.black.opacity(0.4), in: Capsule())
@@ -323,6 +364,8 @@ private struct InfoBar: View {
         return SkipOffer(position: position, pieceID: pieceID, source: source, cost: cost)
     }
 
+    private static let energyHint = "에너지 칸을 눌러 봐!"
+
     private var hint: String {
         let game = store.game
         if game.station.orders.contains(where: { $0.isReady(on: game.board) }) {
@@ -337,7 +380,7 @@ private struct InfoBar: View {
         if game.board.emptyCount == 0 {
             return game.storage.count < game.storageCapacity ? "창고로 물건을 옮겨 봐!" : "보드와 창고가 꽉 찼어."
         }
-        if game.energy.current < game.multiplier.energyCost { return "에너지 칸을 눌러 봐!" }
+        if game.energy.current < game.multiplier.energyCost { return Self.energyHint }
         if let selected = store.selected, case .generator = game.board[selected] {
             return "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
         }
@@ -349,11 +392,13 @@ private struct InfoBar: View {
         Button {
             if let current {
                 if pending == nil && offer == current { pending = current }
+            } else if hint == Self.energyHint, showsHint {
+                store.isEnergyPanelOpen = true
             } else {
                 openCatalog()
             }
         } label: {
-            content
+            content.dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
         .onChange(of: current) { _, next in
             if pending != next { pending = nil }
@@ -368,6 +413,13 @@ private struct InfoBar: View {
                 },
                 secondaryButton: .cancel(Text("취소"))
             )
+        }
+    }
+
+    private var showsHint: Bool {
+        switch store.selected.map({ store.game.board[$0] }) {
+        case .item, .special: false
+        default: true
         }
     }
 
@@ -469,121 +521,229 @@ private struct StorageDrawer: View {
 
 // MARK: - O1 에너지 패널
 
+private func energyTime(_ interval: TimeInterval) -> String {
+    let seconds = Int(interval.rounded(.up))
+    let hours = seconds / 3600
+    let minutes = seconds / 60 % 60
+    return hours > 0
+        ? String(format: "%d:%02d:%02d", hours, minutes, seconds % 60)
+        : String(format: "%02d:%02d", minutes, seconds % 60)
+}
+
 private struct EnergyPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     let store: GameStore
-
-    @State private var quotedCost: Int?
-    @State private var showingConfirmation = false
-    @State private var refilled = false
-    @State private var refillFailed = false
-
-    private var unavailableReason: String? {
-        if store.game.energy.isFull { return "이미 가득 찼어요" }
-        if store.energyRefillsRemaining <= 0 { return "오늘 충전 횟수 소진" }
-        if store.game.station.darkMatter < store.energyRefillCost { return "다크 매터 부족" }
-        return store.canRefillEnergy ? nil : "지금은 충전할 수 없어요"
-    }
+    @State private var quote: EnergyRefillStatus?
+    @State private var confirming = false
+    @State private var request: UUID?
+    @State private var feedback: String?
+    @State private var rewarded = false
 
     var body: some View {
         let energy = store.game.energy
-        let cost = store.energyRefillCost
-        let reason = unavailableReason
-        VStack(spacing: 6) {
-            Button {
-                store.isEnergyPanelOpen = false
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Label("에너지 \(energy.current)/\(Energy.maximum)", systemImage: "bolt.fill")
-                            .foregroundStyle(Theme.energy)
-                        Spacer()
-                        Image(systemName: "xmark")
-                    }
-                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                    if let next = energy.timeUntilNext(now: store.now) {
-                        row("다음 회복까지", format(next))
-                        row("가득 차기까지", format(energy.timeUntilFull(now: store.now)))
-                    } else {
-                        Text("가득 찼어요")
-                    }
+        VStack(spacing: 8) {
+            HStack {
+                Label("에너지 \(energy.current) / \(Energy.capacity)", systemImage: "bolt.fill")
+                    .font(.headline.bold())
+                    .foregroundStyle(Theme.energy)
+                    .accessibilityLabel("에너지 \(energy.current), 최대 \(Energy.capacity)")
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button(action: close) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title2)
+                        .frame(width: 44, height: 44)
                 }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
+                .accessibilityLabel("에너지 패널 닫기")
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("에너지 패널 닫기")
-
-            row("다크 매터 \(cost)", "오늘 \(store.energyRefillsRemaining)회 남음")
-            if refillFailed && reason == nil {
-                Text("충전하지 못했어요. 다시 시도해 주세요.")
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            ViewThatFits(in: .vertical) {
+                options.fixedSize(horizontal: false, vertical: true)
+                ScrollView { options }
             }
-            Button {
-                guard !showingConfirmation, cost == store.energyRefillCost,
-                      unavailableReason == nil else { return }
-                refillFailed = false
-                quotedCost = cost
-                showingConfirmation = true
-            } label: {
-                Text(refilled ? "충전 완료 · \(Energy.maximum)/\(Energy.maximum)" : (reason ?? "에너지 \(Energy.maximum)까지 충전"))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(reason != nil)
         }
-        .font(.system(size: 13, weight: .semibold, design: .rounded))
         .foregroundStyle(.white)
-        .padding(12)
-        .frame(maxWidth: 230, alignment: .leading)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.panelEdge, lineWidth: 1.5))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(Theme.energy, lineWidth: 3)
-                .opacity(refilled ? 1 : 0)
-                .shadow(color: Theme.energy, radius: 6)
-                .animation(reduced ? nil : .easeOut(duration: 0.18), value: refilled)
-                .allowsHitTesting(false)
-        }
-        .task(id: refilled) {
-            guard refilled else { return }
-            try? await Task.sleep(for: .milliseconds(900))
-            if !Task.isCancelled { refilled = false }
-        }
-        .onChange(of: reason) { refillFailed = false }
-        .onChange(of: energy.isFull) {
-            if !energy.isFull { refilled = false }
-        }
-        .alert("에너지 충전", isPresented: $showingConfirmation, presenting: quotedCost) { quote in
-            Button("취소", role: .cancel) { quotedCost = nil }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .padding(.bottom, 14)
+        .frame(maxWidth: 368)
+        .background(Theme.panel.gradient, in: RoundedRectangle(cornerRadius: 21))
+        .overlay(RoundedRectangle(cornerRadius: 21).stroke(rewarded ? Theme.energy : Theme.panelEdge, lineWidth: 2))
+        .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, close)
+        .alert("에너지 +\(quote?.amount ?? 0)", isPresented: $confirming, presenting: quote) { status in
+            Button("취소", role: .cancel) { quote = nil }
             Button("충전") {
-                guard quotedCost == quote else { return }
-                quotedCost = nil
-                guard store.energyRefillCost == quote, unavailableReason == nil,
-                      store.refillEnergy(maxCost: quote) else {
-                    refillFailed = true
-                    return
-                }
-                refilled = true
+                guard quote == status else { return }
+                quote = nil
+                submit(status)
             }
-        } message: { quote in
-            Text("다크 매터 \(quote)개를 사용해 에너지를 \(Energy.maximum)까지 가득 채울까요?")
+        } message: { status in
+            Text("다크 매터 \(status.cost)개로 에너지 +\(status.amount)을 받을까요?")
+        }
+        .task(id: feedback) {
+            guard let feedback else { return }
+            AccessibilityNotification.Announcement(feedback).post()
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled {
+                self.feedback = nil
+                rewarded = false
+            }
         }
     }
 
-    private func row(_ title: String, _ value: String) -> some View {
+    private var options: some View {
+        let energy = store.game.energy
+        return VStack(spacing: 9) {
+            if let next = energy.timeUntilNext(now: store.now) {
+                timer("다음 회복", next)
+                timer("자연 회복 \(Energy.maximum)까지", energy.timeUntilFull(now: store.now))
+            } else {
+                Text("\(Energy.maximum) 이상은 자연 회복 없이 보유량 유지")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack {
+                Image("topbar-darkmatter").resizable().frame(width: 22, height: 22)
+                    .accessibilityHidden(true)
+                Text("보유 다크 매터 \(store.game.station.darkMatter)")
+                Spacer(minLength: 0)
+            }
+            .fontWeight(.bold)
+            ForEach(EnergyRefillSource.allCases, id: \.self) { source in
+                option(store.energyRefillStatus(source))
+            }
+            if let feedback {
+                HStack {
+                    if rewarded {
+                        BiboPortrait().frame(width: 36, height: 36).accessibilityHidden(true)
+                    }
+                    Text(feedback).bold()
+                }
+                .foregroundStyle(rewarded ? Theme.energy : .white)
+                .transition(reduced ? .identity : .opacity)
+            } else {
+                Text("매일 현지 시각 \(String(format: "%02d:00", StationProgress.resetHour)) 횟수 갱신")
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .font(.subheadline)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 2)
+    }
+
+    private func timer(_ title: String, _ interval: TimeInterval) -> some View {
         HStack {
             Text(title)
             Spacer()
-            Text(value).monospacedDigit()
+            Text(energyTime(interval)).monospacedDigit().bold().fixedSize()
         }
-        .font(.system(size: 13, weight: .semibold, design: .rounded))
+        .accessibilityElement(children: .combine)
     }
 
-    private func format(_ interval: TimeInterval) -> String {
-        let total = Int(interval.rounded(.up))
-        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
-        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    private func option(_ status: EnergyRefillStatus) -> some View {
+        let source = status.source
+        let title = switch source {
+        case .darkMatter: "다크 매터 \(status.cost)개"
+        case .ad: "선택 광고 시청"
+        case .supply: "정기 보급"
+        }
+        let waiting = store.pendingEnergyRefill == source
+        let busy = request != nil || store.pendingEnergyRefill != nil
+        let enabled = status.isAvailable && !busy
+        let remaining = "오늘 \(status.remaining)/\(source.dailyLimit)회 남음"
+        let reason = waiting ? "보상 대기 중 · 취소" : status.block.map { message($0, source) }
+        let subtitle = [remaining, reason].compactMap { $0 }.joined(separator: " · ")
+        return Button {
+            if waiting {
+                cancel()
+            } else if !busy && !confirming && quote == nil {
+                if source == .darkMatter {
+                    quote = status
+                    confirming = true
+                } else {
+                    submit(status)
+                }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(title).bold()
+                    Spacer(minLength: 4)
+                    Text("⚡ +\(status.amount)").bold().fixedSize()
+                }
+                Text(subtitle).font(.footnote).multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .foregroundStyle(enabled || waiting ? Theme.boardFrame : .white.opacity(0.85))
+            .background((enabled || waiting ? Theme.energy : Theme.boardFrame).gradient,
+                        in: RoundedRectangle(cornerRadius: 13))
+            .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(0.22)))
+        }
+        .buttonStyle(RefillButtonStyle())
+        .disabled(!enabled && !waiting)
+        .accessibilityLabel("\(title), 에너지 +\(status.amount), \(subtitle)")
+    }
+
+    private struct RefillButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.opacity(configuration.isPressed ? 0.72 : 1)
+        }
+    }
+
+    private func submit(_ status: EnergyRefillStatus) {
+        guard request == nil, store.pendingEnergyRefill == nil, store.isEnergyPanelOpen else { return }
+        let source = status.source
+        let latest = store.energyRefillStatus(source)
+        rewarded = false
+        feedback = nil
+        guard latest.isAvailable, latest.cost == status.cost else {
+            feedback = message(latest.block ?? .costChanged, source)
+            return
+        }
+        let id = UUID()
+        request = id
+        Task { @MainActor in
+            guard request == id else { return }
+            let result = await store.refillEnergy(source, quotedCost: status.cost)
+            guard request == id else { return }
+            request = nil
+            switch result {
+            case .success(let receipt):
+                rewarded = true
+                feedback = "에너지 +\(receipt.amount) · 현재 \(receipt.energyAfter)"
+            case .failure(let block):
+                feedback = message(block, source)
+            }
+        }
+    }
+
+    private func cancel() {
+        request = nil
+        store.cancelEnergyRefill()
+    }
+
+    private func close() {
+        if request != nil { cancel() }
+        store.isEnergyPanelOpen = false
+    }
+
+    private func message(_ block: EnergyRefillBlock, _ source: EnergyRefillSource) -> String {
+        switch block {
+        case .energyTooHigh: "에너지 \(source.allowedEnergy.upperBound) 이하만 가능"
+        case .limitReached: "오늘 횟수 소진"
+        case .notEnoughDarkMatter: "다크 매터 부족"
+        case .costChanged: "가격이 변경됐어요"
+        case .adUnavailable: "광고 보상 미연동"
+        case .notEligible: "보급 자격 미확인"
+        case .inProgress: "충전 진행 중"
+        case .cancelled: "충전 취소"
+        case .duplicateReward: "이미 받은 광고 보상"
+        }
     }
 }
 
@@ -623,6 +783,7 @@ private struct StationHeader: View {
                 BiboHint(text: scraps == 0 ? "고철을 모두 치웠어요!" : "고철 옆에서 합치면 칸이 열려요") {
                     hintVisible = false
                 }
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
             } else {
                 Text("오빗 7호").font(.headline.bold())
             }
