@@ -387,8 +387,9 @@ private struct BottomBar: View {
                     .pulse(reduced ? 0 : store.storageBumpToken)
                     .scaleEffect(isStorageHighlighted ? 1.1 : 1)
                     .shadow(color: isStorageHighlighted ? Theme.energy : .clear, radius: 6)
-                    .accessibilityLabel("창고 \(store.game.storage.count)/\(store.game.storageCapacity)")
+                    .accessibilityHidden(true)
             }
+            .accessibilityLabel("창고 \(store.game.storage.count)/\(store.game.storageCapacity)")
             .background {
                 GeometryReader { proxy in
                     Color.clear.preference(key: StorageFrameKey.self, value: proxy.frame(in: .global))
@@ -752,7 +753,9 @@ private struct StorageDrawer: View {
                         }
                         .frame(width: 52, height: 52)
                         .animation(reduced ? nil : .smooth(duration: 0.2), value: item)
+                        .accessibilityHidden(true)
                     }
+                    .accessibilityLabel(item.map { "\($0.name) \($0.level)단계" } ?? "빈 칸")
                     .disabled(slot >= store.game.storage.count)
                 }
             }
