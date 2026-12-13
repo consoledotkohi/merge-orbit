@@ -11,11 +11,16 @@ struct MergeScreen: View {
     @State private var storageFrame: CGRect = .zero
     @State private var drawerFrame: CGRect = .zero
     @State private var dragLocation: CGPoint?
+    @State private var bottomBarHeight: CGFloat = 0
 
     var body: some View {
         GeometryReader { proxy in
-            let layout = StationLayout(size: proxy.size, hasOrders: !store.game.station.orders.isEmpty)
-            station(layout)
+            let hasOrders = !store.game.station.orders.isEmpty
+            let base = StationLayout(size: proxy.size, hasOrders: hasOrders)
+            let layout = bottomBarHeight > base.controls
+                ? StationLayout(size: proxy.size, hasOrders: hasOrders, bottomBarHeight: bottomBarHeight)
+                : base
+            station(layout, bottomBarWidth: base.width)
                 .frame(width: layout.width)
                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
@@ -25,7 +30,7 @@ struct MergeScreen: View {
         .preferredColorScheme(.dark)
     }
 
-    private func station(_ layout: StationLayout) -> some View {
+    private func station(_ layout: StationLayout, bottomBarWidth: CGFloat) -> some View {
         VStack(spacing: layout.gap) {
             TopBar(page: $page, store: store, narrow: layout.width < 390)
             if store.game.station.orders.isEmpty {
@@ -47,6 +52,8 @@ struct MergeScreen: View {
             .frame(height: layout.boardHeight)
             BottomBar(page: $page, store: store, size: layout.controls,
                       isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
+                .frame(width: bottomBarWidth)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
         }
         .overlay {
             ForEach(receipts) { receipt in
@@ -61,7 +68,7 @@ struct MergeScreen: View {
                 if store.isStorageOpen {
                     StorageDrawer(store: store)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drawerFrame = $0 }
-                        .padding(.bottom, layout.controls)
+                        .padding(.bottom, max(layout.controls, bottomBarHeight))
                         .transition(reduced ? .opacity : .scale(scale: 0.96, anchor: .bottom).combined(with: .opacity))
                 }
             }
@@ -195,7 +202,7 @@ private struct StationLayout {
     let header: CGFloat
     let boardHeight: CGFloat
 
-    init(size: CGSize, hasOrders: Bool) {
+    init(size: CGSize, hasOrders: Bool, bottomBarHeight: CGFloat = 0) {
         let columns = CGFloat(BoardLayout.columns)
         let rows = CGFloat(BoardLayout.rows)
         // BoardView adds a 4pt rim on both sides and 2.5pt between cells.
@@ -204,7 +211,7 @@ private struct StationLayout {
         let spare = size.height - fullHeight - 36
         gap = min(5, max(3, spare / 45))
         controls = min(70, max(52, spare * 0.32))
-        let available = size.height - 36 - controls - gap * 3
+        let available = size.height - 36 - max(controls, bottomBarHeight) - gap * 3
         header = hasOrders ? min(132, max(80, available - fullHeight)) : 56
         boardHeight = min(fullHeight, available - header)
         width = (boardHeight - inset) * columns / rows + inset
@@ -342,22 +349,29 @@ private struct Chip: View {
 
 private struct BottomBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var textSize
     @Binding var page: StationPage?
     let store: GameStore
     let size: CGFloat
     let isStorageHighlighted: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        let artworkWidth: CGFloat = textSize.isAccessibilitySize ? 44 : size
+        BottomBarLayout(artworkWidth: artworkWidth, minimumHeight: size) {
             // M8 창고
             Button { store.isStorageOpen.toggle() } label: {
-                Image("btn-storage").resizable().frame(width: size, height: size)
+                BottomBarArt("btn-storage", nominalHeight: size, artworkWidth: artworkWidth, stretchRow: 144)
                     .overlay {
-                        Text("\(store.game.storage.count)/\(store.game.storageCapacity)")
-                            .font(.system(size: 11, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white).offset(y: size * 0.24)
-                            .contentTransition(reduced ? .identity : .numericText(value: Double(store.game.storage.count)))
-                            .animation(reduced ? nil : .smooth(duration: 0.22), value: store.game.storage.count)
+                        GeometryReader { proxy in
+                            Text("\(store.game.storage.count)/\(store.game.storageCapacity)")
+                                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .contentTransition(reduced ? .identity : .numericText(value: Double(store.game.storage.count)))
+                                .animation(reduced ? nil : .smooth(duration: 0.22), value: store.game.storage.count)
+                                .position(x: proxy.size.width / 2, y: proxy.size.height - 0.24 * (proxy.size.height > size
+                                              ? artworkWidth * 225 / 240 : proxy.size.height))
+                        }
+                        .allowsHitTesting(false)
                     }
                     .pulse(reduced ? 0 : store.storageBumpToken)
                     .scaleEffect(isStorageHighlighted ? 1.1 : 1)
@@ -375,7 +389,7 @@ private struct BottomBar: View {
 
             // M9a 정리
             Button { store.sortBoard() } label: {
-                Image("btn-tidy").resizable().frame(width: 52, height: 52)
+                BottomBarArt("btn-merge-tidy", nominalHeight: size, artworkWidth: artworkWidth, stretchRow: 153)
                     .pulse(store.sortToken).accessibilityLabel("정리")
             }
 
@@ -383,7 +397,7 @@ private struct BottomBar: View {
                 $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.cores } ?? false)
             }.count
             Button { page = .village } label: {
-                Image("btn-village").resizable().frame(width: size, height: size).accessibilityLabel("마을")
+                BottomBarArt("btn-village", nominalHeight: size, artworkWidth: artworkWidth, stretchRow: 176).accessibilityLabel("마을")
                     .overlay(alignment: .topTrailing) {
                         if available > 0 {
                             Text(String(available)).font(.caption.bold()).foregroundStyle(Theme.boardFrame)
@@ -396,7 +410,79 @@ private struct BottomBar: View {
     }
 }
 
+private struct BottomBarLayout: Layout {
+    let artworkWidth: CGFloat
+    let minimumHeight: CGFloat
+
+    private var bodyWidth: CGFloat { artworkWidth * 210 / 240 }
+    private var hitWidth: CGFloat { max(44, bodyWidth) }
+    private var artInset: CGFloat { (hitWidth - bodyWidth) / 2 }
+    // Align the three visible gaps, including when the artwork is narrower
+    // than the minimum hit area at accessibility sizes.
+    private var visibleGap: CGFloat { max(4, 2 * artInset) }
+    private var infoGap: CGFloat { visibleGap - artInset }
+    private var iconGap: CGFloat { visibleGap - 2 * artInset }
+    private var fixedWidth: CGFloat { 3 * hitWidth + 2 * infoGap + iconGap }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? fixedWidth + 144
+        let infoWidth = max(44, width - fixedWidth)
+        let infoHeight = subviews[1].sizeThatFits(.init(width: infoWidth, height: nil)).height
+        return CGSize(width: fixedWidth + infoWidth, height: max(minimumHeight, infoHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let widths = [hitWidth, bounds.width - fixedWidth, hitWidth, hitWidth]
+        let gaps = [infoGap, infoGap, iconGap, 0]
+        var x = bounds.minX
+        for index in subviews.indices {
+            subviews[index].place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                                  proposal: .init(width: widths[index], height: bounds.height))
+            x += widths[index] + gaps[index]
+        }
+    }
+}
+
+private struct BottomBarArt: View {
+    let name: String
+    let nominalHeight: CGFloat
+    let artworkWidth: CGFloat
+    let stretchRow: CGFloat
+
+    // The 3× assets share a 240px canvas and 225px opaque height.
+    init(_ name: String, nominalHeight: CGFloat, artworkWidth: CGFloat, stretchRow: CGFloat) {
+        self.name = name
+        self.nominalHeight = nominalHeight
+        self.artworkWidth = artworkWidth
+        self.stretchRow = stretchRow
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let x = (proxy.size.width - artworkWidth) / 2
+            if proxy.size.height > nominalHeight {
+                // Extend a clear strip of the face to preserve the artwork
+                // when the text needs an unusually tall row.
+                let scale = artworkWidth / 80
+                Image(name).resizable(capInsets: EdgeInsets(
+                    top: stretchRow / 3, leading: 0, bottom: (239 - stretchRow) / 3, trailing: 0
+                ))
+                .frame(width: 80, height: proxy.size.height / scale + 5)
+                .scaleEffect(scale, anchor: .topLeading)
+                .offset(x: x, y: -2 * scale)
+            } else {
+                let pointsPerPixel = proxy.size.height / 225
+                Image(name).resizable()
+                    .frame(width: artworkWidth, height: 240 * pointsPerPixel)
+                    .offset(x: x, y: -6 * pointsPerPixel)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 private struct InfoBar: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     let store: GameStore
     let openCatalog: () -> Void
     @State private var pending: SkipOffer?
@@ -426,31 +512,40 @@ private struct InfoBar: View {
     }
 
     private var hint: String {
+        guidance.text
+    }
+
+    private var guidance: (text: String, compact: String) {
         let game = store.game
         if game.station.orders.contains(where: { $0.isReady(on: game.board) }) {
-            return isBeforeFirstDelivery ? Self.firstOrderHint : "완료를 눌러 납품해 봐!"
+            return (isBeforeFirstDelivery ? Self.firstOrderHint : "완료를 눌러 납품해 봐!", "납품하기")
         }
         var seen = Set<Cell>()
         for piece in store.pieceList {
             if !seen.insert(piece.cell).inserted, MergeGame.merge(piece.cell, piece.cell) != nil {
-                return "같은 물건을 겹쳐 봐!"
+                return ("같은 물건을 겹쳐 봐!", "같은 물건 합치기")
             }
         }
         if game.board.emptyCount == 0 {
-            return game.storage.count < game.storageCapacity ? "창고로 물건을 옮겨 봐!" : "보드와 창고가 꽉 찼어."
+            return game.storage.count < game.storageCapacity
+                ? ("창고로 물건을 옮겨 봐!", "창고로 옮기기")
+                : ("보드와 창고가 꽉 찼어.", "보드·창고 가득 참")
         }
-        if game.energy.current < game.multiplier.energyCost { return Self.energyHint }
+        if game.energy.current < game.multiplier.energyCost { return (Self.energyHint, "에너지 누르기") }
         if isBeforeFirstDelivery && game.discovered.isEmpty {
-            return "할머님 정거장이에요. 채굴기부터!"
+            return ("할머님 정거장이에요. 채굴기부터!", "채굴기 누르기")
         }
         if game.chapter == 1, game.station.deliveries > 0,
            let gate = game.buildings.first(where: { $0.id == 11 && $0.stage == 0 }), let cost = gate.cost {
-            return game.station.cores >= cost ? "마을에서 도킹 게이트에 불을 켜요!" : "코어를 더 모아 게이트에 불을 켜요!"
+            return game.station.cores >= cost
+                ? ("마을에서 도킹 게이트에 불을 켜요!", "게이트 켜기")
+                : ("코어를 더 모아 게이트에 불을 켜요!", "코어 더 모으기")
         }
         if let selected = store.selected, case .generator = game.board[selected] {
-            return "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
+            let productionHint = "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
+            return (productionHint, productionHint)
         }
-        return "번개 표시 생성기를 눌러 봐!"
+        return ("번개 표시 생성기를 눌러 봐!", "생성기 누르기")
     }
 
     var body: some View {
@@ -464,7 +559,7 @@ private struct InfoBar: View {
                 openCatalog()
             }
         } label: {
-            content.dynamicTypeSize(...DynamicTypeSize.xLarge)
+            content.dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .onChange(of: current) { _, next in
             if pending != next { pending = nil }
@@ -530,16 +625,19 @@ private struct InfoBar: View {
             default:
                 HStack(spacing: 4) {
                     BiboPortrait().frame(width: 28, height: 28)
-                    Text(hint)
+                    let message = guidance
+                    Text(textSize.isAccessibilitySize ? message.compact : message.text)
                         .font(.caption.bold())
+                        .accessibilityLabel(message.text)
                 }
             }
         }
-        .lineLimit(2)
-        .minimumScaleFactor(0.8)
+        .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(Theme.boardFrame)
         .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         .background(LinearGradient(colors: [.white, Color(red: 0.77, green: 0.81, blue: 0.99)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 12))
     }
 }
