@@ -1,11 +1,50 @@
 import Foundation
 
-/// 오빗 7호에서는 주문 하나에 아이템 한 개를 받는다.
+public struct OrderReward: Equatable, Sendable {
+    public let credits: Int
+    public let cores: Int
+    public let experience: Int
+    public let darkMatter: Int
+}
+
 public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public let id: Int
+    // 이전 저장 파일은 첫 아이템만 가진다. 나머지 항목은 수량만큼 반복한다.
     public let item: Item
+    private let additionalItems: [Item]?
     public let isDaily: Bool
     public let freeReplacementAt: Date
+    public let expressUntil: Date?
+    private let preferencesUnlocked: Bool?
+
+    init(id: Int, item: Item, additionalItems: [Item] = [], isDaily: Bool,
+         freeReplacementAt: Date, expressUntil: Date? = nil, preferencesUnlocked: Bool = false) {
+        self.id = id
+        self.item = item
+        self.additionalItems = additionalItems.isEmpty ? nil : additionalItems
+        self.isDaily = isDaily
+        self.freeReplacementAt = freeReplacementAt
+        self.expressUntil = expressUntil
+        self.preferencesUnlocked = preferencesUnlocked ? true : nil
+    }
+
+    public var items: [Item] { [item] + (additionalItems ?? []) }
+    public var isMixed: Bool { additionalItems?.contains { $0.chain != item.chain } == true }
+
+    /// 요구 순서대로 각 칸을 한 번씩만 배정한다. 창고 물건은 납품하지 않는다.
+    public func positions(on board: Board) -> [BoardPosition]? {
+        var selected: [BoardPosition] = []
+        for requirement in items {
+            guard let position = BoardLayout.allPositions.first(where: {
+                board[$0] == .item(requirement) && !selected.contains($0)
+            }) else { return nil }
+            selected.append(position)
+        }
+        return selected
+    }
+
+    public func isReady(on board: Board) -> Bool { positions(on: board) != nil }
+    public func isExpress(at now: Date) -> Bool { expressUntil.map { now < $0 } ?? false }
 
     private var guest: (id: String, name: String) {
         switch item.chain {
@@ -20,22 +59,49 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
     public var guestID: String { guest.id }
     public var guestName: String { guest.name }
-    private var value: Int { 1 << (item.level - 1) }
-    private var multiplier: Int { isDaily ? 2 : 1 }
-    public var experience: Int { value * multiplier }
-    public var credits: Int { value * 3 * multiplier }
-    public var cores: Int { max(1, value / 5) * multiplier }
+    public var hasPreferenceBonus: Bool {
+        guard preferencesUnlocked == true else { return false }
+        let preferred: Set<ItemChain>
+        switch guestID {
+        case "pengla": preferred = [.cometTank, .hydrofarm]
+        case "murimuri": preferred = [.sporeFarm, .hydrofarm]
+        case "kkumul": preferred = [.sporeFarm, .miner]
+        case "octo": preferred = [.cargoDock, .miner]
+        case "lumiwhale": preferred = [.cargoDock, .cometTank]
+        case "lizard": preferred = [.plasma, .miner]
+        case "owl": preferred = [.relic, .cargoDock]
+        default: preferred = [item.chain]
+        }
+        return items.allSatisfy { preferred.contains($0.chain) }
+    }
+
+    public func reward(at now: Date) -> OrderReward {
+        let value = items.reduce(0) { $0 + (1 << ($1.level - 1)) }
+        let factor = (isMixed || isExpress(at: now) ? 3 : 2) * (isDaily ? 2 : 1)
+        let credits = value * 3 * factor / 2
+        return OrderReward(credits: hasPreferenceBonus ? credits * 6 / 5 : credits,
+                           cores: max(1, value / 5) * factor / 2,
+                           experience: value * factor / 2,
+                           darkMatter: isDaily ? 1 : 0)
+    }
+
+    public var credits: Int { reward(at: .now).credits }
+    public var cores: Int { reward(at: .now).cores }
+    public var experience: Int { reward(at: .now).experience }
     public var darkMatter: Int { isDaily ? 1 : 0 }
     public func replacementCost(at now: Date) -> Int { now >= freeReplacementAt ? 0 : 50 }
 }
 
 public struct Delivery: Equatable, Sendable {
-    public let position: BoardPosition
+    public let positions: [BoardPosition]
+    public var position: BoardPosition { positions[0] }
     public let order: SupplyOrder
+    public let reward: OrderReward
     public let newLevel: Int?
+    public let credits: Int
+    public let darkMatter: Int
+    public var cores: Int { reward.cores }
     public var leveledUp: Bool { newLevel != nil }
-    public var credits: Int { order.credits + (newLevel ?? 0) * 50 }
-    public var darkMatter: Int { order.darkMatter + (leveledUp ? 5 : 0) }
 }
 
 /// 주문 ID와 보상도 보드와 같은 세이브에 기록한다.
@@ -47,6 +113,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return projects.completed(Building.lightningRail) ? 4 : 3
     }
     public static let freeWait: TimeInterval = 60
+    public static let expressWindow: TimeInterval = 15 * 60
 
     public private(set) var orders: [SupplyOrder] = []
     public private(set) var credits = 0
@@ -84,6 +151,46 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
     }
 
+    /// 첫 슬롯은 최소 개수와 최저 단계로 만든다. 급행은 단일 체인으로 발급해 만료 시 일반 주문이 된다.
+    private func requirements(first: Item, slot: Int, board: Board, chapter: Int,
+                              chains: [ItemChain], express: Bool) -> [Item] {
+        let size: Int
+        switch chapter {
+        case 1: return []
+        case 2: size = slot == 0 ? 1 : 2
+        case 3: size = 2
+        case 4, 5: size = slot == 0 ? 2 : 2 + (nextID % 2)
+        case 6: size = 3
+        default: size = slot == 0 ? 3 : 4
+        }
+        guard size > 1 else { return [] }
+        let bulk = projects.completed(Building.workshop) && slot == 3
+        let story = projects.completed(Building.library) && slot == 2 && chains.contains(.relic)
+        let levels = orderLevels(chapter: chapter)
+        var requested = [first]
+        for index in 1..<size {
+            if bulk && index == 1 {
+                requested.append(first)
+                continue
+            }
+            var pool = chains.filter { chain in !requested.contains { $0.chain == chain } }
+            if express { pool = [first.chain] }
+            if story && index == 1 && first.chain != .relic { pool = [.relic] }
+            if pool.isEmpty { pool = chains }
+            let options = pool.flatMap { chain in
+                levels.compactMap { level -> Item? in
+                    if slot == 0 && level != levels.lowerBound { return nil }
+                    let item = Item(chain: chain, level: level)
+                    return requested.contains(item) ? nil : item
+                }
+            }
+            let onBoard = options.filter { board.count(of: $0) > 0 }
+            let choices = onBoard.isEmpty ? options : onBoard
+            requested.append(choices.isEmpty ? first : choices[(nextID + index) % choices.count])
+        }
+        return Array(requested.dropFirst())
+    }
+
     /// 첫 칸은 현재 챕터의 가장 쉬운 단계다. 새 주문은 이미 만든 물건을 우선한다.
     private mutating func issue(slot: Int, board: Board, chapter: Int, now: Date) {
         let orderLevels = orderLevels(chapter: chapter)
@@ -105,10 +212,15 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
         // 새 보드에서는 철광석, 금속판, 우주 상추 순으로 시작한다.
         let item = options[nextID < 3 ? 0 : nextID % options.count]
+        let express = slot == 1 && projects.completed(Building.merchantGuild)
+        let extra = requirements(first: item, slot: slot, board: board, chapter: chapter,
+                                 chains: chains, express: express)
         nextID += 1
-        let order = SupplyOrder(id: nextID, item: item,
+        let order = SupplyOrder(id: nextID, item: item, additionalItems: extra,
                                 isDaily: slot == 2 && dailyCompleted < dailyLimit,
-                                freeReplacementAt: now.addingTimeInterval(Self.freeWait))
+                                freeReplacementAt: now.addingTimeInterval(Self.freeWait),
+                                expressUntil: express ? now.addingTimeInterval(Self.expressWindow) : nil,
+                                preferencesUnlocked: projects.completed(Building.caravanCamp))
         if orders.indices.contains(slot) {
             orders[slot] = order
         } else {
@@ -175,22 +287,27 @@ public struct StationProgress: Codable, Equatable, Sendable {
     mutating func fulfill(id: Int, board: inout Board, chapter: Int, now: Date) -> Delivery? {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return nil }
         let order = orders[slot]
-        guard let position = BoardLayout.allPositions.first(where: { board[$0] == .item(order.item) })
-        else { return nil }
-
-        board[position] = .empty
+        guard let positions = order.positions(on: board) else { return nil }
+        let reward = order.reward(at: now)
+        for position in positions { board[position] = .empty }
         if order.isDaily { dailyCompleted += 1 }
         deliveries += 1
-        experience += order.experience
-        let leveledUp = experience >= experiencePerLevel
-        if leveledUp {
+        experience += reward.experience
+        var earnedCredits = reward.credits
+        var earnedMatter = reward.darkMatter
+        let originalLevel = level
+        while experience >= experiencePerLevel {
             experience -= experiencePerLevel
             attainedLevel = level + 1
+            earnedCredits += level * 50
+            earnedMatter += 5
         }
-        let delivery = Delivery(position: position, order: order, newLevel: leveledUp ? level : nil)
-        credits += delivery.credits
-        cores += order.cores
-        darkMatter += delivery.darkMatter
+        let delivery = Delivery(positions: positions, order: order, reward: reward,
+                                newLevel: level == originalLevel ? nil : level,
+                                credits: earnedCredits, darkMatter: earnedMatter)
+        credits += earnedCredits
+        cores += reward.cores
+        darkMatter += earnedMatter
         issue(slot: slot, board: board, chapter: chapter, now: now)
         return delivery
     }

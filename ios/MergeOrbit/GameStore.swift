@@ -221,8 +221,10 @@ final class GameStore {
     @discardableResult
     func deliver(orderID: Int) -> Delivery? {
         guard let result = game.deliver(orderID: orderID, now: .now) else { return nil }
-        removePiece(pieceID(at: result.position))
-        if selected == result.position { selected = nil }
+        for position in result.positions {
+            removePiece(pieceID(at: position))
+            if selected == position { selected = nil }
+        }
         if result.leveledUp { energyBumpToken += 1 }
         save()
         Haptics.drop()
