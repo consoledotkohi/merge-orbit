@@ -57,6 +57,16 @@ public struct Board: Hashable, Codable, Sendable {
     }
 
     public var emptyCount: Int { cells.filter { $0 == .empty }.count }
+
+    /** 빈칸도 없고 합칠 짝도 없어 보드 조작만으로는 자리를 만들 수 없는 상태 */
+    public var isStuck: Bool {
+        guard emptyCount == 0 else { return false }
+        let movable = cells.filter(\.isMovable)
+        for (index, cell) in movable.enumerated() {
+            for other in movable[(index + 1)...] where MergeGame.merge(cell, other) != nil { return false }
+        }
+        return true
+    }
     public var scrapCount: Int { cells.filter { $0 == .scrap }.count }
 
     /** 보드 위 아이템 개수 (생성기 제외) */

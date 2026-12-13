@@ -44,6 +44,10 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func isReady(on board: Board) -> Bool { positions(on: board) != nil }
+
+    static func canFill(_ items: [Item], on board: Board) -> Bool {
+        items.allSatisfy { item in board.count(of: item) >= items.filter { $0 == item }.count }
+    }
     public func isExpress(at now: Date) -> Bool { expressUntil.map { now < $0 } ?? false }
 
     private var guest: (id: String, name: String) {
@@ -89,7 +93,12 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public var cores: Int { reward(at: .now).cores }
     public var experience: Int { reward(at: .now).experience }
     public var darkMatter: Int { isDaily ? 1 : 0 }
-    public func replacementCost(at now: Date) -> Int { now >= freeReplacementAt ? 0 : 50 }
+    public static let paidReplacementCost = 50
+    /// 무료 교체는 언제나 가능하고 발급 후 짧은 대기만 있다. 시계를 되돌려 대기가 길어지면 바로 무료다.
+    public func replacementCost(at now: Date) -> Int {
+        let waiting = now < freeReplacementAt && now >= freeReplacementAt.addingTimeInterval(-StationProgress.freeWait)
+        return waiting ? Self.paidReplacementCost : 0
+    }
 }
 
 public struct Delivery: Equatable, Sendable {
@@ -264,10 +273,15 @@ public struct StationProgress: Codable, Equatable, Sendable {
         // 새 보드에서는 철광석, 금속판, 우주 상추 순으로 시작한다.
         let item = options[nextID < 3 ? 0 : nextID % options.count]
         let express = slot == 1 && projects.completed(Building.merchantGuild)
-        let extra = requirements(first: item, slot: slot, board: board, chapter: chapter,
-                                 chains: chains, express: express)
+        var requested = [item] + requirements(first: item, slot: slot, board: board, chapter: chapter,
+                                              chains: chains, express: express)
+        if board.isStuck, !SupplyOrder.canFill(requested, on: board),
+           !orders.indices.contains(where: { $0 != slot && orders[$0].isReady(on: board) }),
+           let onBoard = stuckRequirements(count: requested.count, board: board, levels: orderLevels) {
+            requested = onBoard
+        }
         nextID += 1
-        let order = SupplyOrder(id: nextID, item: item, additionalItems: extra,
+        let order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
                                 isDaily: slot == 2 && dailyCompleted < dailyLimit,
                                 freeReplacementAt: now.addingTimeInterval(Self.freeWait),
                                 expressUntil: express ? now.addingTimeInterval(Self.expressWindow) : nil,
@@ -278,6 +292,28 @@ public struct StationProgress: Codable, Equatable, Sendable {
             displaySlots?.append(slot)
             orders.append(order)
         }
+    }
+
+    /// 막힌 보드(빈칸도 합칠 짝도 없음)에서는 지금 보드에 있는 물건만으로 주문을 만든다.
+    /// 챕터 단계 안의 물건을 먼저, 그다음 낮은 단계부터 고르고 보드에 있는 수만큼만 요구한다.
+    private func stuckRequirements(count: Int, board: Board, levels: ClosedRange<Int>) -> [Item]? {
+        let items = BoardLayout.allPositions.compactMap { position -> Item? in
+            if case .item(let item) = board[position] { return item }
+            return nil
+        }
+        let ranked = items.sorted { lhs, rhs in
+            let l = (levels.contains(lhs.level) ? 0 : lhs.level >= levels.lowerBound ? 1 : 2, lhs.level)
+            let r = (levels.contains(rhs.level) ? 0 : rhs.level >= levels.lowerBound ? 1 : 2, rhs.level)
+            return l < r
+        }
+        // 서로 다른 물건을 먼저 담고, 모자라면 같은 물건을 수량으로 더한다.
+        var distinct: [Item] = []
+        for item in ranked where !distinct.contains(item) { distinct.append(item) }
+        var picked = Array(distinct.prefix(count))
+        for item in ranked where picked.count < count {
+            if picked.filter({ $0 == item }).count < items.filter({ $0 == item }).count { picked.append(item) }
+        }
+        return picked.isEmpty ? nil : picked
     }
 
     /** 05시가 지났으면 일일 횟수를 갱신하고 true */
