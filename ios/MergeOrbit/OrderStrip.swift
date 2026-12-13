@@ -24,7 +24,10 @@ struct OrderStrip: View {
     let height: CGFloat
     let delivered: (Delivery, CGPoint) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var presented: OrderSheet?
+    @State private var replacement: SupplyOrder?
+    @State private var recipeRequest: RecipeRequest?
+    @State private var recipeOrigin: RecipeRequest?
+    @AccessibilityFocusState private var focusedRequirement: RecipeRequest?
     /** 화면에 그리는 카드 순서. 떠나는 카드는 스냅샷을 들고 빈자리를 지킨다. */
     @State private var slots: [Slot]
     @State private var windingUp: Set<Int> = []
@@ -44,17 +47,13 @@ struct OrderStrip: View {
         var leaving: SupplyOrder?
     }
 
-    private enum OrderSheet: Identifiable {
-        case recipe(Item)
-        case replacement(SupplyOrder)
-
-        var id: String {
-            switch self {
-            case .recipe(let item): item.assetName
-            case .replacement(let order): "replacement-\(order.id)"
-            }
-        }
+    private struct RecipeRequest: Identifiable, Hashable {
+        let orderID: Int
+        let item: Item
+        var id: Self { self }
     }
+
+    private var hasModal: Bool { recipeRequest != nil || replacement != nil }
 
     private var orders: [SupplyOrder] { store.game.station.displayOrders }
 
@@ -100,17 +99,18 @@ struct OrderStrip: View {
         .onChange(of: orders.map(\.id)) { flushArrivals() }
         .onAppear { settleImmediately() }
         .onDisappear { settleImmediately() }
-        .sheet(item: $presented) { sheet in
-            switch sheet {
-            case .recipe(let item):
-                OrderRecipeSheet(item: item, isOnBoard: boardPosition(of: item) != nil) {
-                    if let position = boardPosition(of: item), store.selected != position {
-                        store.tap(position)
-                    }
-                }
-            case .replacement(let order):
-                replacementSheet(order)
-            }
+        .sheet(item: $replacement) { replacementSheet($0) }
+        .fullScreenCover(item: $recipeRequest, onDismiss: {
+            focusedRequirement = recipeOrigin
+            recipeOrigin = nil
+        }) { request in
+            OrderRecipePopup(
+                root: request.item,
+                generatorChains: store.game.board.generatorChains,
+                close: { recipeRequest = nil }
+            )
+            .presentationBackground(.clear)
+            .interactiveDismissDisabled()
         }
     }
 
@@ -131,18 +131,18 @@ struct OrderStrip: View {
                 if !stuck {
                     Text("보유 스타 크레딧 \(store.game.station.credits)").font(.subheadline)
                     Button("스타 크레딧 \(paid)으로 바로 교체") {
-                        if store.replaceOrder(id: order.id, maxCost: paid) { presented = nil }
+                        if store.replaceOrder(id: order.id, maxCost: paid) { replacement = nil }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(paid > store.game.station.credits)
                 }
             } else {
                 Button("무료 교체") {
-                    if store.replaceOrder(id: order.id, maxCost: 0) { presented = nil }
+                    if store.replaceOrder(id: order.id, maxCost: 0) { replacement = nil }
                 }
                 .buttonStyle(.borderedProminent)
             }
-            Button("취소") { presented = nil }
+            Button("취소") { replacement = nil }
         }
         .presentationDetents([.height(260)])
     }
@@ -180,10 +180,10 @@ struct OrderStrip: View {
                 removal: .opacity
             ))
             .simultaneousGesture(LongPressGesture().onEnded { _ in
-                if !departing, presented == nil { presented = .replacement(order) }
+                if !departing, !hasModal { replacement = order }
             })
             .accessibilityAction(named: "주문 교체") {
-                if !departing, presented == nil { presented = .replacement(order) }
+                if !departing, !hasModal { replacement = order }
             }
             .accessibilityHidden(departing)
     }
@@ -192,7 +192,7 @@ struct OrderStrip: View {
 
     /** 납품은 탭 즉시 한 번만 처리하고, 화면은 떠나는 카드 스냅샷으로 연출한다. */
     private func deliver(_ order: SupplyOrder, buttonFrame: CGRect) {
-        guard presented == nil, tasks[order.id] == nil,
+        guard !hasModal, tasks[order.id] == nil,
               let index = slots.firstIndex(where: { $0.id == order.id && $0.leaving == nil }),
               let result = store.deliver(orderID: order.id) else { return }
         slots[index].leaving = order
@@ -259,14 +259,16 @@ struct OrderStrip: View {
         withTransaction(transaction) { slots = orders.map { Slot(id: $0.id) } }
     }
 
-    private func requirementButton(_ group: Requirement, showCount: Bool, departing: Bool) -> some View {
+    private func requirementButton(_ group: Requirement, orderID: Int, showCount: Bool, departing: Bool) -> some View {
         let item = group.item
         // 떠나는 카드는 이미 납품한 상태 그대로 보여 준다
         let owned = departing ? group.quantity : store.game.board.count(of: item)
         let fulfilled = owned >= group.quantity
+        let request = RecipeRequest(orderID: orderID, item: item)
         return Button {
-            guard presented == nil, !departing else { return }
-            presented = .recipe(item)
+            guard !hasModal, !departing else { return }
+            recipeOrigin = request
+            recipeRequest = request
         } label: {
             ItemArt(name: item.assetName).frame(width: icon, height: icon)
                 .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 9))
@@ -287,10 +289,7 @@ struct OrderStrip: View {
         .accessibilityLabel(item.name)
         .accessibilityValue("필요 \(group.quantity)개, 보유 \(owned)개")
         .accessibilityHint("만드는 방법 보기")
-    }
-
-    private func boardPosition(of item: Item) -> BoardPosition? {
-        BoardLayout.allPositions.first { store.game.board[$0] == .item(item) }
+        .accessibilityFocused($focusedRequirement, equals: request)
     }
 
     private func card(_ order: SupplyOrder, groups: [Requirement], departing: Bool) -> some View {
@@ -313,7 +312,7 @@ struct OrderStrip: View {
             HStack(spacing: 6) {
                 GuestPortrait(name: order.guestName).frame(width: min(44, icon), height: min(44, icon))
                 ForEach(groups) { group in
-                    requirementButton(group, showCount: order.items.count > 1, departing: departing)
+                    requirementButton(group, orderID: order.id, showCount: order.items.count > 1, departing: departing)
                 }
             }
             HStack(spacing: 3) {
@@ -361,105 +360,240 @@ struct OrderStrip: View {
     }
 }
 
-private struct OrderRecipeSheet: View {
-    let item: Item
-    let isOnBoard: Bool
-    let showOnBoard: () -> Void
-    @Environment(\.dismiss) private var dismiss
+private enum OrderRecipe {
+    case catalog
+    case processing(machine: String, inputs: [Input], duration: Duration)
+
+    struct Input {
+        let item: Item
+        let quantity: Int
+    }
+}
+
+private struct OrderRecipePopup: View {
+    let root: Item
+    let generatorChains: Set<ItemChain>
+    let close: () -> Void
+    var recipe: (Item) -> OrderRecipe = { _ in .catalog }
+
+    @AccessibilityFocusState private var titleFocused: Bool
+    @State private var path: [Item] = []
+    @State private var bodyHeight: CGFloat = 430
+
+    private var item: Item { path.last ?? root }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    if item.level > 1 {
-                        let material = Item(chain: item.chain, level: item.level - 1)
-                        HStack(spacing: 8) {
-                            art(material.assetName)
-                            Image(systemName: "plus")
-                            art(material.assetName)
-                            Image(systemName: "arrow.right")
-                            art(item.assetName)
-                        }
-                        .accessibilityHidden(true)
-                        Text("Lv\(material.level) \(material.name) 2개를 합치면 Lv\(item.level) \(item.name) 완성")
-                            .font(.headline)
-                    } else {
-                        art(item.assetName)
-                            .accessibilityHidden(true)
-                        Text("Lv1 \(item.name) · 생성기에서 얻어요")
-                            .font(.headline)
-                    }
-
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            generatorArt
-                            source.fixedSize()
-                        }
-                        VStack(spacing: 8) {
-                            generatorArt
-                            source
-                        }
-                    }
+        VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack { backButton; Spacer(minLength: 12); closeButton }
+                VStack(spacing: 4) { backButton; closeButton }
                     .frame(maxWidth: .infinity)
-                    .padding(12)
-                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
 
-                    if isOnBoard {
-                        Button("보드에서 보기") {
-                            showOnBoard()
-                            dismiss()
+            ScrollView {
+                VStack(spacing: 12) {
+                    Text(itemTitle(item)).font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityFocused($titleFocused)
+
+                    switch recipe(item) {
+                    case .catalog:
+                        source(for: item.chain)
+                        stages(for: item)
+                    case .processing(let machine, let inputs, let duration):
+                        recipePanel(title: machine, result: item) {
+                            Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
+                            ForEach(inputs.indices, id: \.self) { index in
+                                let input = inputs[index]
+                                itemButton(input.item, detail: "필요 \(input.quantity)개")
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .tint(Theme.selection)
-                        .controlSize(.large)
                     }
                 }
-                .multilineTextAlignment(.center)
-                .padding(20)
-                .frame(maxWidth: 520)
+                .padding(12)
                 .frame(maxWidth: .infinity)
-            }
-            .background(Theme.background.ignoresSafeArea())
-            .foregroundStyle(.white)
-            .navigationTitle("만드는 방법")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("닫기") { dismiss() }
-                        .tint(Theme.selection)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    bodyHeight = min($0, 430)
                 }
             }
+            .id(item)
+            .frame(maxHeight: bodyHeight)
+        }
+        .foregroundStyle(.white)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(Theme.panelEdge, lineWidth: 2)
+                .allowsHitTesting(false)
+        }
+        .frame(maxWidth: 480)
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            Color.black.opacity(0.72).ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {}
+                .accessibilityHidden(true)
         }
         .preferredColorScheme(.dark)
-        .presentationDragIndicator(.visible)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { close() }
+        .onAppear { titleFocused = true }
+        .onChange(of: item) { titleFocused = true }
     }
 
-    private var generatorArt: some View {
-        art("base-\(item.chain.rawValue)")
-            .accessibilityHidden(true)
+    @ViewBuilder private var backButton: some View {
+        if !path.isEmpty {
+            Button { path.removeLast() } label: {
+                Label("뒤로", systemImage: "chevron.left")
+                    .frame(minHeight: 44)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .tint(Theme.selection)
+        }
     }
 
-    private var source: some View {
-        VStack(spacing: 4) {
-            Text("출발 생성기 · \(item.chain.generatorName)")
-                .font(.headline)
-            if let building = item.chain.generatorUnlockBuildingName {
-                Text("\(item.chain.unlockChapter)장 \(building) 완공 시 획득")
-                    .font(.subheadline)
-            } else {
-                Text("처음부터 사용 가능")
-                    .font(.subheadline)
+    private var closeButton: some View {
+        Button(action: close) {
+            Text("닫기").frame(minHeight: 44)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .tint(Theme.selection)
+    }
+
+    private func recipePanel<Inputs: View>(
+        title: String, result: Item, @ViewBuilder inputs: () -> Inputs
+    ) -> some View {
+        VStack(spacing: 10) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            inputs()
+            Image(systemName: "arrow.down")
+                .foregroundStyle(Theme.selection)
+                .accessibilityHidden(true)
+            itemRow(result, detail: "결과", symbol: nil)
+        }
+    }
+
+    private func source(for chain: ItemChain) -> some View {
+        let name = "생산원 · \(chain.generatorName)"
+        let availability: String
+        if let building = chain.generatorUnlockBuildingName, !generatorChains.contains(chain) {
+            availability = " · 잠김 (\(chain.unlockChapter)장 \(building) 완공)"
+        } else {
+            availability = ""
+        }
+        return Text(name + availability)
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+    }
+
+    private func stages(for item: Item) -> some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+        return LazyVGrid(columns: columns, spacing: 8) {
+            ForEach(item.chain.itemNames.indices, id: \.self) { index in
+                let stage = Item(chain: item.chain, level: index + 1)
+                let required = stage == root
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .overlay { art(stage.assetName) }
+                    .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        if required {
+                            RoundedRectangle(cornerRadius: 12)
+                                .strokeBorder(Theme.selection, lineWidth: 2)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(itemTitle(stage))
+                    .accessibilityAddTraits(required ? .isSelected : [])
             }
         }
+    }
+
+    private func itemButton(_ item: Item, detail: String? = nil) -> some View {
+        Button { path.append(item) } label: {
+            itemRow(item, detail: detail, symbol: "chevron.right")
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("만드는 방법 보기")
+    }
+
+    private func itemRow(_ item: Item, detail: String?, symbol: String?) -> some View {
+        HStack(spacing: 8) {
+            art(item.assetName)
+            VStack(alignment: .leading, spacing: 2) {
+                if let detail { Text(detail).font(.subheadline) }
+                Text(itemTitle(item)).font(.subheadline.bold())
+            }
+            Spacer(minLength: 0)
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.caption.bold())
+                    .foregroundStyle(Theme.selection)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(6)
+        .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
+    private func itemTitle(_ item: Item) -> String { "Lv\(item.level) \(item.name)" }
+
     private func art(_ name: String) -> some View {
         ItemArt(name: name)
-            .frame(width: 64, height: 64)
-            .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 12))
+            .frame(width: 44, height: 44)
+            .accessibilityHidden(true)
     }
 }
+
+#if DEBUG
+#Preview("잠긴 생성기 · 소형") {
+    OrderRecipePopup(
+        root: Item(chain: .relic, level: 1),
+        generatorChains: [.miner],
+        close: {}
+    )
+    .frame(width: 320, height: 500)
+}
+
+#Preview("최고 단계 · 대형 · 큰 글씨") {
+    OrderRecipePopup(
+        root: Item(chain: .miner, level: ItemChain.maxLevel),
+        generatorChains: [.miner],
+        close: {}
+    )
+    .environment(\.dynamicTypeSize, .accessibility3)
+    .frame(width: 430, height: 820)
+}
+
+#Preview("가공 레시피 탐색") {
+    let result = Item(chain: .plasma, level: 4)
+    let intermediate = Item(chain: .plasma, level: 3)
+    let catalogItem = Item(chain: .miner, level: 2)
+    let generated = Item(chain: .cometTank, level: 1)
+    let recipes: [Item: OrderRecipe] = [
+        result: .processing(
+            machine: "가공기 미리보기",
+            inputs: [.init(item: intermediate, quantity: 2), .init(item: catalogItem, quantity: 1)],
+            duration: .seconds(95)
+        ),
+        intermediate: .processing(
+            machine: "가공기 미리보기",
+            inputs: [.init(item: catalogItem, quantity: 1), .init(item: generated, quantity: 1)],
+            duration: .seconds(30)
+        )
+    ]
+    OrderRecipePopup(
+        root: result,
+        generatorChains: [.miner],
+        close: {},
+        recipe: { recipes[$0] ?? .catalog }
+    )
+}
+#endif
 
 struct Receipt: Identifiable {
     let delivery: Delivery
