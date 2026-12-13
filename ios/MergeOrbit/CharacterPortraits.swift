@@ -43,12 +43,61 @@ struct GuestPortrait: View {
     }
 }
 
+/** 착용 중인 꾸미기. GameStore가 불러올 때와 갈아입을 때 맞춘다. 초상, 말풍선, 보드가 읽는다 */
+@MainActor
+@Observable
+final class Appearance {
+    static let shared = Appearance()
+    private(set) var outfit = "outfit-basic"
+    private(set) var paint = "paint-basic"
+    private(set) var board = "board-basic"
+
+    func update(_ wardrobe: Wardrobe) {
+        outfit = wardrobe.equipped(.outfit)?.id ?? "outfit-basic"
+        paint = wardrobe.equipped(.paint)?.id ?? "paint-basic"
+        board = wardrobe.equipped(.board)?.id ?? "board-basic"
+    }
+
+    /** 기본이 아닌 의상, 페인트의 전신 그림 (Cosmetics/<id>) */
+    var outfitArt: String? { outfit == "outfit-basic" ? nil : outfit }
+    var paintArt: String? { paint == "paint-basic" ? nil : paint }
+}
+
+/// 전신 그림(460×590)에서 focus 영역만 정사각형 칸에 맞춰 보여 준다.
+struct CroppedArt: View {
+    let name: String
+    /** 그림 픽셀 기준으로 보여 줄 영역의 가운데와 너비 */
+    let center: CGPoint
+    let width: CGFloat
+    private let size = CGSize(width: 460, height: 590)
+
+    var body: some View {
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            let scale = side / width
+            Image(name).resizable()
+                .frame(width: size.width * scale, height: size.height * scale)
+                .offset(x: (size.width / 2 - center.x) * scale, y: (size.height / 2 - center.y) * scale)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .clipped()
+    }
+}
+
 struct BiboPortrait: View {
     enum Expression: String { case joy, grumpy, fluster, surprise, love, silence }
     var expression: Expression = .joy
 
     var body: some View {
-        Image("vivo-face-\(expression.rawValue)").resizable().scaledToFit().accessibilityLabel("비보")
+        Group {
+            // 페인트 그림은 웃는 얼굴 하나라서, 기본 표정(joy)일 때만 칠한 몸으로 바꾼다
+            if expression == .joy, let art = Appearance.shared.paintArt {
+                CroppedArt(name: art, center: CGPoint(x: 240, y: 382), width: 330)
+            } else {
+                Image("vivo-face-\(expression.rawValue)").resizable().scaledToFit()
+            }
+        }
+        .accessibilityLabel("비보")
     }
 }
 
@@ -69,7 +118,15 @@ struct YuriPortrait: View {
     let expression: Expression
 
     var body: some View {
-        Image("yuri-face-\(expression.rawValue)").resizable().scaledToFit().accessibilityLabel("유리")
+        Group {
+            // 의상 그림은 기본 표정 하나라서, 기본 표정일 때만 의상을 입은 상반신으로 바꾼다
+            if expression == .neutral, let art = Appearance.shared.outfitArt {
+                CroppedArt(name: art, center: CGPoint(x: 228, y: 205), width: 330)
+            } else {
+                Image("yuri-face-\(expression.rawValue)").resizable().scaledToFit()
+            }
+        }
+        .accessibilityLabel("유리")
     }
 }
 

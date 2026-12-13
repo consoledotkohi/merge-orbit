@@ -241,6 +241,13 @@ private struct CellView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .accessibilityHidden(true)
 
+            // 보드 테마: 빈칸 그림 위에 테마 색을 엷게 겹친다
+            if cell != .scrap, let tint = BoardTheme.tint(at: position) {
+                RoundedRectangle(cornerRadius: 6).fill(tint.opacity(0.42))
+                    .blendMode(.overlay)
+                    .accessibilityHidden(true)
+            }
+
             if isMergeTarget {
                 RoundedRectangle(cornerRadius: 6)
                     .stroke(Theme.energy, lineWidth: 3)

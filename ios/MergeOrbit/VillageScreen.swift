@@ -199,6 +199,7 @@ private struct VillageScene: View {
                         .accessibilityLabel("\(building.name) \(building.stage)단계")
                 }
             }
+            Decorations(items: store.game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale)
             Residents(guests: residents, scale: scale, reduced: reduced)
         }
         .frame(width: width, height: 320 * scale)
@@ -216,6 +217,27 @@ private struct VillageScene: View {
         let movedIn = store.game.station.residents.filter { $0.chapter <= chapter }
         let ordered = movedIn.filter { $0.chapter == chapter } + movedIn.filter { $0.chapter < chapter }.reversed()
         return ordered.prefix(6).map(Guest.init(species:))
+    }
+}
+
+/** 산 마을 장식을 산책로 둘레에 놓는다 (390×320 기준) */
+private struct Decorations: View {
+    let items: [CosmeticItem]
+    let scale: CGFloat
+    private let spots: [String: CGPoint] = ["decor-lantern": CGPoint(x: 26, y: 292), "decor-pot": CGPoint(x: 364, y: 290),
+                                            "decor-flag": CGPoint(x: 356, y: 150), "decor-picnic": CGPoint(x: 120, y: 300)]
+
+    var body: some View {
+        ForEach(items) { item in
+            if let symbol = item.symbol, let spot = spots[item.id] {
+                Image(systemName: symbol).resizable().scaledToFit()
+                    .foregroundStyle(Theme.credit)
+                    .shadow(color: Theme.credit.opacity(0.7), radius: 6)
+                    .frame(width: 24 * scale, height: 24 * scale)
+                    .position(x: spot.x * scale, y: spot.y * scale)
+                    .accessibilityLabel("마을 장식 \(item.name)")
+            }
+        }
     }
 }
 

@@ -132,6 +132,7 @@ final class GameStore {
             }
         }
         game.placePendingSpecials()
+        Appearance.shared.update(game.station.wardrobe)
         for position in BoardLayout.allPositions where game.board[position].isMovable {
             addPiece(at: position, entrance: .none)
         }
@@ -310,6 +311,32 @@ final class GameStore {
         storageBumpToken += 1
         save()
         return true
+    }
+
+    // MARK: 꾸미기
+
+    /// 확인창에서 보여 준 가격으로만 산다. 결제 권유 없이, 모자라면 버튼이 회색이라 여기까지 오지 않는다.
+    @discardableResult
+    func buyCosmetic(_ item: CosmeticItem) -> Bool {
+        guard let price = item.price else { return false }
+        switch game.buyCosmetic(id: item.id, quoted: price) {
+        case .purchased:
+            Haptics.drop()
+            save()
+            return true
+        case .notEnough:
+            showToast(price.currency == .credits ? "스타 크레딧이 부족해요" : "다크 매터가 부족해요")
+        case .alreadyOwned, .notForSale, .priceChanged:
+            break
+        }
+        return false
+    }
+
+    func equipCosmetic(_ id: String) {
+        guard game.equipCosmetic(id: id) else { return }
+        Appearance.shared.update(game.station.wardrobe)
+        Haptics.pickup()
+        save()
     }
 
     #if DEBUG

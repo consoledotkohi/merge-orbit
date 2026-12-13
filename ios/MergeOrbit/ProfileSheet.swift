@@ -3,7 +3,7 @@ import MergeOrbitCore
 
 /** S4 프로필 메뉴: 레벨 칸을 누르면 아래에서 올라오는 시트. 도감 / 손님 / 설정 */
 struct ProfileSheet: View {
-    enum Tab: Hashable { case catalog, guests, settings }
+    enum Tab: Hashable { case catalog, guests, wardrobe, settings }
 
     let store: GameStore
     @State var tab: Tab
@@ -33,11 +33,12 @@ struct ProfileSheet: View {
                 .accessibilityLabel("유리, 레벨 \(station.level), 경험치 \(station.experience) / \(station.experiencePerLevel)")
                 CloseButton(label: "프로필 닫기") { dismiss() }
             }
-            TabPills(tabs: [(.catalog, "도감"), (.guests, "손님"), (.settings, "설정")], selection: $tab)
+            TabPills(tabs: [(.catalog, "도감"), (.guests, "손님"), (.wardrobe, "꾸미기"), (.settings, "설정")], selection: $tab)
             ScrollView {
                 switch tab {
                 case .catalog: Catalog(store: store)
                 case .guests: GuestList(store: store, selected: $guest)
+                case .wardrobe: WardrobePanel(store: store)
                 case .settings: SettingsPanel()
                 }
             }
@@ -309,6 +310,31 @@ struct Hearts: View {
             }
         }
         .accessibilityLabel("호감도 \(stage)단계")
+    }
+}
+
+// MARK: - 꾸미기 (보유한 것만, 착용 바꾸기)
+
+private struct WardrobePanel: View {
+    let store: GameStore
+
+    var body: some View {
+        let owned = store.game.station.wardrobe.ownedItems
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(CosmeticKind.allCases, id: \.self) { kind in
+                let items = owned.filter { $0.kind == kind }
+                if !items.isEmpty {
+                    Text(kind.title).font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                        ForEach(items) { CosmeticTile(item: $0, store: store) }
+                    }
+                }
+            }
+            Text("새 꾸미기는 상점에서 살 수 있어요").font(.caption).foregroundStyle(.white.opacity(0.7))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+        }
     }
 }
 

@@ -8,7 +8,8 @@ struct ShopScreen: View {
     let store: GameStore
     @State var tab: Tab
     @State private var notice: String?
-    @State private var preview: Cosmetic?
+    @State private var preview: CosmeticItem?
+    @State private var buying: CosmeticItem?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -44,61 +45,24 @@ struct ShopScreen: View {
         .background(StarField().ignoresSafeArea())
         .preferredColorScheme(.dark)
         .purchaseNotice($notice)
-        .sheet(item: $preview) { CosmeticPreview(item: $0) }
+        .sheet(item: $preview) { CosmeticPreview(item: $0, store: store) }
+        .cosmeticPurchase($buying, store: store)
     }
 
     // MARK: 꾸미기
 
     private var cosmetics: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Cosmetic.Kind.allCases, id: \.self) { kind in
+            ForEach(CosmeticKind.allCases, id: \.self) { kind in
                 Text(kind.title).font(.system(size: 15, weight: .heavy, design: .rounded))
                     .accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                    ForEach(Cosmetic.catalog.filter { $0.kind == kind }) { item in
-                        cosmeticTile(item)
+                    ForEach(CosmeticCatalog.all.filter { $0.kind == kind }) { item in
+                        CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 })
                     }
                 }
             }
         }
-    }
-
-    private func cosmeticTile(_ item: Cosmetic) -> some View {
-        Button {
-            if item.price != nil, item.art != nil { preview = item }
-            else if let price = item.price { notice = "\(item.name) (\(price.label))" }
-        } label: {
-            VStack(spacing: 4) {
-                RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.16, green: 0.19, blue: 0.40))
-                    .aspectRatio(1.15, contentMode: .fit)
-                    .overlay { item.icon.padding(6) }
-                Text(item.name).font(.system(size: 12, weight: .bold, design: .rounded)).lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Group {
-                    if let price = item.price {
-                        HStack(spacing: 3) {
-                            CurrencyIcon(currency: price.currency, size: 16)
-                            Text(price.amount.formatted())
-                        }
-                        .font(.system(size: 14, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 26)
-                        .background(Palette.green, in: Capsule())
-                    } else {
-                        Text(item.owned ? "보유 중" : item.note)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundStyle(Palette.cardEdge)
-                            .frame(maxWidth: .infinity, minHeight: 26)
-                            .background(Color(red: 0.86, green: 0.89, blue: 0.98), in: Capsule())
-                    }
-                }
-            }
-            .padding(6)
-            .lightCard(radius: 12)
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel([item.kind.title, item.name, item.price?.label ?? (item.owned ? "보유 중" : item.note)].joined(separator: ", "))
     }
 
     // MARK: 편의
@@ -212,43 +176,58 @@ private struct MatterCluster: View {
 
 // MARK: - 꾸미기 상품
 
-struct Cosmetic: Identifiable, Hashable {
-    enum Kind: CaseIterable { case outfit, paint, board, decor
-        var title: String {
-            switch self {
-            case .outfit: "유리 의상"
-            case .paint: "비보 페인트"
-            case .board: "보드 테마"
-            case .decor: "마을 장식"
-            }
+extension CosmeticKind {
+    var title: String {
+        switch self {
+        case .outfit: "유리 의상"
+        case .paint: "비보 페인트"
+        case .board: "보드 테마"
+        case .decor: "마을 장식"
         }
     }
-    struct Price: Hashable {
-        let currency: Currency
-        let amount: Int
-        var label: String { "\(currency.name) \(amount.formatted())" }
-    }
+}
 
-    let id: String
-    let kind: Kind
-    let name: String
-    var art: String?
-    var symbol: String?
-    var colors: [Color] = []
-    var price: Price?
-    var owned = false
-    var note = ""
+/** 화면 쪽 재화 (아이콘, 이름) */
+typealias ShopCurrency = Currency
+
+extension StoragePrice {
+    var currencyKind: ShopCurrency { currency == .credits ? .credits : .darkMatter }
+    var label: String { "\(currencyKind.name) \(amount.formatted())" }
+}
+
+extension CosmeticItem {
+    /** 상점 칸 그림: 의상, 페인트는 그림, 보드는 칸 견본, 장식은 기호 */
+    var art: String? { [.outfit, .paint].contains(kind) && !isStarter ? id : nil }
+    var symbol: String? {
+        switch id {
+        case "outfit-basic": "tshirt.fill"
+        case "paint-basic": "paintbrush.fill"
+        case "decor-lantern": "lightbulb.max.fill"
+        case "decor-pot": "camera.macro"
+        case "decor-flag": "flag.fill"
+        case "decor-picnic": "basket.fill"
+        default: nil
+        }
+    }
+    var boardColors: [Color] { BoardTheme.colors(id) }
+
+    /** 가격이 없는 상품의 안내 */
+    var note: String {
+        if isSeasonReward { return "시즌 패스" }
+        if let season { return "시즌 \(season)" }
+        return ""
+    }
 
     @ViewBuilder var icon: some View {
         if let art {
             Image("\(art)-thumb").resizable().scaledToFit()
-        } else if !colors.isEmpty {
+        } else if kind == .board {
             // 보드 테마: 3×3 칸 견본
             Grid(horizontalSpacing: 3, verticalSpacing: 3) {
                 ForEach(0..<3, id: \.self) { row in
                     GridRow {
                         ForEach(0..<3, id: \.self) { column in
-                            RoundedRectangle(cornerRadius: 4).fill(colors[(row + column) % colors.count])
+                            RoundedRectangle(cornerRadius: 4).fill(boardColors[(row + column) % boardColors.count])
                                 .aspectRatio(1, contentMode: .fit)
                         }
                     }
@@ -260,55 +239,162 @@ struct Cosmetic: Identifiable, Hashable {
                 .foregroundStyle(Theme.credit)
         }
     }
-
-    static let catalog: [Cosmetic] = [
-        Cosmetic(id: "outfit-basic", kind: .outfit, name: "기본 정비복", symbol: "tshirt.fill", owned: true),
-        Cosmetic(id: "outfit-picnic", kind: .outfit, name: "별빛 소풍", art: "outfit-picnic",
-                 price: Price(currency: .darkMatter, amount: 300)),
-        Cosmetic(id: "outfit-winter", kind: .outfit, name: "겨울 축제", art: "outfit-winter", note: "시즌 2"),
-        Cosmetic(id: "outfit-blossom", kind: .outfit, name: "꽃포자 축제", art: "outfit-blossom", note: "시즌 3"),
-        Cosmetic(id: "paint-basic", kind: .paint, name: "기본 민트", symbol: "paintbrush.fill", owned: true),
-        Cosmetic(id: "paint-picnic", kind: .paint, name: "별빛 소풍", art: "paint-picnic",
-                 price: Price(currency: .darkMatter, amount: 150)),
-        Cosmetic(id: "paint-winter", kind: .paint, name: "겨울 축제", art: "paint-winter", note: "시즌 2"),
-        Cosmetic(id: "paint-blossom", kind: .paint, name: "꽃포자 축제", art: "paint-blossom", note: "시즌 3"),
-        Cosmetic(id: "board-basic", kind: .board, name: "기본", colors: [Theme.cell, Theme.cellAlt], owned: true),
-        Cosmetic(id: "board-ice", kind: .board, name: "얼음",
-                 colors: [Color(red: 0.62, green: 0.84, blue: 1.0), Color(red: 0.85, green: 0.94, blue: 1.0)],
-                 price: Price(currency: .darkMatter, amount: 150)),
-        Cosmetic(id: "board-mushroom", kind: .board, name: "버섯 숲",
-                 colors: [Color(red: 0.42, green: 0.78, blue: 0.45), Color(red: 0.62, green: 0.90, blue: 0.55)],
-                 price: Price(currency: .darkMatter, amount: 150)),
-        Cosmetic(id: "decor-lantern", kind: .decor, name: "별 등불", symbol: "lightbulb.max.fill",
-                 price: Price(currency: .credits, amount: 1_500)),
-        Cosmetic(id: "decor-pot", kind: .decor, name: "꽃 화분", symbol: "camera.macro",
-                 price: Price(currency: .credits, amount: 500)),
-        Cosmetic(id: "decor-flag", kind: .decor, name: "별 깃발", symbol: "flag.fill",
-                 price: Price(currency: .darkMatter, amount: 30))
-    ]
 }
 
-/** 꾸미기 미리보기. 구매는 꾸미기 보관함이 생기면 연결한다 */
+/** 보드 테마 칸 색. 기본은 칸 그림 그대로 */
+enum BoardTheme {
+    static func colors(_ id: String) -> [Color] {
+        switch id {
+        case "board-ice": [Color(red: 0.62, green: 0.84, blue: 1.0), Color(red: 0.85, green: 0.94, blue: 1.0)]
+        case "board-mushroom": [Color(red: 0.42, green: 0.78, blue: 0.45), Color(red: 0.62, green: 0.90, blue: 0.55)]
+        default: [Theme.cell, Theme.cellAlt]
+        }
+    }
+
+    /** 보드 칸에 겹칠 색. 기본 테마면 nil */
+    @MainActor static func tint(at position: BoardPosition) -> Color? {
+        let id = Appearance.shared.board
+        guard id != "board-basic" else { return nil }
+        let colors = colors(id)
+        return colors[(position.column + position.row) % colors.count]
+    }
+}
+
+/// 꾸미기 칸 하나. 상점과 S4 옷장이 같이 쓴다.
+/// 산 것은 착용, 못 산 것은 가격 버튼 (잔액이 모자라면 회색, 결제 권유 없음).
+struct CosmeticTile: View {
+    let item: CosmeticItem
+    let store: GameStore
+    var preview: ((CosmeticItem) -> Void)?
+    var buy: ((CosmeticItem) -> Void)?
+
+    var body: some View {
+        let wardrobe = store.game.station.wardrobe
+        let owned = wardrobe.owns(item.id)
+        VStack(spacing: 4) {
+            Button { if item.art != nil { preview?(item) } } label: {
+                RoundedRectangle(cornerRadius: 10).fill(Color(red: 0.16, green: 0.19, blue: 0.40))
+                    .aspectRatio(1.15, contentMode: .fit)
+                    .overlay { item.icon.padding(6) }
+                    .overlay(alignment: .topTrailing) {
+                        if wardrobe.isEquipped(item.id) {
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: 18))
+                                .foregroundStyle(.white, Palette.green).padding(4)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+            Text(item.name).font(.system(size: 12, weight: .bold, design: .rounded)).lineLimit(1)
+                .minimumScaleFactor(0.7)
+            action(owned: owned, equipped: wardrobe.isEquipped(item.id))
+        }
+        .padding(6)
+        .lightCard(radius: 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(item.kind.title) \(item.name)")
+    }
+
+    @ViewBuilder
+    private func action(owned: Bool, equipped: Bool) -> some View {
+        if owned && item.kind.isEquippable {
+            Button(equipped ? "착용 중" : "착용") { store.equipCosmetic(item.id) }
+                .buttonStyle(ChunkyButtonStyle(tone: equipped ? .grey : .sky, height: 26))
+                .disabled(equipped)
+                .accessibilityLabel(equipped ? "\(item.name), 착용 중" : "\(item.name) 착용")
+        } else if owned {
+            label("보유 중")
+        } else if let price = item.price {
+            let affordable = store.game.station.canBuy(item)
+            Button { buy?(item) } label: {
+                HStack(spacing: 3) {
+                    CurrencyIcon(currency: price.currencyKind, size: 16)
+                    Text(price.amount.formatted())
+                }
+            }
+            .buttonStyle(ChunkyButtonStyle(tone: affordable ? .green : .grey, height: 26))
+            .disabled(!affordable)
+            .accessibilityLabel("\(item.name) 사기, \(price.label)\(affordable ? "" : ", 잔액 부족")")
+        } else {
+            label(item.note)
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .foregroundStyle(Palette.cardEdge)
+            .frame(maxWidth: .infinity, minHeight: 26)
+            .background(Color(red: 0.86, green: 0.89, blue: 0.98), in: Capsule())
+    }
+}
+
+/** 게임 재화 구매 확인. 확인한 가격 그대로 산다 */
+private struct CosmeticPurchase: ViewModifier {
+    @Binding var item: CosmeticItem?
+    let store: GameStore
+
+    func body(content: Content) -> some View {
+        content.alert("꾸미기 사기", isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }),
+                      presenting: item) { item in
+            Button("사기") {
+                store.buyCosmetic(item)
+                self.item = nil
+            }
+            Button("취소", role: .cancel) { self.item = nil }
+        } message: { item in
+            Text("\(item.kind.title) \(item.name)을(를) \(item.price?.label ?? "")(으)로 살까요?")
+        }
+    }
+}
+
+extension View {
+    func cosmeticPurchase(_ item: Binding<CosmeticItem?>, store: GameStore) -> some View {
+        modifier(CosmeticPurchase(item: item, store: store))
+    }
+}
+
+/** 꾸미기 미리보기: 전신 그림, 사기 또는 착용 */
 private struct CosmeticPreview: View {
-    let item: Cosmetic
+    let item: CosmeticItem
+    let store: GameStore
+    @State private var buying: CosmeticItem?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let wardrobe = store.game.station.wardrobe
         VStack(spacing: 12) {
             Text(item.name).font(.title3.bold())
             if let art = item.art {
                 Image(art).resizable().scaledToFit().frame(maxHeight: 300)
                     .accessibilityLabel("\(item.kind.title) \(item.name) 미리보기")
             }
-            if let price = item.price {
-                Text(price.label).font(.headline)
+            if wardrobe.owns(item.id) {
+                Button(wardrobe.isEquipped(item.id) ? "착용 중" : "착용") { store.equipCosmetic(item.id) }
+                    .buttonStyle(ChunkyButtonStyle(tone: wardrobe.isEquipped(item.id) ? .grey : .sky))
+                    .disabled(wardrobe.isEquipped(item.id))
+                    .frame(width: 200)
+            } else if let price = item.price {
+                let affordable = store.game.station.canBuy(item)
+                Button { buying = item } label: {
+                    HStack(spacing: 4) {
+                        CurrencyIcon(currency: price.currencyKind, size: 20)
+                        Text(price.amount.formatted())
+                    }
+                }
+                .buttonStyle(ChunkyButtonStyle(tone: affordable ? .green : .grey))
+                .disabled(!affordable)
+                .frame(width: 200)
+                .accessibilityLabel("사기, \(price.label)\(affordable ? "" : ", 잔액 부족")")
+            } else {
+                Text(item.note).font(.footnote).foregroundStyle(.secondary)
             }
-            Text("꾸미기 구매는 준비 중이에요").font(.footnote).foregroundStyle(.secondary)
-            Button("닫기") { dismiss() }.buttonStyle(ChunkyButtonStyle(tone: .sky)).frame(width: 160)
+            Button("닫기") { dismiss() }.font(.subheadline.bold()).foregroundStyle(.secondary)
         }
         .padding()
         .presentationDetents([.medium, .large])
         .presentationBackground(Theme.panel)
+        .cosmeticPurchase($buying, store: store)
     }
 }
 

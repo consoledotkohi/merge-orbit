@@ -132,6 +132,9 @@ public struct Delivery: Equatable, Sendable {
 public struct StationProgress: Codable, Equatable, Sendable {
     private var construction: Construction?
     var projects: Construction { construction ?? Construction() }
+    /** 이전 저장에는 없다 (기본 정비복, 기본 민트, 기본 보드만 보유) */
+    private var wardrobeState: Wardrobe?
+    public var wardrobe: Wardrobe { wardrobeState ?? Wardrobe() }
     /** 이전 저장에는 없다 (모든 종족 0) */
     private var guestAffinity: Affinity?
     public var affinity: Affinity { guestAffinity ?? Affinity() }
@@ -433,6 +436,35 @@ public struct StationProgress: Codable, Equatable, Sendable {
         case .credits: credits -= price.amount
         case .darkMatter: darkMatter -= price.amount
         }
+        return true
+    }
+
+    /** 잔액이 모자라거나 살 수 없는 상품이면 false (버튼을 회색으로) */
+    public func canBuy(_ item: CosmeticItem) -> Bool {
+        guard let price = item.price, !wardrobe.owns(item.id) else { return false }
+        return canPay(price)
+    }
+
+    /// 확인창에서 보여 준 가격(quoted)으로만 산다. 실패하면 재화를 그대로 둔다.
+    mutating func buyCosmetic(_ id: String, quoted: StoragePrice) -> CosmeticPurchaseResult {
+        guard let item = CosmeticCatalog.item(id), let price = item.price else { return .notForSale }
+        guard !wardrobe.owns(id) else { return .alreadyOwned }
+        guard price == quoted else { return .priceChanged }
+        guard pay(price) else { return .notEnough }
+        grantCosmetic(id)
+        return .purchased
+    }
+
+    mutating func grantCosmetic(_ id: String) {
+        var updated = wardrobe
+        updated.add(id)
+        wardrobeState = updated
+    }
+
+    mutating func equipCosmetic(_ id: String) -> Bool {
+        var updated = wardrobe
+        guard updated.equip(id) else { return false }
+        wardrobeState = updated
         return true
     }
 

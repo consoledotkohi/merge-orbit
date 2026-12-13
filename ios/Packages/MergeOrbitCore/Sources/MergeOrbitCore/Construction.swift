@@ -1,6 +1,6 @@
 import Foundation
 
-public struct StoragePrice: Equatable, Sendable {
+public struct StoragePrice: Hashable, Sendable {
     public enum Currency: Sendable { case credits, darkMatter }
     public let currency: Currency
     public let amount: Int

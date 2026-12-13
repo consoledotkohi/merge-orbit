@@ -251,6 +251,17 @@ public struct MergeGame: Codable, Sendable {
         return false
     }
 
+    // MARK: 꾸미기
+
+    public mutating func buyCosmetic(id: String, quoted: StoragePrice) -> CosmeticPurchaseResult {
+        station.buyCosmetic(id, quoted: quoted)
+    }
+
+    /** 보유한 의상, 페인트, 보드 테마로 갈아입는다 */
+    public mutating func equipCosmetic(id: String) -> Bool {
+        station.equipCosmetic(id)
+    }
+
     // MARK: 보관함
 
     public static let maximumStorageCapacity = 10
