@@ -18,6 +18,23 @@ public enum ProduceResult: Equatable, Sendable {
     case notAGenerator
 }
 
+public struct GeneratorPurchaseQuote: Equatable, Sendable {
+    public let generator: Generator
+    public let price: StoragePrice
+    public var targetLevel: Int { generator.level + 1 }
+}
+
+public enum GeneratorPurchaseFailure: Error, Equatable, Sendable {
+    case marketLocked
+    case chainNotOwned
+    case observatoryLocked
+    case maximumLevel
+    case mergePartnerAlreadyOwned
+    case boardFull
+    case insufficientCredits(required: Int)
+    case quoteChanged
+}
+
 /** 보관함 결과 */
 public enum StorageResult: Equatable, Sendable {
     case success
@@ -118,6 +135,57 @@ public struct MergeGame: Codable, Sendable {
     }
 
     // MARK: 생성기
+
+    /// 보드에서 해당 체인의 최고 레벨 생성기와 합칠 짝을 견적 낸다.
+    public func generatorPurchaseQuote(for chain: ItemChain) -> Result<GeneratorPurchaseQuote, GeneratorPurchaseFailure> {
+        generatorPurchaseOffer(for: chain).map { $0.quote }
+    }
+
+    /// 현재 보드와 견적을 다시 확인하고 합칠 짝을 보드에 배치한다.
+    public mutating func buyGenerator(quoted: GeneratorPurchaseQuote) -> Result<BoardPosition, GeneratorPurchaseFailure> {
+        switch generatorPurchaseOffer(for: quoted.generator.chain) {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let offer):
+            guard offer.quote == quoted else { return .failure(.quoteChanged) }
+            guard station.pay(offer.quote.price) else {
+                return .failure(.insufficientCredits(required: offer.quote.price.amount))
+            }
+            board[offer.destination] = .generator(offer.quote.generator)
+            return .success(offer.destination)
+        }
+    }
+
+    private func generatorPurchaseOffer(
+        for chain: ItemChain
+    ) -> Result<(quote: GeneratorPurchaseQuote, destination: BoardPosition), GeneratorPurchaseFailure> {
+        guard station.projects.completed(Building.penguinMarket) else { return .failure(.marketLocked) }
+        let owned = BoardLayout.allPositions.compactMap { position -> (generator: Generator, position: BoardPosition)? in
+            guard case .generator(let generator) = board[position], generator.chain == chain else { return nil }
+            return (generator, position)
+        }
+        guard let highest = owned.max(by: { $0.generator.level < $1.generator.level }) else {
+            return .failure(.chainNotOwned)
+        }
+        let credits: Int
+        switch highest.generator.level {
+        case 1: credits = 800
+        case 2: credits = 2_000
+        case 3: credits = 5_000
+        case 4:
+            guard station.projects.completed(Building.stormObservatory) else { return .failure(.observatoryLocked) }
+            credits = 12_000
+        default:
+            return .failure(.maximumLevel)
+        }
+        guard !owned.contains(where: { $0.position != highest.position && $0.generator == highest.generator }) else {
+            return .failure(.mergePartnerAlreadyOwned)
+        }
+        guard let destination = board.nearestEmpty(to: highest.position) else { return .failure(.boardFull) }
+        let price = StoragePrice.credits(credits)
+        guard station.canPay(price) else { return .failure(.insufficientCredits(required: credits)) }
+        return .success((GeneratorPurchaseQuote(generator: highest.generator, price: price), destination))
+    }
 
     public var availableMultipliers: [EnergyMultiplier] {
         var options = [EnergyMultiplier.x1]

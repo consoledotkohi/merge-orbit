@@ -27,6 +27,7 @@ public struct Building: Identifiable, Equatable, Sendable {
     static let lounge = 14
     static let controlRoom = 15
     static let boilerRoom = 24
+    static let penguinMarket = 25
     static let caravanCamp = 33
     static let treehouse = 34
     static let garden = 35
@@ -35,6 +36,7 @@ public struct Building: Identifiable, Equatable, Sendable {
     static let branchOffice = 46
     static let workshop = 53
     static let lightningRail = 54
+    static let stormObservatory = 55
     static let library = 63
     static let resonanceTower = 64
     static let plaza = 65

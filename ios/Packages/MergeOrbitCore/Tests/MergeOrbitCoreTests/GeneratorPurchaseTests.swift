@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+@testable import MergeOrbitCore
+
+private let now = Date(timeIntervalSince1970: 1_780_000_000)
+
+private func finish(_ id: Int, in game: inout MergeGame, leavingLastStage: Bool = false) throws {
+    while let building = game.buildings.first(where: { $0.id == id && !$0.isComplete }) {
+        if leavingLastStage && building.finishes { return }
+        let built = game.build(building, now: now)
+        try #require(built)
+    }
+}
+
+private func marketGame(board: Board = .chapterOneStart(), credits: Int = 20_000,
+                        leavingLastStage: Bool = false) throws -> MergeGame {
+    var game = try funded(MergeGame(board: board, energy: Energy(now: now)),
+                          credits: credits, cores: 10_000, dark: 99, chapter: 2)
+    try finish(21, in: &game)
+    try finish(23, in: &game)
+    try finish(Building.penguinMarket, in: &game, leavingLastStage: leavingLastStage)
+    return game
+}
+
+private func rejected(_ game: inout MergeGame, _ quote: GeneratorPurchaseQuote,
+                      with failure: GeneratorPurchaseFailure) {
+    let before = game
+    let result = game.buyGenerator(quoted: quote)
+    #expect(result == .failure(failure))
+    #expect(game.board == before.board)
+    #expect(game.station == before.station)
+    #expect(game.energy == before.energy)
+    #expect(game.storage == before.storage)
+}
+
+struct GeneratorPurchaseTests {
+    @Test func marketNeedsCompletionAndTheChainNeedsItsFirstGenerator() throws {
+        var game = try marketGame(leavingLastStage: true)
+        #expect(game.generatorPurchaseQuote(for: .miner) == .failure(.marketLocked))
+        let later = try marketGame()
+        let valid = try later.generatorPurchaseQuote(for: .miner).get()
+        rejected(&game, valid, with: .marketLocked)
+
+        try finish(Building.penguinMarket, in: &game)
+        #expect(game.generatorPurchaseQuote(for: .cometTank) == .failure(.chainNotOwned))
+        try finish(22, in: &game)
+        let cometQuote = try game.generatorPurchaseQuote(for: .cometTank).get()
+        #expect(cometQuote.generator == Generator(chain: .cometTank))
+        #expect(cometQuote.price == .credits(800))
+        game = later
+        rejected(&game, cometQuote, with: .chainNotOwned)
+    }
+
+    @Test func progressivelyBuyMergeAndRestore() throws {
+        var game = try marketGame(credits: 19_800)
+        let original = try #require(BoardLayout.allPositions.first {
+            game.board[$0] == .generator(Generator(chain: .miner))
+        })
+        for (level, cost) in [800, 2_000, 5_000, 12_000].enumerated() {
+            let sourceLevel = level + 1
+            if sourceLevel == 4 {
+                #expect(game.generatorPurchaseQuote(for: .miner) == .failure(.observatoryLocked))
+                while game.chapter < 5 {
+                    for site in game.buildings { try finish(site.id, in: &game) }
+                }
+                try finish(51, in: &game)
+                try finish(52, in: &game)
+                try finish(Building.stormObservatory, in: &game, leavingLastStage: true)
+                #expect(game.generatorPurchaseQuote(for: .miner) == .failure(.observatoryLocked))
+                try finish(Building.stormObservatory, in: &game)
+            }
+            let quote = try game.generatorPurchaseQuote(for: .miner).get()
+            #expect(quote.generator == Generator(chain: .miner, level: sourceLevel))
+            #expect(quote.targetLevel == sourceLevel + 1)
+            #expect(quote.price == .credits(cost))
+            let expectedPosition = game.board.nearestEmpty(to: original)
+            let before = game
+            let copy = try game.buyGenerator(quoted: quote).get()
+            #expect(copy == expectedPosition)
+            #expect(game.board[original] == .generator(quote.generator))
+            #expect(game.board[copy] == .generator(quote.generator))
+            #expect(game.board.emptyCount == before.board.emptyCount - 1)
+            #expect(game.station.credits == before.station.credits - cost)
+            #expect(game.station.darkMatter == before.station.darkMatter)
+            #expect(game.energy == before.energy)
+            rejected(&game, quote, with: .mergePartnerAlreadyOwned)
+
+            game = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+            #expect(game.board[copy] == .generator(quote.generator))
+            #expect(game.station.credits == before.station.credits - cost)
+            rejected(&game, quote, with: .mergePartnerAlreadyOwned)
+            let upgraded = Cell.generator(Generator(chain: .miner, level: sourceLevel + 1))
+            guard case .merged(let cell, let position, _) = game.drag(from: copy, to: original) else {
+                Issue.record("구매한 생성기가 합쳐지지 않음")
+                return
+            }
+            #expect(cell == upgraded)
+            #expect(position == original)
+            #expect(game.board[copy] == .empty)
+            game = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+            #expect(game.board[original] == upgraded)
+            if sourceLevel < 3 { rejected(&game, quote, with: .quoteChanged) }
+            if sourceLevel == 4 { rejected(&game, quote, with: .maximumLevel) }
+        }
+        #expect(game.station.credits == 0)
+        #expect(game.generatorPurchaseQuote(for: .miner) == .failure(.maximumLevel))
+    }
+
+    @Test func changedBalanceAndFullBoardPreserveState() throws {
+        let source = BoardPosition(column: 0, row: 0)
+        let empty = BoardPosition(column: 1, row: 0)
+        var board = Board()
+        for p in BoardLayout.allPositions where p != empty {
+            board[p] = .item(Item(chain: .miner, level: 1))
+        }
+        board[source] = .generator(Generator(chain: .miner))
+        var game = try marketGame(board: board, credits: 800)
+        let quote = try game.generatorPurchaseQuote(for: .miner).get()
+        var rng = FixedRandom(value: .max)
+        let production = game.tapGenerator(at: source, now: now, using: &rng)
+        #expect(production == .produced(Item(chain: .miner, level: 1), at: empty))
+        rejected(&game, quote, with: .boardFull)
+        #expect(game.generatorPurchaseQuote(for: .miner) == .failure(.boardFull))
+        let stored = game.store(from: empty)
+        #expect(stored == .success)
+        let purchased = try game.buyGenerator(quoted: quote).get()
+        #expect(purchased == empty)
+        #expect(game.station.credits == 0)
+
+        var short = try marketGame(board: board, credits: 799)
+        rejected(&short, quote, with: .insufficientCredits(required: 800))
+        #expect(short.generatorPurchaseQuote(for: .miner) == .failure(.insufficientCredits(required: 800)))
+
+        var balanceChanged = try marketGame(board: board, credits: 800)
+        let confirmed = try balanceChanged.generatorPurchaseQuote(for: .miner).get()
+        let cosmetic = balanceChanged.buyCosmetic(id: "decor-pot", quoted: .credits(500))
+        #expect(cosmetic == .purchased)
+        rejected(&balanceChanged, confirmed, with: .insufficientCredits(required: 800))
+    }
+}
