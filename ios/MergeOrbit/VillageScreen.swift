@@ -11,6 +11,7 @@ struct VillageScreen: View {
     @State private var showsShop = false
     @State private var showsPenguinMarket = false
     @State private var notice: BuildNotice?
+    @ScaledMetric(relativeTo: .caption) private var mergeLabelSize = 12.0
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -98,17 +99,18 @@ struct VillageScreen: View {
         .id(viewedChapter)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Button { dismiss() } label: {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(HStackLayout(spacing: 6))
-                    : AnyLayout(VStackLayout(spacing: 2))
-                layout {
-                    Image(systemName: "square.grid.3x3.fill").font(.headline)
-                    Text("머지").font(.caption.weight(.heavy))
+                let labelSize = min(mergeLabelSize, 24)
+                VStack(spacing: 2) {
+                    Image(systemName: "square.grid.3x3.fill")
+                        .font(.system(size: labelSize + 3, weight: .semibold))
+                    Text("머지")
+                        .font(.system(size: labelSize, weight: .heavy))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(Palette.ink)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
-                .frame(minWidth: 52, minHeight: 52)
+                .padding(.vertical, 6)
+                .frame(width: max(52, labelSize * 2 + 20))
+                .frame(minHeight: 52)
                 .background {
                     let shape = RoundedRectangle(cornerRadius: 12)
                     shape.fill(LinearGradient(colors: [Color(red: 1, green: 0.86, blue: 0.95), Palette.pink],
@@ -124,8 +126,17 @@ struct VillageScreen: View {
             .accessibilityLabel("머지로 돌아가기")
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, Self.horizontalInset)
-            .padding(.vertical, 6)
-            .background(Palette.panel)
+            .padding(.top, 24)
+            .padding(.bottom, 6)
+            .background {
+                let shade = Color(red: 0.10, green: 0.11, blue: 0.27).opacity(0.78)
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [shade.opacity(0), shade], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 24)
+                    shade.ignoresSafeArea(edges: .bottom)
+                }
+                .allowsHitTesting(false)
+            }
         }
         .foregroundStyle(.white)
         .background(StarField().ignoresSafeArea())
@@ -484,7 +495,7 @@ private struct VillageScene: View {
                     } else if building.isUnlocked {
                         Color(red: 0.62, green: 0.85, blue: 1)
                     } else {
-                        Color.white
+                        Color(red: 0.68, green: 0.71, blue: 0.77)
                     }
                     let art = ZStack(alignment: .top) {
                         Ellipse().stroke(.black.opacity(0.86), lineWidth: 5)
