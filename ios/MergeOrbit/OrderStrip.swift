@@ -288,12 +288,18 @@ struct OrderStrip: View {
             }
             HStack(spacing: 3) {
                 Image("topbar-credit").resizable().frame(width: 15, height: 15).clipShape(Circle())
+                    .accessibilityHidden(true)
                 Text(String(reward.credits))
+                    .accessibilityLabel("스타 크레딧 \(reward.credits)")
                 Image(systemName: "hexagon.fill").foregroundStyle(Theme.selection)
+                    .accessibilityHidden(true)
                 Text(String(reward.cores))
+                    .accessibilityLabel("에너지 코어 \(reward.cores)")
                 if reward.darkMatter > 0 {
                     Image("topbar-darkmatter").resizable().frame(width: 14, height: 14).clipShape(Circle())
+                        .accessibilityHidden(true)
                     Text(String(reward.darkMatter))
+                        .accessibilityLabel("다크 매터 \(reward.darkMatter)")
                 }
             }
             .frame(height: 16)
@@ -404,9 +410,9 @@ struct RewardFlight: View {
             }
             if arrived {
                 VStack {
-                    if result.leveledUp { Text("레벨 업!") }
-                    Text("+\(result.credits) 크레딧")
-                    Text("+\(result.cores) 코어")
+                    if result.leveledUp { Text("레벨업!") }
+                    Text("+\(result.credits) 스타 크레딧")
+                    Text("+\(result.cores) 에너지 코어")
                     if result.darkMatter > 0 { Text("+\(result.darkMatter) 다크 매터") }
                 }
                 .font(.caption.bold()).foregroundStyle(Theme.credit)
