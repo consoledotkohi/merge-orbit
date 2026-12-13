@@ -26,7 +26,8 @@ struct ProfileSheet: View {
                         ProgressView(value: Double(station.experience), total: Double(station.experiencePerLevel))
                             .tint(Theme.selection)
                         Text("\(station.experience.formatted()) / \(station.experiencePerLevel.formatted())")
-                            .font(.caption2.bold()).monospacedDigit()
+                            .font(.caption2.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -98,11 +99,18 @@ private struct Catalog: View {
                     .accessibilityAddTraits(chain == option ? .isSelected : [])
                 }
             }
-            HStack {
-                Text(Generator(chain: chain).name).font(.headline.bold())
-                Text("\(known.count) / \(ItemChain.maxLevel)").font(.subheadline.bold()).foregroundStyle(Theme.selection)
-                Spacer()
-                Text("전체 \(discovered.count) / 61").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(Generator(chain: chain).name).font(.headline.bold()).lineLimit(1)
+                    Text("\(known.count) / \(ItemChain.maxLevel)").font(.subheadline.bold()).foregroundStyle(Theme.selection)
+                    Spacer()
+                    Text("전체 \(discovered.count) / 61").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Generator(chain: chain).name).font(.headline.bold())
+                    Text("\(known.count) / \(ItemChain.maxLevel) · 전체 \(discovered.count) / 61")
+                        .font(.subheadline.bold()).foregroundStyle(Theme.selection)
+                }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: large ? 1 : 4), spacing: 6) {
                 ForEach(1...ItemChain.maxLevel, id: \.self) { level in
@@ -111,7 +119,8 @@ private struct Catalog: View {
                     let hint = hint(level: level, known: known)
                     let art = ItemArt(name: item.assetName)
                         .padding(4)
-                        .frame(maxWidth: large ? 56 : .infinity).aspectRatio(1, contentMode: .fit)
+                        .frame(width: large ? 64 : nil, height: large ? 64 : nil)
+                        .frame(maxWidth: large ? nil : .infinity).aspectRatio(large ? nil : 1, contentMode: .fit)
                         .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 9))
                         .brightness(isKnown ? 0 : -1).opacity(isKnown ? 1 : 0.55)
                         .overlay(alignment: .topLeading) {
@@ -125,7 +134,7 @@ private struct Catalog: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(isKnown ? item.name : "???").font(.headline.bold())
                                     Text(isKnown ? "발견함" : "미발견").font(.subheadline.bold())
-                                        .foregroundStyle(isKnown ? Theme.selection : .white.opacity(0.7))
+                                        .foregroundStyle(isKnown ? Color(red: 0.12, green: 0.42, blue: 0.62) : Palette.cardEdge)
                                     if !isKnown { Text(hint).font(.subheadline).lineLimit(1).minimumScaleFactor(0.7) }
                                 }
                                 Spacer(minLength: 0)
@@ -362,6 +371,7 @@ struct Hearts: View {
                     .foregroundStyle(index < stage ? Palette.pink : Color(red: 0.24, green: 0.27, blue: 0.52))
             }
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("호감도 \(stage)단계")
     }
 }
