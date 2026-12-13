@@ -37,6 +37,8 @@ DEFS = "".join([
     rg("uCore", [(0, "#FFFFFF"), (.45, "#8FE3FF"), (1, "#2F7FC6")]),
     rg("uBolt", [(0, "#FFFFFF"), (.5, "#BFF0FF"), (1, "#3F8FD6")]),
     rg("uLv", [(0, "#E3FBFF"), (.5, "#7FCDF5"), (1, "#3F78C7")]),
+    '<linearGradient id="uVTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#171C46"/><stop offset="1" stop-color="#171C46" stop-opacity="0"/></linearGradient>',
+    '<linearGradient id="uVBot" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10142F" stop-opacity="0"/><stop offset="1" stop-color="#10142F"/></linearGradient>',
     lg("uMetal", [(0, "#F2F5FF"), (.5, "#B9C3E8"), (1, "#6E79AA")]),
     '<filter id="uSoft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1.6"/></filter>',
     '<filter id="uGlow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.2"/></filter>',
@@ -448,42 +450,46 @@ def building(x, y, s, kind, ok=True):
         g += '<path d="M-16,2 L-16,-12 L-6,-18 L0,-10 L8,-20 L16,-12 L16,2Z" fill="#6E7496"/><path d="M-10,-4 L-2,-8 M4,-6 L10,-2" stroke="#9DA3C2" stroke-width="1.6"/><circle cx="-8" cy="-2" r="2" fill="#C98A5A"/>'
     return g + '</g>'
 
-def s2():
+def vthumb(x, y, sz, k, ok):
+    from c_village_ch1 import building_body
+    tgt = {"greenhouse": 3, "lounge": 1, "control": 1}[k]
+    op = "1" if ok else ".45"
+    return f'<svg x="{x-4}" y="{y-8}" width="{sz+8}" height="{sz+8}" viewBox="14 14 92 92" opacity="{op}">{building_body(k, tgt)}</svg>'
+
+def bthumb(x, y, sz, body, ok):
+    # body = a 120x120 building body (defs included)
+    op = "1" if ok else ".45"
+    return f'<svg x="{x-4}" y="{y-8}" width="{sz+8}" height="{sz+8}" viewBox="14 14 92 92" opacity="{op}">{body}</svg>'
+
+def s2(title="오빗 7호", done=6, total=15, cores="6", village=None, rows=None, avail=1):
     s = space_bg(W, H, 9) + status_bar(W)
     y0 = 56
-    s += pill(6, y0, 196) + txt(48, y0 + 23, "오빗 7호", 15, anchor="start", stroke=None)
+    # long chapter names: smaller font and the progress bar moves right (stays clear of the core pill)
+    fs = 15 if sum(15 if ord(ch) > 0x1100 else 4.5 for ch in title) <= 72 else 13
+    est = sum(fs if ord(ch) > 0x1100 else fs * .3 for ch in title)
+    bx = max(124, round(48 + est + 6)); bw = min(46, 170 - bx)
+    s += pill(6, y0, 196) + txt(48, y0 + 23, title, fs, anchor="start", stroke=None)
     s += circ_icon(23, y0 + 17, 17, "uPurple", "#5E44C2") + f'<circle cx="23" cy="{y0+17}" r="8" fill="#FFE08A"/><ellipse cx="23" cy="{y0+17}" rx="13" ry="4" fill="none" stroke="#fff" stroke-width="1.6" transform="rotate(-20 23 {y0+17})"/>'
-    s += f'<rect x="124" y="{y0+12}" width="46" height="10" rx="5" fill="#0A0D28"/><rect x="124" y="{y0+12}" width="{46*6/15:.1f}" height="10" rx="5" fill="url(#uProg)"/>' + txt(186, y0 + 22, "6/15", 11, stroke=None)
-    s += top_core(208, y0, "6") + top_shop(348, y0, dot=False)
-    # planet view
-    py = 300
-    s += f'<g transform="translate(195 {py}) scale(1.16) translate(-195 {-py})">'
-    s += f'<ellipse cx="195" cy="{py+40}" rx="190" ry="60" fill="#04061A" opacity=".5" filter="url(#uGlow)"/>'
-    s += f'<ellipse cx="195" cy="{py+22}" rx="182" ry="58" fill="#3A3F7A"/>'
-    s += f'<ellipse cx="195" cy="{py}" rx="182" ry="56" fill="#9FB4E8"/>'
-    s += f'<ellipse cx="195" cy="{py-4}" rx="172" ry="50" fill="#BFD0F5"/>'
-    s += f'<ellipse cx="150" cy="{py-22}" rx="60" ry="10" fill="#fff" opacity=".35"/>'
-    s += ''.join(f'<ellipse cx="{x}" cy="{y}" rx="{r}" ry="{r*.45:.1f}" fill="#8EA2D6"/>' for x, y, r in ((80, py+10, 10), (300, py-14, 8), (240, py+26, 7)))
-    s += f'<path d="M60,{py+6} Q195,{py+40} 330,{py+6}" stroke="#E6EEFF" stroke-width="10" fill="none" stroke-linecap="round" opacity=".7"/>'
-    # chapter 1 (오빗 7호): gate, greenhouse, storage fixed; lounge, control room, attic not yet
-    s += building(195, py - 22, 1.6, "gate") + building(110, py - 8, 1.5, "green") + building(285, py - 6, 1.5, "storage")
-    s += building(150, py + 28, 1.35, "lounge", ok=False) + building(250, py + 30, 1.35, "control", ok=False) + building(66, py + 22, 1.15, "attic", ok=False)
-    s += f'<g transform="translate(222 {py+12}) scale(.55)">' + face_porong(0, 0, 14) + '</g>' + f'<g transform="translate(124 {py+14}) scale(.5)">' + face_pengla(0, 0, 14) + '</g>'
-    s += '</g>'
-    s += sparkle(195, py - 140, 6) + sparkle(330, 150, 4, .8) + sparkle(50, 190, 3, .7)
+    s += f'<rect x="{bx}" y="{y0+12}" width="{bw}" height="10" rx="5" fill="#0A0D28"/><rect x="{bx}" y="{y0+12}" width="{bw*done/total:.1f}" height="10" rx="5" fill="url(#uProg)"/>' + txt(bx + bw + 16, y0 + 22, f"{done}/{total}", 11, stroke=None)
+    s += top_core(208, y0, cores) + top_shop(348, y0, dot=False)
+    # village view (chapter 1 background + buildings at current stages)
+    from c_village_ch1 import compose, PREVIEW_STAGES, BW, BH
+    vy = 116
+    s += f'<svg x="0" y="{vy}" width="{BW}" height="{BH}" viewBox="0 0 {BW} {BH}">' + (village if village is not None else compose(PREVIEW_STAGES)) + '</svg>'
+    s += f'<rect x="0" y="{vy}" width="{W}" height="44" fill="url(#uVTop)"/><rect x="0" y="{vy+BH-30}" width="{W}" height="30" fill="url(#uVBot)"/>'
     # build list panel
     ly = 440
     s += f'<rect x="6" y="{ly+5}" width="{W-12}" height="244" rx="18" fill="#0A0D24"/>'
     s += f'<rect x="6" y="{ly}" width="{W-12}" height="244" rx="18" fill="url(#uPanel)" stroke="#4A5596" stroke-width="1.4"/>'
-    s += txt(20, ly + 24, "건설", 15, anchor="start", stroke=None) + txt(64, ly + 24, "지금 지을 수 있는 것 1", 11, anchor="start", fill="#9FB0E8", stroke=None, weight=600)
-    rows = [("green", "온실", "2단계 → 3단계", "하이드로팜 해금", .7, "6", True),
+    s += txt(20, ly + 24, "건설", 15, anchor="start", stroke=None) + txt(64, ly + 24, f"지금 지을 수 있는 것 {avail}", 11, anchor="start", fill="#9FB0E8", stroke=None, weight=600)
+    rows = rows or [("greenhouse", "온실", "2단계 → 3단계", "하이드로팜 해금", .7, "6", True),
             ("lounge", "손님 라운지", "0단계 → 1단계", "종족 호감도 해금", .4, "7", False),
             ("control", "비보의 관제실", "0단계 → 1단계", "일일 주문 해금", .15, "7", False)]
     for i, (k, name, stage, unlock, prog, cost, ok) in enumerate(rows):
         ry = ly + 36 + i * 68
         s += f'<rect x="14" y="{ry+3}" width="{W-28}" height="60" rx="12" fill="#8E99C9"/>'
         s += f'<rect x="14" y="{ry}" width="{W-28}" height="60" rx="12" fill="url(#uCard)"/>'
-        s += f'<rect x="20" y="{ry+6}" width="48" height="48" rx="10" fill="#2A3262"/>' + building(44, ry + 46, .95, k)
+        s += f'<rect x="20" y="{ry+6}" width="48" height="48" rx="10" fill="#2A3262"/>' + (vthumb(20, ry + 6, 48, k, ok) if k in ("greenhouse", "lounge", "control") else bthumb(20, ry + 6, 48, k, ok))
         s += txt(76, ry + 21, name, 13, anchor="start", fill="#2A2F5E", stroke=None)
         s += txt(76, ry + 36, f"{stage} · {unlock}", 10, anchor="start", fill="#5A6090", stroke=None, weight=600)
         s += f'<rect x="76" y="{ry+43}" width="170" height="8" rx="4" fill="#C9D1F2"/><rect x="76" y="{ry+43}" width="{170*prog:.1f}" height="8" rx="4" fill="url(#uProg)"/>'
@@ -497,52 +503,53 @@ def doc(vb, body, w=None, h=None):
     size = f' width="{w}" height="{h}"' if w else ""
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{vb}"{size}><defs>{DEFS}</defs>\n{body}\n</svg>\n'
 
-S1, S2 = s1(), s2()
-open(os.path.join(UI, "s1-merge-screen.svg"), "w").write(doc(f"0 0 {W} {H}", S1, W, H))
-open(os.path.join(UI, "s2-village-screen.svg"), "w").write(doc(f"0 0 {W} {H}", S2, W, H))
+if __name__ == "__main__":
+    S1, S2 = s1(), s2()
+    open(os.path.join(UI, "s1-merge-screen.svg"), "w").write(doc(f"0 0 {W} {H}", S1, W, H))
+    open(os.path.join(UI, "s2-village-screen.svg"), "w").write(doc(f"0 0 {W} {H}", S2, W, H))
 
-parts = {
-    "topbar-level": ("0 0 64 40", top_level(1, 2)),
-    "topbar-energy": ("0 0 108 40", top_energy(2, 2)),
-    "topbar-credit": ("0 0 88 40", top_credit(2, 2)),
-    "topbar-darkmatter": ("0 0 80 40", top_dm(2, 2)),
-    "topbar-core": ("0 0 88 40", top_core(2, 2)),
-    "btn-shop": ("0 0 40 40", top_shop(3, 2)),
-    "toggle-x1": ("0 0 34 28", toggle(2, 1, "x1", False)),
-    "toggle-x2": ("0 0 34 28", toggle(2, 1, "x2")),
-    "toggle-x4": ("0 0 34 28", toggle(2, 1, "x4")),
-    "toggle-x8": ("0 0 34 28", toggle(2, 1, "x8")),
-    "order-card-normal": ("0 0 132 122", order_card(4, 6, 122, 106, "normal", face_porong, [("hydrofarm/04-star-tomato", True), ("comet-tank/03-water-bottle", False)], [("coin", "+40"), ("core", "+2")])),
-    "order-card-complete": ("0 0 132 122", order_card(4, 6, 122, 106, "done", face_pengla, [("miner/05-gear", True), ("plasma/03-battery", True)], [])),
-    "order-card-daily": ("0 0 132 122", order_card(4, 6, 122, 106, "daily", face_tinker, [("cargo-dock/02-small-box", True), ("relic/03-ancient-coin", True)], [("coin", "+80"), ("dm", "+1")])),
-    "cell-empty": ("0 0 56 56", cell(3, 3, 50, "empty")),
-    "cell-scrap": ("0 0 56 56", cell(3, 3, 50, "scrap")),
-    "cell-selected": ("0 0 56 56", cell(3, 3, 50, "selected")),
-    "cell-order-hint": ("0 0 56 56", cell(3, 3, 50, "hint")),
-    "badge-generator-bolt": ("0 0 20 20", badge_bolt(10, 10)),
-    "badge-charge": ("0 0 20 20", badge_charge(10, 10, 3)),
-    "btn-storage": ("0 0 72 78", btn_storage(2, 2)),
-    "btn-village": ("0 0 80 82", btn_village(2, 10)),
-    "btn-merge": ("0 0 72 78", btn_merge(2, 2)),
-    "btn-tidy": ("0 0 56 60", btn_tidy(2, 2)),
-    "btn-build": ("0 0 92 40", btn_build(4, 3, 84, "30")),
-    "btn-build-disabled": ("0 0 92 40", btn_build(4, 3, 84, "120", False)),
-}
-for name, (vb, body) in parts.items():
-    _, _, w, h = vb.split()
-    open(os.path.join(PARTS, name + ".svg"), "w").write(doc(vb, body, int(w) * 2, int(h) * 2))
+    parts = {
+        "topbar-level": ("0 0 64 40", top_level(1, 2)),
+        "topbar-energy": ("0 0 108 40", top_energy(2, 2)),
+        "topbar-credit": ("0 0 88 40", top_credit(2, 2)),
+        "topbar-darkmatter": ("0 0 80 40", top_dm(2, 2)),
+        "topbar-core": ("0 0 88 40", top_core(2, 2)),
+        "btn-shop": ("0 0 40 40", top_shop(3, 2)),
+        "toggle-x1": ("0 0 34 28", toggle(2, 1, "x1", False)),
+        "toggle-x2": ("0 0 34 28", toggle(2, 1, "x2")),
+        "toggle-x4": ("0 0 34 28", toggle(2, 1, "x4")),
+        "toggle-x8": ("0 0 34 28", toggle(2, 1, "x8")),
+        "order-card-normal": ("0 0 132 122", order_card(4, 6, 122, 106, "normal", face_porong, [("hydrofarm/04-star-tomato", True), ("comet-tank/03-water-bottle", False)], [("coin", "+40"), ("core", "+2")])),
+        "order-card-complete": ("0 0 132 122", order_card(4, 6, 122, 106, "done", face_pengla, [("miner/05-gear", True), ("plasma/03-battery", True)], [])),
+        "order-card-daily": ("0 0 132 122", order_card(4, 6, 122, 106, "daily", face_tinker, [("cargo-dock/02-small-box", True), ("relic/03-ancient-coin", True)], [("coin", "+80"), ("dm", "+1")])),
+        "cell-empty": ("0 0 56 56", cell(3, 3, 50, "empty")),
+        "cell-scrap": ("0 0 56 56", cell(3, 3, 50, "scrap")),
+        "cell-selected": ("0 0 56 56", cell(3, 3, 50, "selected")),
+        "cell-order-hint": ("0 0 56 56", cell(3, 3, 50, "hint")),
+        "badge-generator-bolt": ("0 0 20 20", badge_bolt(10, 10)),
+        "badge-charge": ("0 0 20 20", badge_charge(10, 10, 3)),
+        "btn-storage": ("0 0 72 78", btn_storage(2, 2)),
+        "btn-village": ("0 0 80 82", btn_village(2, 10)),
+        "btn-merge": ("0 0 72 78", btn_merge(2, 2)),
+        "btn-tidy": ("0 0 56 60", btn_tidy(2, 2)),
+        "btn-build": ("0 0 92 40", btn_build(4, 3, 84, "30")),
+        "btn-build-disabled": ("0 0 92 40", btn_build(4, 3, 84, "120", False)),
+    }
+    for name, (vb, body) in parts.items():
+        _, _, w, h = vb.split()
+        open(os.path.join(PARTS, name + ".svg"), "w").write(doc(vb, body, int(w) * 2, int(h) * 2))
 
-# previews
-def shot(html, out, w, h):
-    hp = os.path.join(R, "previews", out + ".html")
-    open(hp, "w").write(html)
-    subprocess.run(["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--window-size={w},{h}",
-                    "--screenshot=" + os.path.join(R, "previews", out + ".png"), "file://" + hp], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    # previews
+    def shot(html, out, w, h):
+        hp = os.path.join(R, "previews", out + ".html")
+        open(hp, "w").write(html)
+        subprocess.run(["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--window-size={w},{h}",
+                        "--screenshot=" + os.path.join(R, "previews", out + ".png"), "file://" + hp], stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
-CSS = "body{margin:0;padding:16px;background:#0D1026;color:#E8EBFF;font-family:system-ui,-apple-system,sans-serif}h3{font-size:14px;margin:4px 0 8px}"
-shot(f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>S1 S2</title><style>{CSS}.r{{display:flex;gap:16px}}.r div{{width:390px}}svg{{display:block;border-radius:28px}}</style></head><body><div class="r"><div><h3>S1 머지 화면</h3>{doc(f"0 0 {W} {H}", S1, W, H)}</div><div><h3>S2 마을 화면</h3>{doc(f"0 0 {W} {H}", S2, W, H)}</div></div></body></html>',
-     "ui-screens", 830, 910)
-tiles = "".join(f'<div class="t"><div class="b">{doc(vb, body, int(vb.split()[2])*2, int(vb.split()[3])*2)}</div><div class="n">{name}</div></div>' for name, (vb, body) in parts.items())
-shot(f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>UI parts</title><style>{CSS}.g{{display:flex;flex-wrap:wrap;gap:10px;background:#141833;padding:12px;border-radius:14px}}.t{{text-align:center}}.b{{background:#1B2150;border-radius:10px;padding:6px;display:flex;align-items:center;justify-content:center;min-height:90px}}.n{{font-size:11px;color:#BFD0FF;margin-top:4px}}</style></head><body><h3>UI 부품</h3><div class="g">{tiles}</div></body></html>',
-     "ui-parts", 1100, 760)
-print("ok")
+    CSS = "body{margin:0;padding:16px;background:#0D1026;color:#E8EBFF;font-family:system-ui,-apple-system,sans-serif}h3{font-size:14px;margin:4px 0 8px}"
+    shot(f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>S1 S2</title><style>{CSS}.r{{display:flex;gap:16px}}.r div{{width:390px}}svg{{display:block;border-radius:28px}}</style></head><body><div class="r"><div><h3>S1 머지 화면</h3>{doc(f"0 0 {W} {H}", S1, W, H)}</div><div><h3>S2 마을 화면</h3>{doc(f"0 0 {W} {H}", S2, W, H)}</div></div></body></html>',
+         "ui-screens", 830, 910)
+    tiles = "".join(f'<div class="t"><div class="b">{doc(vb, body, int(vb.split()[2])*2, int(vb.split()[3])*2)}</div><div class="n">{name}</div></div>' for name, (vb, body) in parts.items())
+    shot(f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>UI parts</title><style>{CSS}.g{{display:flex;flex-wrap:wrap;gap:10px;background:#141833;padding:12px;border-radius:14px}}.t{{text-align:center}}.b{{background:#1B2150;border-radius:10px;padding:6px;display:flex;align-items:center;justify-content:center;min-height:90px}}.n{{font-size:11px;color:#BFD0FF;margin-top:4px}}</style></head><body><h3>UI 부품</h3><div class="g">{tiles}</div></body></html>',
+         "ui-parts", 1100, 760)
+    print("ok")
