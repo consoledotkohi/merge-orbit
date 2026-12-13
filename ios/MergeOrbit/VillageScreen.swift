@@ -11,9 +11,11 @@ struct VillageScreen: View {
     @State private var showsShop = false
     @State private var showsPenguinMarket = false
     @State private var notice: BuildNotice?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
 
+    private static let horizontalInset: CGFloat = 16
     private static let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
 
     var body: some View {
@@ -24,49 +26,108 @@ struct VillageScreen: View {
         let isRevisiting = revisitedBuildings != nil
         let done = buildings.reduce(0) { $0 + $1.stage }
         let total = buildings.reduce(0) { $0 + $1.maxStage }
-        GeometryReader { proxy in
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    Button { showsMap = true } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "globe.asia.australia.fill").foregroundStyle(Theme.credit)
-                            Text(Self.planets[viewedChapter - 1]).font(.system(size: 15, weight: .heavy, design: .rounded))
-                            ProgressView(value: Double(done), total: Double(max(total, 1))).tint(Theme.credit).frame(width: 40)
-                            Text("\(done)/\(total)").font(.caption.bold()).monospacedDigit()
-                        }
-                        .padding(.horizontal, 10).frame(height: 36)
-                        .background(.black.opacity(0.4), in: Capsule())
+        ScrollView {
+            VStack(spacing: 8) {
+                if isRevisiting {
+                    Button { visitingChapter = nil } label: {
+                        Label("현재 마을로", systemImage: "chevron.left")
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(.black.opacity(0.45), in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.55)))
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(Self.planets[viewedChapter - 1]), 진행 \(done) / \(total), 워프 지도 열기")
-                    if !isRevisiting { BalanceChip(currency: .cores, value: game.station.cores) }
-                    Spacer(minLength: 0)
-                    if isRevisiting {
-                        Button("현재 마을로") { visitingChapter = nil }
-                            .font(.subheadline.bold())
-                            .padding(.horizontal, 8)
-                            .frame(minHeight: 44)
-                    } else {
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                let header = typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                    : AnyLayout(HStackLayout(spacing: 6))
+                header {
+                    Button { showsMap = true } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(Self.planets[viewedChapter - 1], systemImage: "globe.asia.australia.fill")
+                                .font(.headline)
+                            HStack(spacing: 6) {
+                                ProgressView(value: Double(done), total: Double(max(total, 1)))
+                                    .tint(Theme.credit)
+                                    .frame(width: 40)
+                                Text("\(done)/\(total)").font(.caption.bold()).monospacedDigit()
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 44)
+                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("워프 지도 열기, \(Self.planets[viewedChapter - 1]), 진행 \(done) / \(total)")
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    if !isRevisiting {
+                        HStack(spacing: 6) {
+                            CurrencyIcon(currency: .cores, size: 24).accessibilityHidden(true)
+                            Text(game.station.cores.formatted()).font(.subheadline.bold()).monospacedDigit()
+                        }
+                        .padding(8)
+                        .background(.black.opacity(0.5), in: Capsule())
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("에너지 코어 \(game.station.cores.formatted())")
                         Button { showsShop = true } label: {
                             Image("btn-shop").resizable().frame(width: 40, height: 40)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("상점")
                     }
                 }
-                .foregroundStyle(.white)
-                VillageScene(store: store, width: proxy.size.width, chapter: viewedChapter, buildings: buildings,
-                             openPenguinMarket: isRevisiting ? nil : { showsPenguinMarket = true })
+                .frame(maxWidth: .infinity, alignment: .leading)
+                GeometryReader { proxy in
+                    VillageScene(store: store, width: proxy.size.width, chapter: viewedChapter, buildings: buildings,
+                                 openPenguinMarket: isRevisiting ? nil : { showsPenguinMarket = true })
+                }
+                .aspectRatio(390.0 / 320, contentMode: .fit)
                 buildList(buildings, chapter: viewedChapter, isRevisiting: isRevisiting)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, Self.horizontalInset)
+            .padding(.bottom, 8)
         }
-        .overlay(alignment: .bottomTrailing) {
+        .id(viewedChapter)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             Button { dismiss() } label: {
-                Image("btn-merge").resizable().scaledToFit().frame(width: 70, height: 76)
+                let layout = typeSize.isAccessibilitySize
+                    ? AnyLayout(HStackLayout(spacing: 6))
+                    : AnyLayout(VStackLayout(spacing: 2))
+                layout {
+                    Image(systemName: "square.grid.3x3.fill").font(.headline)
+                    Text("머지").font(.caption.weight(.heavy))
+                }
+                .foregroundStyle(Palette.ink)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(minWidth: 52, minHeight: 52)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: 12)
+                    shape.fill(LinearGradient(colors: [Color(red: 1, green: 0.86, blue: 0.95), Palette.pink],
+                                              startPoint: .top, endPoint: .bottom))
+                        .overlay(shape.strokeBorder(.white.opacity(0.65)))
+                        .background {
+                            shape.fill(Color(red: 0.66, green: 0.33, blue: 0.53)).offset(y: 3)
+                        }
+                }
+                .contentShape(Rectangle())
             }
-            .accessibilityLabel("머지 화면으로")
-            .padding(.trailing, 8)
+            .buttonStyle(.plain)
+            .accessibilityLabel("머지로 돌아가기")
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, Self.horizontalInset)
+            .padding(.vertical, 6)
+            .background(Palette.panel)
         }
+        .foregroundStyle(.white)
         .background(StarField().ignoresSafeArea())
         .preferredColorScheme(.dark)
         .overlay {
@@ -109,43 +170,40 @@ struct VillageScreen: View {
         let available = buildings.filter { $0.isUnlocked && $0.cost != nil }
         let ordered = buildings.sorted { rank($0) < rank($1) }
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(isRevisiting ? "복구 완료 건물" : "건설")
-                    .font(.system(size: 17, weight: .heavy, design: .rounded)).accessibilityAddTraits(.isHeader)
+            let heading = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 8))
+            heading {
+                Text(isRevisiting ? "복구 완료 건물" : "수리")
+                    .font(.headline).accessibilityAddTraits(.isHeader)
                 if !isRevisiting {
-                    Text("지금 지을 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.cores }.count)")
+                    Text("지금 고칠 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.cores }.count)")
                         .font(.caption.bold()).foregroundStyle(.white.opacity(0.75))
                 }
-                Spacer()
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if !isRevisiting, store.game.station.dailyLimit > 0 {
                     Text("일일 주문 \(store.game.station.dailyCompleted)/\(store.game.station.dailyLimit)")
                         .font(.caption.bold()).foregroundStyle(Theme.credit)
                 }
             }
             .foregroundStyle(.white)
-            ScrollView {
-                VStack(spacing: 6) {
-                    if !isRevisiting, chapter > 2 {
-                        Button { showsPenguinMarket = true } label: {
-                            HStack {
-                                Label("펭귄 마켓", systemImage: "building.2")
-                                Spacer()
-                                Image(systemName: "chevron.right")
-                            }
-                            .font(.subheadline.bold())
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .lightCard(radius: 12)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("펭귄 마켓 상세")
+            if !isRevisiting, chapter > 2 {
+                Button { showsPenguinMarket = true } label: {
+                    HStack {
+                        Label("펭귄 마켓", systemImage: "building.2")
+                        Spacer()
+                        Image(systemName: "chevron.right")
                     }
-                    ForEach(ordered) { row($0, chapter: chapter, isRevisiting: isRevisiting) }
+                    .font(.subheadline.bold())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .lightCard(radius: 12)
                 }
-                .padding(.bottom, 84)
+                .buttonStyle(.plain)
+                .accessibilityLabel("펭귄 마켓 상세")
             }
-            .id(chapter)
-            .scrollIndicators(.hidden)
+            ForEach(ordered) { row($0, chapter: chapter, isRevisiting: isRevisiting) }
         }
         .padding(8)
         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18))
@@ -160,8 +218,12 @@ struct VillageScreen: View {
 
     private func row(_ building: Building, chapter: Int, isRevisiting: Bool) -> some View {
         let site = VillageSite.site(for: building.name)
-        let affordable = building.cost.map { $0 <= store.game.station.cores } ?? false
-        return HStack(spacing: 8) {
+        let shortfall = building.cost.map { max(0, $0 - store.game.station.cores) }
+        let affordable = shortfall == 0
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
             Group {
                 if let site {
                     Image("village-ch\(chapter)-\(site.key)-\(min(building.stage + (building.isComplete ? 0 : 1), building.maxStage))")
@@ -172,7 +234,6 @@ struct VillageScreen: View {
             }
             .frame(width: 48, height: 48)
             .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 10))
-            .saturation(building.isUnlocked ? 1 : 0).opacity(building.isUnlocked ? 1 : 0.5)
             .accessibilityHidden(true)
             if !isRevisiting, building.id == penguinMarketID {
                 Button { showsPenguinMarket = true } label: {
@@ -184,29 +245,42 @@ struct VillageScreen: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("펭귄 마켓 상세")
+                .accessibilityHint("펭귄 마켓 상세 열기")
             } else {
                 summary(building)
             }
-            Spacer(minLength: 4)
-            if !isRevisiting, let cost = building.cost, building.isUnlocked {
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
+            if !isRevisiting, let cost = building.cost, let shortfall, building.isUnlocked {
                 Button {
                     build(building)
                 } label: {
-                    HStack(spacing: 4) {
-                        CurrencyIcon(currency: .cores, size: 20)
-                        Text("\(cost)").monospacedDigit()
+                    VStack(spacing: 2) {
+                        HStack(spacing: 4) {
+                            CurrencyIcon(currency: .cores, size: 20).accessibilityHidden(true)
+                            Text(cost.formatted()).monospacedDigit()
+                        }
+                        if !affordable {
+                            Text("\(shortfall.formatted()) 부족").font(.caption)
+                        }
                     }
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
+                    .frame(minWidth: 44)
+                    .background {
+                        if affordable {
+                            Capsule().fill(Palette.green)
+                        } else {
+                            Capsule().fill(Color.white.opacity(0.7))
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(ChunkyButtonStyle(tone: affordable ? .green : .grey, height: 38))
-                .frame(width: 84)
+                .buttonStyle(.plain)
                 .disabled(!affordable)
-                .accessibilityLabel(affordable ? "짓기, 에너지 코어 \(cost)" : "짓기, 에너지 코어 \(cost), 코어 부족")
-            } else {
-                Image(systemName: building.isComplete ? "checkmark.circle.fill" : "lock.fill")
-                    .font(.title2).foregroundStyle(building.isComplete ? Theme.energy : Palette.cardEdge)
-                    .frame(width: 84)
-                    .accessibilityLabel(building.isComplete ? "완성" : "잠김")
+                .accessibilityLabel(affordable ? "짓기, 에너지 코어 \(cost)" : "짓기, 에너지 코어 \(cost), \(shortfall) 부족")
             }
         }
         .padding(7)
@@ -216,17 +290,23 @@ struct VillageScreen: View {
 
     private func summary(_ building: Building) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(building.name).font(.system(size: 15, weight: .heavy, design: .rounded))
-            Text(subtitle(building)).font(.caption2.bold()).foregroundStyle(Palette.cardEdge).lineLimit(1)
-                .minimumScaleFactor(0.8)
+            Text(building.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+            if building.isComplete || !building.isUnlocked {
+                Label(subtitle(building), systemImage: building.isComplete ? "checkmark.circle.fill" : "lock.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(Palette.ink.opacity(0.83))
+            } else {
+                Text(subtitle(building)).font(.caption.weight(.semibold)).foregroundStyle(Palette.ink.opacity(0.83))
+            }
             ProgressView(value: Double(building.stage), total: Double(building.maxStage)).tint(Theme.credit)
+                .accessibilityLabel("복구 진행")
+                .accessibilityValue("\(building.stage) / \(building.maxStage)단계")
         }
     }
 
     private func subtitle(_ building: Building) -> String {
         let unlock = VillageSite.unlock(for: building.name)
         if building.isComplete { return "완성 · \(unlock)" }
-        if !building.isUnlocked { return "다른 건물을 먼저 고쳐요" }
+        if !building.isUnlocked { return "잠김 · 다른 건물을 먼저 고쳐요" }
         return "\(building.stage)단계 → \(building.stage + 1)단계 · \(unlock)"
     }
 
@@ -385,18 +465,55 @@ private struct VillageScene: View {
         let scale = width / 390
         ZStack(alignment: .topLeading) {
             Image("village-ch\(chapter)-background").resizable().frame(width: width, height: 320 * scale)
+                .accessibilityHidden(true)
             ForEach(buildings.sorted { slot($0).y < slot($1).y }) { building in
                 if let site = VillageSite.site(for: building.name) {
                     let spot = site.slot
-                    let art = Image("village-ch\(chapter)-\(site.key)-\(building.stage)").resizable()
-                        .frame(width: spot.size * scale, height: spot.size * scale)
-                        .opacity(building.isUnlocked || building.stage > 0 ? 1 : 0.55)
-                        .accessibilityLabel("\(building.name) \(building.stage)단계")
+                    let size = spot.size * scale
+                    let affordable = building.cost.map { $0 <= store.game.station.cores } ?? false
+                    let canBuild = building.isUnlocked && affordable
+                    let status = if building.isComplete {
+                        "완성"
+                    } else if !building.isUnlocked {
+                        "잠김"
+                    } else {
+                        canBuild ? "수리 가능" : "코어 부족"
+                    }
+                    let ring = if building.isComplete || canBuild {
+                        Theme.energy
+                    } else if building.isUnlocked {
+                        Color(red: 0.62, green: 0.85, blue: 1)
+                    } else {
+                        Color.white
+                    }
+                    let art = ZStack(alignment: .top) {
+                        Ellipse().stroke(.black.opacity(0.86), lineWidth: 5)
+                            .overlay {
+                                Ellipse().stroke(ring, style: StrokeStyle(lineWidth: 2, dash: building.isComplete || canBuild ? [] : [4, 3]))
+                            }
+                            .frame(width: size * 0.72, height: size * 0.22)
+                            .offset(y: size * 0.69)
+                        Image("village-ch\(chapter)-\(site.key)-\(building.stage)")
+                            .resizable().frame(width: size, height: size)
+                        if building.isComplete || !building.isUnlocked || canBuild {
+                            Image(systemName: building.isComplete ? "checkmark" : canBuild ? "arrow.up" : "lock.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(ring)
+                                .frame(width: 22, height: 22)
+                                .background(.black.opacity(0.9), in: Circle())
+                                .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+                                .offset(x: size * 0.27, y: size * 0.75)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(building.name), \(building.stage)단계, \(status)")
                     Group {
                         if building.id == penguinMarketID, let openPenguinMarket {
-                            Button(action: openPenguinMarket) { art }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("펭귄 마켓 건물")
+                            Button(action: openPenguinMarket) {
+                                art.contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("펭귄 마켓 건물, \(building.stage)단계, \(status)")
                         } else {
                             art
                         }
