@@ -69,16 +69,20 @@ struct Cutscene: Identifiable, Equatable {
                 Line(image: "cutscene-ch2-02", caption: "얼음 동굴 벽의 빛나는 문양", speaker: .vivo,
                      text: "그 무늬는… 지지직… 기록을 찾을 수 없어요. 추우니까 빨리 나가요."),
                 Line(image: "cutscene-ch2-02", caption: "얼음 동굴 벽의 빛나는 문양", speaker: .letter,
-                     text: "스카프는 꼭 하고 다니렴. 길을 알려 줄 거야.")
+                     text: "스카프는 꼭 하고 다니렴. 길을 알려 줄 거야."),
+                Line(image: "cutscene-ch2-02", caption: "얼음 동굴 벽의 빛나는 문양", speaker: .yuri,
+                     text: "지도를 따라 버던으로 가자. 거기서 이 무늬를 본 사람이 있을지도 몰라.")
             ]
         case 3:
             lines = [
                 Line(image: "cutscene-ch3-01", caption: "버던 착륙장에서 반기는 무리무리", speaker: .guest("무리무리"),
                      text: "별 할머니 손녀구나! 여기선 다들 별 할머니를 기억해!"),
-                Line(image: "cutscene-ch3-02", caption: "오두막에서 찾은 젊은 할머니의 사진", speaker: .yuri,
-                     text: "할머니도 젊을 때는 신참 운송업자였구나."),
+                Line(image: "cutscene-ch3-02", caption: "오두막에서 찾은 젊은 할머니의 사진", speaker: .letter,
+                     text: "나도 너만 할 땐 길을 잃기 일쑤인 신참 운송업자였단다."),
                 Line(image: "cutscene-ch3-02", caption: "오두막에서 찾은 젊은 할머니의 사진", speaker: .vivo,
-                     text: "기억 조각 하나가 돌아왔어요. …할머님도 처음엔 자주 길을 잃으셨죠. 주인님처럼요.")
+                     text: "기억이 조금 돌아왔어요. 할머님이 말씀하셨어요. ‘비보, 그 아이가 오면…’"),
+                Line(image: "cutscene-ch3-02", caption: "오두막에서 찾은 젊은 할머니의 사진", speaker: .yuri,
+                     text: "할머니가 다닌 항로를 더 따라가 보자. 다음은 네불라 하버야.")
             ]
         case 4:
             lines = [
@@ -89,27 +93,35 @@ struct Cutscene: Identifiable, Equatable {
                 Line(image: "cutscene-ch4-02", caption: "지점을 되찾은 옥토 선장", speaker: .guest("옥토 선장"),
                      text: "하이퍼링크 지점은 우리가 되찾았다! 네불라 하버는 의리로 뭉친 항구지!"),
                 Line(image: "cutscene-ch4-02", caption: "지점을 되찾은 옥토 선장", speaker: .letter,
-                     text: "빠른 길이 늘 좋은 길은 아니란다.")
+                     text: "빠른 길이 늘 좋은 길은 아니란다."),
+                Line(image: "cutscene-ch4-02", caption: "지점을 되찾은 옥토 선장", speaker: .yuri,
+                     text: "고속도로 대신 오빗 라인을 따라가자. 다음으로 불을 밝힐 곳은 볼타라야.")
             ]
         case 5:
             lines = [
                 Line(image: "cutscene-ch5-01", caption: "고대 기록 보관소의 직조공 기록", speaker: .yuri,
                      text: "직조공들이 꺼져 가는 별을 지키려고 이 항로를 엮었대."),
                 Line(image: "cutscene-ch5-02", caption: "비보에게 돌아온 할머니의 기억", speaker: .vivo,
-                     text: "기억 조각이 또 돌아왔어요. 할머님이 이 렌치를 처음 쥐여 주셨던 날이에요."),
+                     text: "기억이 또 돌아왔어요. 할머님이 저를 조립하시던 날이에요."),
                 Line(image: "cutscene-ch5-02", caption: "비보에게 돌아온 할머니의 기억", speaker: .letter,
-                     text: "별은 서로 이어져 있을 때 오래 빛난단다.")
+                     text: "별은 서로 이어져 있을 때 오래 빛난단다."),
+                Line(image: "cutscene-ch5-02", caption: "비보에게 돌아온 할머니의 기억", speaker: .yuri,
+                     text: "다음은 에코야. 거기서 스카프 무늬의 뜻도 알아보자.")
             ]
         case 6:
             lines = [
                 Line(image: "cutscene-ch6-01", caption: "메아리 유적에서 울리는 목소리", speaker: .guest("메아리"),
-                     text: "…불을 다시 켜 주렴… 켜 주렴…"),
+                     text: "…이 길을 부탁해… 부탁해…"),
                 Line(image: "cutscene-ch6-01", caption: "메아리 유적에서 울리는 목소리", speaker: .yuri,
                      text: "할머니 목소리야!"),
+                Line(image: "cutscene-ch6-01", caption: "메아리 유적의 문양", speaker: .guest("부엉 교수"),
+                     text: "그 무늬는 퓨전 코어의 표식이란다. 코어는 별이 꺼지지 않게 하려고 만든 거지."),
                 Line(image: "cutscene-ch6-02", caption: "처음 만난 별의 아이 노바", speaker: .yuri,
                      text: "이 작은 별, 빛나는 무늬가 할머니 스카프랑 같아."),
                 Line(image: "cutscene-ch6-02", caption: "처음 만난 별의 아이 노바", speaker: .letter,
-                     text: "마지막 편지는 등대에 두었다.")
+                     text: "마지막 편지는 등대에 두었다."),
+                Line(image: "cutscene-ch6-02", caption: "처음 만난 별의 아이 노바", speaker: .yuri,
+                     text: "마지막 편지를 찾으러 라스트 라이트 등대로 가자.")
             ]
         case 7:
             lines = [
