@@ -54,6 +54,7 @@ struct ProfileSheet: View {
         .overlay {
             if let guest {
                 GuestStorySheet(guest: guest, station: store.game.station) { self.guest = nil }
+                    .accessibilityAddTraits(.isModal)
             }
         }
     }
@@ -65,6 +66,15 @@ private struct Catalog: View {
     let store: GameStore
     @State private var chain = ItemChain.miner
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var large: Bool { typeSize.isAccessibilitySize }
+
+    /** 미발견 칸의 위치 힌트 한 줄. 바로 앞 단계를 알 때만 구체적으로 알려 준다 */
+    private func hint(level: Int, known: [Int]) -> String {
+        if level == 1 { return "\(Generator(chain: chain).name)를 눌러 봐" }
+        if known.contains(level - 1) { return "\(Item(chain: chain, level: level - 1).name) 두 개를 합쳐 봐" }
+        return "앞 단계를 먼저 발견해요"
+    }
 
     var body: some View {
         let discovered = store.game.discovered
@@ -94,27 +104,45 @@ private struct Catalog: View {
                 Spacer()
                 Text("전체 \(discovered.count) / 61").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: large ? 1 : 4), spacing: 6) {
                 ForEach(1...ItemChain.maxLevel, id: \.self) { level in
                     let item = Item(chain: chain, level: level)
                     let isKnown = known.contains(level)
-                    VStack(spacing: 3) {
-                        ItemArt(name: item.assetName)
-                            .padding(4)
-                            .frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
-                            .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 9))
-                            .brightness(isKnown ? 0 : -0.55).saturation(isKnown ? 1 : 0).opacity(isKnown ? 1 : 0.6)
-                            .overlay(alignment: .topLeading) {
-                                Text("Lv\(level)").font(.system(size: 9, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(.white).padding(4)
+                    let hint = hint(level: level, known: known)
+                    let art = ItemArt(name: item.assetName)
+                        .padding(4)
+                        .frame(maxWidth: large ? 56 : .infinity).aspectRatio(1, contentMode: .fit)
+                        .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 9))
+                        .brightness(isKnown ? 0 : -1).opacity(isKnown ? 1 : 0.55)
+                        .overlay(alignment: .topLeading) {
+                            Text("Lv\(level)").font(.system(size: 9, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white).padding(4)
+                        }
+                    Group {
+                        if large {
+                            HStack(spacing: 12) {
+                                art
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(isKnown ? item.name : "???").font(.headline.bold())
+                                    Text(isKnown ? "발견함" : "미발견").font(.subheadline.bold())
+                                        .foregroundStyle(isKnown ? Theme.selection : .white.opacity(0.7))
+                                    if !isKnown { Text(hint).font(.subheadline).lineLimit(1).minimumScaleFactor(0.7) }
+                                }
+                                Spacer(minLength: 0)
                             }
-                        Text(isKnown ? item.name : "???").font(.system(size: 11, weight: .bold, design: .rounded))
-                            .lineLimit(1).minimumScaleFactor(0.7)
+                        } else {
+                            VStack(spacing: 3) {
+                                art
+                                Text(isKnown ? item.name : "???").font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                        }
                     }
                     .padding(5)
                     .lightCard(radius: 11)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(isKnown ? "Lv\(level) \(item.name)" : "Lv\(level) 미발견")
+                    .accessibilityLabel(isKnown ? "Lv\(level) \(item.name), 발견함" : "Lv\(level) 미발견")
+                    .accessibilityValue(isKnown ? "" : hint)
                 }
             }
             .id(chain)
@@ -161,6 +189,8 @@ private extension ItemChain {
 private struct GuestList: View {
     let store: GameStore
     @Binding var selected: Guest?
+    /** 사연을 닫으면 눌렀던 카드로 VoiceOver 초점을 돌려준다 */
+    @AccessibilityFocusState private var focused: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -174,14 +204,15 @@ private struct GuestList: View {
             } else if !store.game.station.residencyUnlocked {
                 hint("하트 5개 손님은 나무 위 숙소(버던)를 고치면 입주해요")
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+            VStack(spacing: 8) {
                 ForEach(Guest.all) { guest in
                     let met = guest.chapter <= store.game.chapter
-                    Button { if met { selected = guest } } label: { tile(guest, met: met) }
-                        .buttonStyle(.plain)
-                        .disabled(!met)
+                    card(guest, met: met)
                 }
             }
+        }
+        .onChange(of: selected) { old, new in
+            if let old, new == nil { focused = old.id }
         }
     }
 
@@ -190,48 +221,70 @@ private struct GuestList: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func tile(_ guest: Guest, met: Bool) -> some View {
+    /** 현재 상태 칩 하나: 입주 > 다음 하트까지 > 만렙 안내 */
+    private func status(_ guest: Guest) -> (text: String, resident: Bool) {
+        let station = store.game.station
+        if station.isResident(guest.species) { return ("입주", true) }
+        if let progress = station.affinity.progress(guest.species) {
+            if !station.affinityUnlocked { return ("라운지를 고치면 시작", false) }
+            return ("다음 하트까지 \(progress.needed - progress.current)번", false)
+        }
+        return (station.residencyUnlocked ? "입주 준비 완료" : "숙소를 고치면 입주", false)
+    }
+
+    private func card(_ guest: Guest, met: Bool) -> some View {
         let station = store.game.station
         let hearts = station.affinity.hearts(guest.species)
-        let resident = station.isResident(guest.species)
-        return HStack(spacing: 8) {
-            Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 54, height: 54)
-                .brightness(met ? 0 : -1).opacity(met ? 1 : 0.35)
-                .overlay(alignment: .bottomTrailing) {
-                    if met && resident {
-                        Image(systemName: "house.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
-                            .padding(4).background(Palette.pink, in: Circle())
-                            .accessibilityHidden(true)
-                    }
+        let chip = status(guest)
+        let face = Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 52, height: 52)
+            .brightness(met ? 0 : -1).opacity(met ? 1 : 0.4)
+        return Button { if met { selected = guest } } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    face
+                    info(guest, met: met, hearts: hearts, chip: chip)
+                    Spacer(minLength: 0)
+                    if met { storyButton }
                 }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(met ? guest.name : "???").font(.system(size: 14, weight: .heavy, design: .rounded))
-                if met {
-                    Hearts(stage: hearts)
-                    HStack(spacing: 4) {
-                        Text("사연 \(hearts)/\(Affinity.maxHearts)").font(.system(size: 10, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Theme.panelEdge, in: Capsule())
-                        if resident {
-                            Text("입주").font(.system(size: 10, weight: .heavy, design: .rounded)).foregroundStyle(.white)
-                                .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(Palette.pink, in: Capsule())
-                        }
-                    }
-                } else {
-                    Text("아직 못 만났어요").font(.caption2).foregroundStyle(.white.opacity(0.6))
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) { face; info(guest, met: met, hearts: hearts, chip: chip) }
+                    if met { storyButton }
                 }
             }
-            Spacer(minLength: 0)
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+            .modifier(GuestTileStyle(met: met))
+            .contentShape(Rectangle())
         }
-        .padding(7)
-        .frame(minHeight: 74)
-        .modifier(GuestTileStyle(met: met))
+        .buttonStyle(.plain)
+        .disabled(!met)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(met ? "\(guest.name), 호감도 \(hearts)단계, 사연 \(hearts)/\(Affinity.maxHearts)\(resident ? ", 입주" : "")"
-                            : "아직 못 만난 손님")
-        .accessibilityAddTraits(met ? .isButton : [])
+        .accessibilityFocused($focused, equals: guest.id)
+        .accessibilityLabel(met ? "\(guest.name), 하트 \(Affinity.maxHearts)개 중 \(hearts)개" : "아직 못 만난 손님")
+        .accessibilityValue(met ? "\(chip.text), 열린 사연 \(hearts)개" : "챕터 \(guest.chapter) 마을에서 만나요")
+        .accessibilityHint(met ? "사연 보기" : "")
+    }
+
+    private func info(_ guest: Guest, met: Bool, hearts: Int, chip: (text: String, resident: Bool)) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(met ? guest.name : "???").font(.system(size: 16, weight: .heavy, design: .rounded))
+            if met {
+                Hearts(stage: hearts, size: 13)
+                Text(chip.text).font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(chip.resident ? Palette.pink : Theme.panelEdge, in: Capsule())
+            } else {
+                Text("챕터 \(guest.chapter) 마을에서 만나요").font(.caption).foregroundStyle(.white.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var storyButton: some View {
+        Text("사연 보기").font(.system(size: 13, weight: .heavy, design: .rounded)).foregroundStyle(Palette.ink)
+            .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+            .background(Color(red: 0.93, green: 0.94, blue: 1.0), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.cardEdge.opacity(0.6)))
     }
 }
 
