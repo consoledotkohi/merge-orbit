@@ -76,7 +76,7 @@ final class GameStore {
     /** O5: 재생할 컷신. 건설 완료 창(O4)을 닫으면 이어서 튼다 */
     var cutscene: Cutscene?
     private var pendingCutscene: Cutscene?
-    private var pendingChapterOneScene: ChapterOneScene?
+    private var pendingStoryScene: PendingStoryScene?
     private var levelUpTask: Task<Void, Never>?
     static let introSeenKey = "story.introSeen"
 
@@ -123,8 +123,8 @@ final class GameStore {
         if let data = try? Data(contentsOf: saveURL),
            let saved = try? JSONDecoder().decode(StoredGame.self, from: data) {
             game = saved.game
-            pendingChapterOneScene = saved.pendingChapterOneScene
-            cutscene = pendingChapterOneScene?.cutscene
+            pendingStoryScene = saved.pendingStoryScene
+            cutscene = pendingStoryScene?.cutscene
             if game.startSeasonIfNeeded(now: now) {
                 // 다음 콜드 실행에서도 첫 이행 시각을 읽도록 즉시 저장한다.
                 writeSave()
@@ -134,7 +134,7 @@ final class GameStore {
             game = .newGame(now: now)
             // 튜토리얼 0단계: 첫 실행에만 할머니 편지와 도착 장면
             if !UserDefaults.standard.bool(forKey: Self.introSeenKey) {
-                pendingChapterOneScene = .intro
+                pendingStoryScene = .intro
                 writeSave()
                 cutscene = .intro
             }
@@ -403,9 +403,10 @@ final class GameStore {
             affinityNotices.append(AffinityNotice(species: species, hearts: Affinity.maxHearts, movedIn: true))
         }
         // 챕터 마지막 스토리 건물을 다 지으면 그 챕터 컷신
-        if building.id % 10 == 6, building.stage + 1 == building.maxStage {
-            pendingCutscene = Cutscene.chapter(building.id / 10)
-            if building.id == 16 { pendingChapterOneScene = .attic }
+        let chapter = building.id / 10
+        if building.id % 10 == 6, building.stage + 1 == building.maxStage, let scene = Cutscene.chapter(chapter) {
+            pendingCutscene = scene
+            pendingStoryScene = .chapter(chapter)
         }
         save()
         return true
@@ -418,8 +419,8 @@ final class GameStore {
 
     func finishCutscene(_ scene: Cutscene) {
         guard cutscene?.id == scene.id else { return }
-        if let pending = pendingChapterOneScene, pending.cutscene?.id == scene.id {
-            pendingChapterOneScene = nil
+        if let pending = pendingStoryScene, pending.cutscene?.id == scene.id {
+            pendingStoryScene = nil
             writeSave()
             if pending == .intro { UserDefaults.standard.set(true, forKey: Self.introSeenKey) }
         }
@@ -681,7 +682,7 @@ final class GameStore {
     private func writeSave() {
         do {
             try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let stored = StoredGame(game: game, pendingChapterOneScene: pendingChapterOneScene)
+            let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene)
             try JSONEncoder().encode(stored).write(to: saveURL, options: .atomic)
         } catch {
             print("저장 실패: \(error)")
@@ -693,13 +694,14 @@ final class GameStore {
     }
 }
 
-private enum ChapterOneScene: String, Codable {
-    case intro, attic
+private enum PendingStoryScene: Equatable {
+    case intro
+    case chapter(Int)
 
     var cutscene: Cutscene? {
         switch self {
         case .intro: .intro
-        case .attic: Cutscene.chapter(1)
+        case .chapter(let chapter): Cutscene.chapter(chapter)
         }
     }
 }
@@ -707,24 +709,43 @@ private enum ChapterOneScene: String, Codable {
 /// 진행도와 컷신 대기 상태를 같은 원자적 저장에 기록한다. 이전 저장의 게임 키는 그대로 둔다.
 private struct StoredGame: Codable {
     let game: MergeGame
-    let pendingChapterOneScene: ChapterOneScene?
+    let pendingStoryScene: PendingStoryScene?
 
-    private enum CodingKeys: String, CodingKey { case pendingChapterOneScene }
+    private enum CodingKeys: String, CodingKey { case pendingChapterOneScene, pendingChapterCutscene }
 
-    init(game: MergeGame, pendingChapterOneScene: ChapterOneScene?) {
+    init(game: MergeGame, pendingStoryScene: PendingStoryScene?) {
         self.game = game
-        self.pendingChapterOneScene = pendingChapterOneScene
+        self.pendingStoryScene = pendingStoryScene
     }
 
     init(from decoder: Decoder) throws {
         game = try MergeGame(from: decoder)
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        pendingChapterOneScene = try values.decodeIfPresent(ChapterOneScene.self, forKey: .pendingChapterOneScene)
+        // 1장 저장 키와 값은 그대로 읽는다.
+        switch try values.decodeIfPresent(String.self, forKey: .pendingChapterOneScene) {
+        case "intro": pendingStoryScene = .intro
+        case "attic": pendingStoryScene = .chapter(1)
+        default:
+            if let chapter = try? values.decode(Int.self, forKey: .pendingChapterCutscene), (2...7).contains(chapter) {
+                pendingStoryScene = .chapter(chapter)
+            } else {
+                pendingStoryScene = nil
+            }
+        }
     }
 
     func encode(to encoder: Encoder) throws {
         try game.encode(to: encoder)
         var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encodeIfPresent(pendingChapterOneScene, forKey: .pendingChapterOneScene)
+        switch pendingStoryScene {
+        case .intro:
+            try values.encode("intro", forKey: .pendingChapterOneScene)
+        case .chapter(1):
+            try values.encode("attic", forKey: .pendingChapterOneScene)
+        case .chapter(let chapter):
+            try values.encode(chapter, forKey: .pendingChapterCutscene)
+        case nil:
+            break
+        }
     }
 }
