@@ -11,7 +11,9 @@ struct StationMenu: View {
     let store: GameStore
     let root: StationPage
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var built: String?
+    @State private var builtToken = 0
     @State private var chain = ItemChain.miner
     private let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
     private let guests = ["틴커봇", "뽀롱이", "펭글라", "프로스", "무리무리", "꾸물상단", "옥토 선장", "루미웨일",
@@ -36,7 +38,12 @@ struct StationMenu: View {
                 village
             case .map:
                 ForEach(planets.indices, id: \.self) { index in
-                    Label(planets[index], systemImage: index + 1 <= store.game.chapter ? "globe" : "lock.fill")
+                    Label {
+                        Text(planets[index])
+                    } icon: {
+                        Image(systemName: index + 1 <= store.game.chapter ? "globe" : "lock.fill")
+                            .contentTransition(.symbolEffect(.replace))
+                    }
                 }
             case .shop, .matter:
                 Shop(store: store, tab: page == .matter ? 3 : 0)
@@ -60,7 +67,7 @@ struct StationMenu: View {
                     }
                 }
             case .catalog:
-                Picker("생성기", selection: $chain) {
+                Picker("생성기", selection: $chain.animation(.station(reduced))) {
                     ForEach(ItemChain.allCases, id: \.self) { option in
                         Text(Generator(chain: option).name).tag(option)
                     }
@@ -73,6 +80,8 @@ struct StationMenu: View {
                             .brightness(known ? 0 : -1)
                         Text("Lv \(level) · \(known ? item.name : "미발견")")
                     }
+                    .id("\(chain)-\(level)")
+                    .transition(.station(reduced))
                 }
             }
         }
@@ -97,50 +106,103 @@ struct StationMenu: View {
         let done = buildings.reduce(0) { $0 + $1.stage }
         let total = buildings.reduce(0) { $0 + $1.maxStage }
         NavigationLink(value: StationPage.map) {
-            Label("\(planets[store.game.chapter - 1]) · \(done)/\(total)", systemImage: "globe")
+            Label {
+                Text("\(planets[store.game.chapter - 1]) · \(done)/\(total)")
+                    .contentTransition(reduced ? .opacity : .numericText(value: Double(done)))
+                    .id(store.game.chapter)
+                    .transition(.station(reduced))
+            } icon: {
+                Image(systemName: "globe")
+            }
         }
         NavigationLink("상점", value: StationPage.shop)
         daily
-        if let built { Label(built, systemImage: "sparkles").foregroundStyle(Theme.energy) }
-        Section("보유 코어 \(station.cores)") {
+        if let built {
+            Label {
+                Text(built)
+            } icon: {
+                Image(systemName: "sparkles")
+                    .symbolEffect(.bounce, value: reduced ? 0 : builtToken)
+            }
+            .foregroundStyle(Theme.energy)
+            .id(builtToken)
+            .transition(reduced ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
+        }
+        Section {
             ForEach(buildings) { building in
                 HStack {
                     VStack(alignment: .leading) {
                         Text("\(building.name) · \(building.stage)/\(building.maxStage)").font(.subheadline.bold())
+                            .contentTransition(reduced ? .opacity : .numericText(value: Double(building.stage)))
                         ProgressView(value: Double(building.stage), total: Double(building.maxStage))
                     }
                     if let cost = building.cost, building.isUnlocked {
                         Button("짓기 · \(cost)") {
-                            if store.build(building) {
-                                built = "\(building.name) \(building.stage + 1)단계 완성!"
+                            // 상태는 즉시 반영하고, 그 변화만 애니메이션으로 이어 준다
+                            withAnimation(.station(reduced)) {
+                                if store.build(building) {
+                                    built = "\(building.name) \(building.stage + 1)단계 완성!"
+                                    builtToken += 1
+                                }
                             }
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(station.cores < cost)
+                        .contentTransition(reduced ? .opacity : .numericText(value: Double(cost)))
+                        .transition(reduced ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
                     } else {
                         Image(systemName: building.isComplete ? "checkmark.circle.fill" : "lock.fill")
+                            .contentTransition(.symbolEffect(.replace))
+                            .transition(reduced ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
+                .transition(.station(reduced))
             }
+        } header: {
+            Text("보유 코어 \(station.cores)")
+                .contentTransition(reduced ? .opacity : .numericText(value: Double(station.cores)))
         }
+        .animation(.station(reduced), value: store.game.chapter)
     }
 }
 
 private struct Shop: View {
     let store: GameStore
     @State var tab: Int
+    @Environment(\.accessibilityReduceMotion) private var reduced
     private let tabs = ["꾸미기", "시즌 패스", "편의", "다크 매터"]
 
     var body: some View {
-        Picker("상점", selection: $tab) {
+        Picker("상점", selection: $tab.animation(.station(reduced))) {
             ForEach(tabs.indices, id: \.self) { Text(tabs[$0]).tag($0) }
         }
         .pickerStyle(.segmented)
         Text("크레딧 \(store.game.station.credits) · 다크 매터 \(store.game.station.darkMatter)")
-        if tab == 2 {
-            StorageExpansion(store: store)
-        } else {
-            Text("\(tabs[tab]) 상품 준비 중").foregroundStyle(.secondary)
+            .contentTransition(reduced ? .opacity : .numericText())
+            .animation(.station(reduced), value: store.game.station.credits)
+            .animation(.station(reduced), value: store.game.station.darkMatter)
+        Group {
+            if tab == 2 {
+                StorageExpansion(store: store)
+            } else {
+                Text("\(tabs[tab]) 상품 준비 중").foregroundStyle(.secondary)
+            }
         }
+        .id(tab)
+        .transition(.station(reduced))
+    }
+}
+
+// 스테이션 화면 공용 모션: 한 번만 재생, 반복·점멸 없음. 동작 줄이기면 짧은 페이드만.
+private extension Animation {
+    static func station(_ reduced: Bool) -> Animation {
+        reduced ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.84)
+    }
+}
+
+private extension AnyTransition {
+    static func station(_ reduced: Bool) -> AnyTransition {
+        reduced ? .opacity : .asymmetric(insertion: .offset(x: 14).combined(with: .opacity),
+                                         removal: .offset(x: -14).combined(with: .opacity))
     }
 }
