@@ -42,6 +42,10 @@ public struct MergeGame: Codable, Sendable {
     public private(set) var pendingSpecials: [SpecialGenerator] = []
     /** 처음 만들어 본 아이템 (도감) */
     public private(set) var discovered: Set<Item>
+    /** 이전 저장에는 없다. 처음 불러온 시각을 시즌 1 시작으로 둔다 */
+    private var seasonPassState: SeasonPass?
+    /** 시즌 패스. 시작 전이면 지금 시작한 것으로 본다 (포인트 0) */
+    public var seasonPass: SeasonPass { seasonPassState ?? SeasonPass(startedAt: energy.lastRegenAt) }
 
     public init(
         board: Board = .chapterOneStart(),
@@ -57,6 +61,7 @@ public struct MergeGame: Codable, Sendable {
         self.chapter = chapter
         self.station = StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
         self.discovered = []
+        self.seasonPassState = SeasonPass(startedAt: energy.lastRegenAt)
     }
 
     public static func newGame(now: Date) -> MergeGame {
@@ -243,7 +248,35 @@ public struct MergeGame: Codable, Sendable {
     public mutating func resume(now: Date) {
         energy.regenerate(now: now)
         refreshDay(now: now)
+        startSeasonIfNeeded(now: now)
     }
+
+    // MARK: 시즌 패스
+
+    /** 시즌 패스가 없던 저장은 지금을 시즌 1 시작으로 둔다 */
+    mutating func startSeasonIfNeeded(now: Date) {
+        if seasonPassState == nil { seasonPassState = SeasonPass(startedAt: now) }
+    }
+
+    /** 무료 트랙 tier단계 보상 받기. 캡슐은 빈칸이 없으면 대기했다가 놓인다 */
+    public mutating func claimSeasonReward(tier: Int, now: Date) -> SeasonClaimResult {
+        startSeasonIfNeeded(now: now)
+        guard var pass = seasonPassState else { return .notReached }
+        guard !pass.isClaimed(tier) else { return .alreadyClaimed }
+        guard pass.canClaim(tier), pass.info.freeTrack.indices.contains(tier - 1) else { return .notReached }
+        let reward = pass.info.freeTrack[tier - 1]
+        switch reward {
+        case .credits(let amount): station.credit(.credits(amount))
+        case .darkMatter(let amount): station.credit(.darkMatter(amount))
+        case .energy(let amount): energy.add(amount, now: now)
+        case .capsule(let level): grant(SpecialGenerator(kind: .capsule, level: level))
+        case .cosmetic(let id): station.grantCosmetic(id)
+        }
+        pass.markClaimed(tier)
+        seasonPassState = pass
+        return .claimed(reward)
+    }
+
 
     /** 이전 API 호환: 다크 매터 +100 충전 */
     public mutating func refillEnergy(now: Date, maxCost: Int) -> Bool {
@@ -341,6 +374,7 @@ extension MergeGame {
         discovered = try values.decode(Set<Item>.self, forKey: .discovered)
         pendingSpecials = try values.decodeIfPresent([SpecialGenerator].self, forKey: .pendingSpecials) ?? []
         tutorialDropsRemaining = try values.decodeIfPresent(Int.self, forKey: .tutorialDropsRemaining)
+        seasonPassState = try values.decodeIfPresent(SeasonPass.self, forKey: .seasonPassState)
         // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
             ?? StationProgress(board: board, chapter: chapter, now: .now)
@@ -395,6 +429,9 @@ extension MergeGame {
         refreshDay(now: now)
         let oldLevel = station.level
         guard let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now) else { return nil }
+        // 시즌 패스 포인트 = 주문 아이템 가치 합 (2^(단계-1))
+        startSeasonIfNeeded(now: now)
+        seasonPassState?.earn(delivery.order.value, at: now)
         if delivery.leveledUp {
             energy.refill(now: now)
             for _ in oldLevel..<station.level { grant(SpecialGenerator(kind: .capsule, level: 1)) }

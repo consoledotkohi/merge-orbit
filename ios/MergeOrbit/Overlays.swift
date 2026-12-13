@@ -337,8 +337,14 @@ struct AffinityOverlay: View {
     var body: some View {
         OverlayCard(dismiss: nil) {
             VStack(spacing: 12) {
+                // 얼굴은 카드 위로 반쯤 걸친다. 카드 높이가 바뀌어도 이름을 가리지 않게 레이아웃 안에 둔다
+                Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 120, height: 120)
+                    .background(Theme.panel, in: Circle())
+                    .overlay(Circle().stroke(.white, lineWidth: 4))
+                    .shadow(color: Palette.pink.opacity(0.6), radius: 14)
+                    .padding(.top, -78)
+                    .accessibilityHidden(true)
                 Text(guest.name).font(.system(size: 20, weight: .heavy, design: .rounded))
-                    .padding(.top, 70)
                 Text(movedIn ? "\(guest.name)이(가) 마을에 입주했어요!" : "호감도 \(stage)단계")
                     .font(.system(size: 17, weight: .heavy, design: .rounded))
                     .foregroundStyle(Color(red: 0.90, green: 0.36, blue: 0.62))
@@ -363,14 +369,6 @@ struct AffinityOverlay: View {
                     Button("확인", action: close).buttonStyle(ChunkyButtonStyle(tone: .green, height: 50))
                 }
             }
-        }
-        .overlay {
-            Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 120, height: 120)
-                .background(Theme.panel, in: Circle())
-                .overlay(Circle().stroke(.white, lineWidth: 4))
-                .shadow(color: Palette.pink.opacity(0.6), radius: 14)
-                .offset(y: -150)
-                .accessibilityHidden(true)
         }
     }
 }

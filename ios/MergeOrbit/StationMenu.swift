@@ -12,12 +12,21 @@ struct StationCover: View {
     let store: GameStore
     let page: StationPage
 
+    /** 스크린샷용: -shopTab season */
+    private static var debugTab: ShopScreen.Tab? {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "shopTab") == "season" ? .season : nil
+        #else
+        nil
+        #endif
+    }
+
     var body: some View {
         switch page {
         case .village: VillageScreen(store: store)
         case .map: WarpMap(chapter: store.game.chapter)
         case .matter: ShopScreen(store: store, tab: .darkMatter)
-        default: ShopScreen(store: store, tab: .cosmetic)
+        default: ShopScreen(store: store, tab: Self.debugTab ?? .cosmetic)
         }
     }
 }
@@ -30,7 +39,16 @@ struct StationSheet: View {
         switch page {
         case .catalog: ProfileSheet(store: store, tab: .catalog)
         case .guests: ProfileSheet(store: store, tab: .guests)
-        default: ProfileSheet(store: store, tab: .catalog)
+        default: ProfileSheet(store: store, tab: Self.debugTab ?? .catalog)
         }
+    }
+
+    /** 스크린샷용: -profileTab wardrobe */
+    private static var debugTab: ProfileSheet.Tab? {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "profileTab") == "wardrobe" ? .wardrobe : nil
+        #else
+        nil
+        #endif
     }
 }

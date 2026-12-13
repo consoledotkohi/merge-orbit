@@ -29,7 +29,7 @@ struct ShopScreen: View {
                 Group {
                     switch tab {
                     case .cosmetic: cosmetics
-                    case .season: SeasonPass(notice: $notice)
+                    case .season: SeasonPassTab(store: store, notice: $notice)
                     case .convenience: convenienceTab
                     case .darkMatter: darkMatter
                     }
@@ -400,39 +400,62 @@ private struct CosmeticPreview: View {
 
 // MARK: - 시즌 패스
 
-private struct SeasonPass: View {
+extension SeasonReward {
+    var title: String {
+        switch self {
+        case .credits(let amount): "스타 크레딧 \(amount.formatted())"
+        case .energy(let amount): "에너지 \(amount)"
+        case .capsule(let level): SpecialGenerator(kind: .capsule, level: level).name
+        case .darkMatter(let amount): "다크 매터 \(amount)"
+        case .cosmetic(let id): CosmeticCatalog.item(id)?.name ?? "꾸미기"
+        }
+    }
+
+    @ViewBuilder var icon: some View {
+        switch self {
+        case .credits: Image("topbar-credit").resizable().scaledToFit().clipShape(Circle())
+        case .energy: Image("topbar-energy").resizable().scaledToFit().clipShape(Circle())
+        case .darkMatter: Image("topbar-darkmatter").resizable().scaledToFit().clipShape(Circle())
+        case .capsule(let level): Image(SpecialGenerator(kind: .capsule, level: level).assetName).resizable().scaledToFit()
+        case .cosmetic(let id):
+            Image(systemName: CosmeticCatalog.item(id)?.symbol ?? "gift.fill").resizable().scaledToFit()
+                .foregroundStyle(Theme.credit).padding(3)
+        }
+    }
+}
+
+/** 시즌 패스 탭: 주문 가치로 쌓은 포인트, 남은 기간, 무료 트랙 받기, 잠긴 프리미엄 트랙 */
+private struct SeasonPassTab: View {
+    let store: GameStore
     @Binding var notice: String?
-    private let current = 0
-    private let free: [(String, String)] = [("스타 크레딧 200", "topbar-credit"), ("에너지 30", "topbar-energy"),
-                                            ("작은 캡슐", "bonus-capsule-s"), ("스타 크레딧 300", "topbar-credit"),
-                                            ("에너지 50", "topbar-energy")]
-    private let premium: [(String, String)] = [("유리 의상", "outfit-picnic-thumb"), ("다크 매터 10", "topbar-darkmatter"),
-                                               ("비보 페인트", "paint-picnic-thumb"), ("스타 크레딧 800", "topbar-credit"),
-                                               ("큰 캡슐", "bonus-capsule-l")]
+
+    /** 프리미엄 트랙 (표시만, 결제 연동 전). 기획: 유리 의상, 비보 페인트, 보드 테마, 마을 장식 3, 다크 매터 300, 큰 캡슐 3 */
+    private static let premium: [Int: (String, String)] = [
+        3: ("다크 매터 100", "topbar-darkmatter"), 5: ("큰 캡슐", "bonus-capsule-l"), 8: ("마을 장식", "decor"),
+        10: ("비보 페인트", "paint-picnic-thumb"), 13: ("다크 매터 100", "topbar-darkmatter"), 15: ("큰 캡슐", "bonus-capsule-l"),
+        18: ("마을 장식", "decor"), 20: ("보드 테마", "board"), 23: ("다크 매터 100", "topbar-darkmatter"),
+        25: ("큰 캡슐", "bonus-capsule-l"), 28: ("마을 장식", "decor"), 30: ("유리 의상", "outfit-picnic-thumb")
+    ]
 
     var body: some View {
+        let pass = store.game.seasonPass
+        let now = store.now
         VStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("시즌 1 별빛 소풍").font(.system(size: 17, weight: .heavy, design: .rounded))
-                    Spacer()
-                    Text("\(current) / 30단계").font(.caption.bold())
+            header(pass, now: now)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 6) {
+                        ForEach(1...SeasonInfo.tiers, id: \.self) { tier in
+                            column(tier, pass: pass).id(tier)
+                        }
+                    }
+                    .padding(10)
                 }
-                ProgressView(value: Double(current), total: 30).tint(Theme.credit)
-                Text("주문을 납품하면 패스 포인트가 쌓여요 · 4주").font(.caption).foregroundStyle(.white.opacity(0.8))
+                .scrollIndicators(.hidden)
+                .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge))
+                .onAppear { reader.scrollTo(max(1, pass.claimableTiers.first ?? pass.tier), anchor: .leading) }
             }
-            .padding(14)
-            .background(LinearGradient(colors: [Color(red: 0.62, green: 0.45, blue: 0.95), Color(red: 0.40, green: 0.28, blue: 0.80)],
-                                       startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 16))
-            .accessibilityElement(children: .combine)
-
-            VStack(alignment: .leading, spacing: 8) {
-                track("무료", free, locked: false)
-                track("프리미엄", premium, locked: true)
-            }
-            .padding(10)
-            .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge))
 
             Button("프리미엄 열기 · \(won(9_900))") { notice = "시즌 패스 프리미엄" }
                 .buttonStyle(ChunkyButtonStyle(tone: .gold, height: 50))
@@ -441,30 +464,99 @@ private struct SeasonPass: View {
         }
     }
 
-    private func track(_ title: String, _ rewards: [(String, String)], locked: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.subheadline.bold())
-            HStack(spacing: 6) {
-                ForEach(Array(rewards.enumerated()), id: \.offset) { index, reward in
-                    VStack(spacing: 2) {
-                        Image(reward.1).resizable().scaledToFit().frame(width: 34, height: 34)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                        Text(reward.0).font(.system(size: 9, weight: .bold, design: .rounded))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                        Text("\(index + 1)단계").font(.system(size: 9, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Palette.cardEdge)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 74)
-                    .lightCard(radius: 10, edge: locked ? Color(red: 0.75, green: 0.62, blue: 0.40) : Palette.cardEdge)
-                    .overlay(alignment: .topTrailing) {
-                        if locked {
-                            Image(systemName: "lock.fill").font(.caption2).foregroundStyle(Theme.credit).padding(4)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(title) \(index + 1)단계 \(reward.0)\(locked ? ", 잠김" : "")")
-                }
+    private func header(_ pass: SeasonPass, now: Date) -> some View {
+        let days = Int(ceil(pass.remaining(at: now) / 86_400))
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("시즌 \(pass.season) \(pass.info.title)").font(.system(size: 17, weight: .heavy, design: .rounded))
+                Spacer()
+                Text("\(pass.tier) / \(SeasonInfo.tiers)단계").font(.caption.bold())
+            }
+            if let progress = pass.progress {
+                ProgressView(value: Double(progress.current), total: Double(progress.needed)).tint(Theme.credit)
+                Text("다음 단계까지 \(progress.current) / \(progress.needed) 포인트").font(.caption.bold()).monospacedDigit()
+            } else {
+                ProgressView(value: 1).tint(Theme.credit)
+                Text("모든 단계를 채웠어요").font(.caption.bold())
+            }
+            Text(pass.isActive(at: now) ? "주문을 납품하면 아이템 가치만큼 포인트가 쌓여요 · 남은 기간 \(days)일"
+                 : "시즌이 끝났어요. 받지 않은 보상은 지금 받을 수 있어요")
+                .font(.caption).foregroundStyle(.white.opacity(0.85))
+        }
+        .padding(14)
+        .background(LinearGradient(colors: [Color(red: 0.62, green: 0.45, blue: 0.95), Color(red: 0.40, green: 0.28, blue: 0.80)],
+                                   startPoint: .leading, endPoint: .trailing), in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func column(_ tier: Int, pass: SeasonPass) -> some View {
+        let reached = tier <= pass.tier
+        return VStack(spacing: 6) {
+            Text("\(tier)").font(.system(size: 12, weight: .heavy, design: .rounded))
+                .frame(width: 26, height: 26)
+                .background(reached ? Theme.credit : Theme.panelEdge, in: Circle())
+                .foregroundStyle(reached ? Palette.ink : .white)
+                .accessibilityHidden(true)
+            freeCell(tier, pass: pass)
+            premiumCell(tier)
+        }
+        .frame(width: 76)
+    }
+
+    private func freeCell(_ tier: Int, pass: SeasonPass) -> some View {
+        let reward = pass.info.freeTrack[tier - 1]
+        let claimed = pass.isClaimed(tier)
+        let claimable = pass.canClaim(tier)
+        return VStack(spacing: 3) {
+            reward.icon.frame(width: 34, height: 34)
+                .opacity(claimed ? 0.45 : 1)
+            Text(reward.title).font(.system(size: 9, weight: .bold, design: .rounded))
+                .lineLimit(2).minimumScaleFactor(0.7).multilineTextAlignment(.center)
+                .frame(height: 24)
+            if claimed {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Palette.green).frame(height: 24)
+            } else {
+                Button("받기") { store.claimSeasonReward(tier: tier) }
+                    .buttonStyle(ChunkyButtonStyle(tone: claimable ? .green : .grey, height: 24))
+                    .disabled(!claimable)
             }
         }
+        .padding(5)
+        .frame(maxWidth: .infinity, minHeight: 104)
+        .lightCard(radius: 10, edge: claimable ? Theme.energy : Palette.cardEdge)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("무료 \(tier)단계 \(reward.title), \(claimed ? "받음" : claimable ? "받을 수 있음" : "아직 못 받음")")
+        .accessibilityAddTraits(claimable ? .isButton : [])
+        .accessibilityAction { if claimable { store.claimSeasonReward(tier: tier) } }
+    }
+
+    @ViewBuilder
+    private func premiumCell(_ tier: Int) -> some View {
+        let reward = Self.premium[tier]
+        VStack(spacing: 3) {
+            if let (title, image) = reward {
+                Group {
+                    switch image {
+                    case "decor": Image(systemName: "sparkles").resizable().scaledToFit().foregroundStyle(Theme.credit)
+                    case "board": Image(systemName: "square.grid.3x3.fill").resizable().scaledToFit().foregroundStyle(Theme.selection)
+                    default: Image(image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+                .frame(width: 30, height: 30)
+                Text(title).font(.system(size: 9, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
+            } else {
+                Image(systemName: "star.fill").font(.caption).foregroundStyle(Palette.cardEdge.opacity(0.5))
+                    .frame(height: 30)
+                Text(" ").font(.system(size: 9))
+            }
+        }
+        .padding(5)
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .lightCard(radius: 10, edge: Color(red: 0.75, green: 0.62, blue: 0.40))
+        .overlay(alignment: .topTrailing) {
+            Image(systemName: "lock.fill").font(.caption2).foregroundStyle(Theme.credit).padding(4)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("프리미엄 \(tier)단계 \(reward?.0 ?? "보상 없음"), 잠김")
     }
 }

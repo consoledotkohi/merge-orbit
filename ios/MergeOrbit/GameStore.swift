@@ -339,6 +339,19 @@ final class GameStore {
         save()
     }
 
+    // MARK: 시즌 패스
+
+    /** 무료 트랙 보상 받기. 캡슐은 저장할 때 빈칸에 놓인다 */
+    @discardableResult
+    func claimSeasonReward(tier: Int) -> SeasonReward? {
+        now = .now
+        guard case .claimed(let reward) = game.claimSeasonReward(tier: tier, now: now) else { return nil }
+        if case .energy = reward { energyBumpToken += 1 }
+        Haptics.drop()
+        save()
+        return reward
+    }
+
     #if DEBUG
     /** 스크린샷용 */
     func showAffinityNotice(_ notice: AffinityNotice) { affinityNotices.append(notice) }
