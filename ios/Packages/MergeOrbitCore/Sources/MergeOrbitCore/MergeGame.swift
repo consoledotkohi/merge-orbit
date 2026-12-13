@@ -253,9 +253,12 @@ public struct MergeGame: Codable, Sendable {
 
     // MARK: 시즌 패스
 
-    /** 시즌 패스가 없던 저장은 지금을 시즌 1 시작으로 둔다 */
-    mutating func startSeasonIfNeeded(now: Date) {
-        if seasonPassState == nil { seasonPassState = SeasonPass(startedAt: now) }
+    /** 시즌 패스가 없던 저장을 이행했을 때만 true를 돌려준다 */
+    @discardableResult
+    public mutating func startSeasonIfNeeded(now: Date) -> Bool {
+        guard seasonPassState == nil else { return false }
+        seasonPassState = SeasonPass(startedAt: now)
+        return true
     }
 
     /** 무료 트랙 tier단계 보상 받기. 캡슐은 빈칸이 없으면 대기했다가 놓인다 */

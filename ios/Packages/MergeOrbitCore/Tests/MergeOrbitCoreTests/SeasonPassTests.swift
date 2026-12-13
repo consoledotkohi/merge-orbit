@@ -140,4 +140,21 @@ struct SeasonPassTests {
         legacy.resume(now: firstLaunch.addingTimeInterval(500))
         #expect(legacy.seasonPass.startedAt == firstLaunch)
     }
+
+    @Test func seasonMigrationOnlyRequestsSaveOnce() throws {
+        let firstLaunch = start.addingTimeInterval(600)
+        var fresh = MergeGame.newGame(now: start)
+        #expect(fresh.startSeasonIfNeeded(now: firstLaunch) == false)
+        var legacy = try edited(fresh) { json, _ in json.removeValue(forKey: "seasonPassState") }
+        let needsSave = legacy.startSeasonIfNeeded(now: firstLaunch)
+        try #require(needsSave)
+        let persisted = try JSONEncoder().encode(legacy)
+        for elapsed in [60.0, 120.0] {
+            let now = firstLaunch.addingTimeInterval(elapsed)
+            var loaded = try JSONDecoder().decode(MergeGame.self, from: persisted)
+            #expect(loaded.startSeasonIfNeeded(now: now) == false)
+            loaded.resume(now: now)
+            #expect(loaded.seasonPass.startedAt == firstLaunch)
+        }
+    }
 }

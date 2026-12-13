@@ -122,6 +122,10 @@ final class GameStore {
         if let data = try? Data(contentsOf: saveURL),
            let saved = try? JSONDecoder().decode(MergeGame.self, from: data) {
             game = saved
+            if game.startSeasonIfNeeded(now: now) {
+                // 다음 콜드 실행에서도 첫 이행 시각을 읽도록 즉시 저장한다.
+                writeSave()
+            }
             game.resume(now: now)
         } else {
             game = .newGame(now: now)
@@ -644,6 +648,10 @@ final class GameStore {
                 addPiece(at: position, entrance: .pop)
             }
         }
+        writeSave()
+    }
+
+    private func writeSave() {
         do {
             try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(game).write(to: saveURL, options: .atomic)
