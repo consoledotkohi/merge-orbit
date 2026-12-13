@@ -434,7 +434,8 @@ struct OrderRecipePopup: View {
         .background {
             Color.black.opacity(0.72).ignoresSafeArea()
                 .contentShape(Rectangle())
-                .onTapGesture {}
+                // 딤이 바깥 탭을 소비해 뒤 화면의 납품·보드 버튼은 눌리지 않는다.
+                .onTapGesture { close() }
                 .accessibilityHidden(true)
         }
         .preferredColorScheme(.dark)
@@ -457,9 +458,12 @@ struct OrderRecipePopup: View {
 
     private var closeButton: some View {
         Button(action: close) {
-            Text("닫기").frame(minHeight: 44)
-                .fixedSize(horizontal: true, vertical: false)
+            Image(systemName: "xmark")
+                .font(.system(size: 18, weight: .heavy))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("닫기")
         .tint(Theme.selection)
     }
 

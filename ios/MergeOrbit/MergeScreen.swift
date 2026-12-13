@@ -366,15 +366,16 @@ private struct BottomBar: View {
     }
 
     var body: some View {
-        let artworkWidth: CGFloat = textSize.isAccessibilitySize ? 44 : size
-        BottomBarLayout(artworkWidth: artworkWidth, minimumHeight: size) {
+        let artworkWidth: CGFloat = textSize.isAccessibilitySize ? 64 : size
+        BottomBarLayout(artworkWidth: artworkWidth, minimumHeight: size,
+                        minimumHit: textSize.isAccessibilitySize ? 56 : 44) {
             // M8 창고
             Button { store.isStorageOpen.toggle() } label: {
                 BottomBarArt("btn-storage", nominalHeight: size, artworkWidth: artworkWidth, stretchRow: 144)
                     .overlay {
                         GeometryReader { proxy in
                             Text("\(store.game.storage.count)/\(store.game.storageCapacity)")
-                                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .font(.system(size: 12, weight: .heavy, design: .rounded))
                                 .foregroundStyle(.white)
                                 .contentTransition(reduced ? .identity : .numericText(value: Double(store.game.storage.count)))
                                 .animation(reduced ? nil : .smooth(duration: 0.22), value: store.game.storage.count)
@@ -408,7 +409,7 @@ private struct BottomBar: View {
                 } label: {
                     VStack(spacing: 2) {
                         Image(systemName: "info.circle.fill").font(.system(size: 20, weight: .bold))
-                        Text("정보").font(.system(size: 11, weight: .heavy, design: .rounded))
+                        Text("정보").font(.system(size: 12, weight: .heavy, design: .rounded))
                     }
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -451,9 +452,10 @@ private struct BottomBar: View {
 private struct BottomBarLayout: Layout {
     let artworkWidth: CGFloat
     let minimumHeight: CGFloat
+    var minimumHit: CGFloat = 44
 
     private var bodyWidth: CGFloat { artworkWidth * 210 / 240 }
-    private var hitWidth: CGFloat { max(44, bodyWidth) }
+    private var hitWidth: CGFloat { max(minimumHit, bodyWidth) }
     private var artInset: CGFloat { (hitWidth - bodyWidth) / 2 }
     // Align the three visible gaps, including when the artwork is narrower
     // than the minimum hit area at accessibility sizes.
@@ -626,22 +628,34 @@ private struct InfoBar: View {
 
     private var content: some View {
         let selection = store.selected.map { store.game.board[$0] }
+        let large = textSize.isAccessibilitySize
         return HStack(spacing: 6) {
-            if selection == nil || !isActionable(selection) {
+            if !large, !isActionable(selection) {
                 BiboPortrait().frame(width: 28, height: 28)
             }
             VStack(alignment: .leading, spacing: 1) {
-                title(selection).font(.system(.subheadline, design: .rounded, weight: .heavy)).lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                ZStack(alignment: .topLeading) {
-                    // 줄 수를 고정해 상태가 바뀌어도 하단 높이가 같다.
-                    Text(" \n ").hidden()
-                    detail(selection)
+                if large {
+                    // 큰 글씨: 이름 우선, 힌트는 생략. 두 줄 높이를 항상 확보한다.
+                    ZStack(alignment: .leading) {
+                        Text(" \n ").hidden()
+                        title(selection).lineLimit(2).minimumScaleFactor(0.7)
+                    }
+                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                } else {
+                    title(selection).font(.system(.subheadline, design: .rounded, weight: .heavy)).lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    ZStack(alignment: .topLeading) {
+                        // 줄 수를 고정해 상태가 바뀌어도 하단 높이가 같다.
+                        Text(" \n ").hidden()
+                        detail(selection)
+                    }
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Theme.panelEdge)
                 }
-                .font(.system(.caption, design: .rounded, weight: .semibold))
-                .foregroundStyle(Theme.panelEdge)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary(selection))
         .foregroundStyle(Theme.boardFrame)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
@@ -659,10 +673,22 @@ private struct InfoBar: View {
 
     private func title(_ cell: Cell?) -> Text {
         switch cell {
-        case .item(let item): Text("\(item.name) · Lv\(item.level)")
-        case .generator(let generator): Text("\(generator.name) · Lv\(generator.level)")
-        case .special(let source): Text(source.name)
-        default: Text("보드 정리")
+        case .item(let item): return Text("\(item.name) · Lv\(item.level)")
+        case .generator(let generator): return Text("\(generator.name) · Lv\(generator.level)")
+        case .special(let source): return Text(source.name)
+        default:
+            let message = guidance
+            let isDefault = message.text == "번개 표시 생성기를 눌러 봐!"
+            return Text(textSize.isAccessibilitySize && !isDefault ? message.compact : "보드 정리")
+        }
+    }
+
+    private func accessibilitySummary(_ cell: Cell?) -> String {
+        switch cell {
+        case .item(let item): "\(item.name) \(item.level)단계. \(item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")"
+        case .generator(let generator): "\(generator.name) \(generator.level)단계. \(hint)"
+        case .special(let source): "\(source.name). 남은 \(source.remaining(at: store.now))회"
+        default: guidance.text
         }
     }
 
