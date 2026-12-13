@@ -17,7 +17,124 @@ private func reload(_ game: MergeGame) throws -> MergeGame {
     try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
 }
 
+private func unfinishedLensWorkshop(on board: Board = Board()) throws -> MergeGame {
+    var game = try funded(MergeGame(board: board, energy: Energy(now: now)),
+                          cores: 1_000, dark: 77, chapter: 7)
+    for _ in 0..<3 {
+        let quote = try #require(game.buildings.first { $0.id == Building.lensWorkshop })
+        let built = game.build(quote, now: now)
+        try #require(built)
+        #expect(game.pendingSpecials.isEmpty)
+    }
+    return try reload(game)
+}
+
 struct SpecialGeneratorTests {
+    @Test func starlightLensIsGrantedOnceOnCompletionAndStaysOffTheUnintegratedBoard() throws {
+        var game = try unfinishedLensWorkshop()
+        let workshop = try #require(game.buildings.first { $0.id == Building.lensWorkshop })
+        #expect(workshop.stage == 3)
+        #expect(game.pendingSpecials.isEmpty)
+        let balance = game.station.cores
+        let built = game.build(workshop, now: now)
+        try #require(built)
+        #expect(game.buildings.first { $0.id == Building.lensWorkshop }?.isComplete == true)
+        #expect(game.station.cores == balance - (workshop.cost ?? 0))
+        let expected = SpecialGenerator(kind: .starlightLens, level: 1)
+        let retried = game.build(workshop, now: now)
+        #expect(!retried)
+        let noPlacement = game.placePendingSpecials()
+        #expect(noPlacement.isEmpty)
+        #expect(game.board == Board())
+        #expect(game.pendingSpecials == [expected])
+
+        game = try reload(game)
+        #expect(game.pendingSpecials == [expected])
+        let placed = game.placePendingSpecials(allowStarlightLens: true)
+        let position = try #require(placed.first)
+        #expect(placed.count == 1)
+        #expect(game.board[position] == .special(expected))
+        #expect(game.pendingSpecials.isEmpty)
+        game = try reload(game)
+        #expect(game.board[position] == .special(expected))
+        let again = game.placePendingSpecials(allowStarlightLens: true)
+        #expect(again.isEmpty)
+        #expect(game.pendingSpecials.isEmpty)
+
+        let before = game
+        let opened = game.openSpecial(at: position, now: now)
+        let tapped = game.tapGenerator(at: position, now: now)
+        let skipped = game.skipCooldown(at: position, now: now, maxCost: 15)
+        #expect(opened == .notSpecial)
+        #expect(tapped == .notAGenerator)
+        #expect(!skipped)
+        #expect(MergeGame.merge(.special(expected), .special(expected)) == nil)
+        #expect(MergeGame.merge(.special(expected), .special(SpecialGenerator(kind: .capsule, level: 1))) == nil)
+        #expect(game.board == before.board)
+        #expect(game.energy == before.energy)
+        #expect(game.station == before.station)
+        #expect(game.discovered == before.discovered)
+    }
+
+    @Test func starlightLensWaitsOnFullBoardWithoutBlockingOtherRewards() throws {
+        var board = Board()
+        for position in BoardLayout.allPositions { board[position] = .item(Item(chain: .miner, level: 1)) }
+        var game = try unfinishedLensWorkshop(on: board)
+        let workshop = try #require(game.buildings.first { $0.id == Building.lensWorkshop })
+        let built = game.build(workshop, now: now)
+        try #require(built)
+        let lens = SpecialGenerator(kind: .starlightLens, level: 1)
+        #expect(game.board == board)
+        let fullAttempt = game.placePendingSpecials(allowStarlightLens: true)
+        #expect(fullAttempt.isEmpty)
+        game = try reload(game)
+        #expect(game.pendingSpecials == [lens])
+
+        // 이미 대기 중인 렌즈 뒤에 챕터 완료 캡슐이 생겨도 기존 지급을 막지 않는다.
+        for site in game.buildings where !site.isComplete {
+            for _ in site.stage..<site.maxStage {
+                let quote = try #require(game.buildings.first { $0.id == site.id })
+                let built = game.build(quote, now: now)
+                try #require(built)
+            }
+        }
+        let capsule = SpecialGenerator(kind: .capsule, level: 3)
+        #expect(game.pendingSpecials == [lens, capsule])
+        let stored = game.store(from: origin)
+        #expect(stored == .success)
+        let normal = game.placePendingSpecials()
+        #expect(normal == [origin])
+        #expect(game.board[origin] == .special(capsule))
+        #expect(game.pendingSpecials == [lens])
+        let freed = game.store(from: neighbor)
+        #expect(freed == .success)
+        let inert = game.placePendingSpecials()
+        #expect(inert.isEmpty)
+        #expect(game.board[neighbor] == .empty)
+        let placed = game.placePendingSpecials(allowStarlightLens: true)
+        #expect(placed == [neighbor])
+        #expect(game.board[neighbor] == .special(lens))
+        #expect(game.pendingSpecials.isEmpty)
+    }
+
+    @Test func olderCompletedWorkshopGetsOneLensWithoutReplayingConstruction() throws {
+        var game = try unfinishedLensWorkshop()
+        let workshop = try #require(game.buildings.first { $0.id == Building.lensWorkshop })
+        let built = game.build(workshop, now: now)
+        try #require(built)
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(game)) as? [String: Any])
+        old.removeValue(forKey: "pendingSpecials")
+        let legacy = try JSONSerialization.data(withJSONObject: old)
+        let resumed = try JSONDecoder().decode(MergeGame.self, from: legacy)
+        #expect(resumed.pendingSpecials.map(\.kind) == [.starlightLens])
+        #expect(resumed.station == game.station)
+        #expect(resumed.board == game.board)
+        #expect(resumed.buildings == game.buildings)
+        #expect(resumed.chapter == 7)
+        let resaved = try reload(resumed)
+        #expect(resaved.pendingSpecials.map(\.kind) == [.starlightLens])
+    }
+
     @Test(arguments: [1, 2, 3])
     func crateDropsAndRechargesAfterReload(level: Int) throws {
         var game = gameWith(.crate, level: level)

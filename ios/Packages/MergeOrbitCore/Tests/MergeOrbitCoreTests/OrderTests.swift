@@ -423,7 +423,7 @@ struct ChapterFlowTests {
             let crateLevel = chapter >= 5 ? 3 : chapter >= 3 ? 2 : 1
             #expect(sources.filter { $0.kind == .crate }.map(\.level) == [crateLevel])
             #expect(sources.filter { $0.kind == .capsule && $0.level == 3 }.count == chapter)
-            #expect(game.pendingSpecials.isEmpty)
+            #expect(game.pendingSpecials.map(\.kind) == (chapter == 7 ? [.starlightLens] : []))
             #expect(game.station.darkMatter == chapter * 30)
             #expect(game.station.dailyLimit == (chapter >= 5 ? 4 : 3))
             #expect(game.station.orders.count == (chapter >= 6 ? 5 : chapter >= 3 ? 4 : 3))

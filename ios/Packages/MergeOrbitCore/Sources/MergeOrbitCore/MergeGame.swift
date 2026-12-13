@@ -455,6 +455,7 @@ extension MergeGame {
             let level = station.projects.completed(56) ? 3 : station.projects.completed(36) ? 2 : 1
             grantCrate(level: level)
         }
+        if station.projects.completed(Building.lensWorkshop) { grantStarlightLens() }
     }
 
     public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
@@ -482,6 +483,7 @@ extension MergeGame {
             storageCapacity = min(storageCapacity + 1, Self.maximumStorageCapacity)
         }
         if building.id == 13 && building.finishes { grantCrate(level: 1) }
+        if building.id == Building.lensWorkshop && building.finishes { grantStarlightLens() }
         if building.finishes && buildings.allSatisfy(\.isComplete) {
             station.completeChapter()
             if chapter == 3 { grantCrate(level: 2) }
@@ -531,19 +533,30 @@ extension MergeGame {
 }
 
 extension MergeGame {
-    /// 보상 공간이 없으면 저장했다가 빈칸이 생긴 직후에 배치한다.
+    /// 보상 공간이 없으면 대기열에 저장한다.
     private mutating func grant(_ source: SpecialGenerator) {
         pendingSpecials.append(source)
     }
 
+    /// 렌즈 조작을 제공하는 호출자가 명시적으로 허용하기 전까지 렌즈는 보드 칸을 사용하지 않는다.
     @discardableResult
-    public mutating func placePendingSpecials() -> [BoardPosition] {
+    public mutating func placePendingSpecials(allowStarlightLens: Bool = false) -> [BoardPosition] {
         var placed: [BoardPosition] = []
-        while !pendingSpecials.isEmpty, let spot = board.nearestEmpty(to: BoardPosition(column: 3, row: 6)) {
-            board[spot] = .special(pendingSpecials.removeFirst())
+        while let index = pendingSpecials.firstIndex(where: { allowStarlightLens || $0.kind != .starlightLens }),
+              let spot = board.nearestEmpty(to: BoardPosition(column: 3, row: 6)) {
+            board[spot] = .special(pendingSpecials.remove(at: index))
             placed.append(spot)
         }
         return placed
+    }
+
+    private mutating func grantStarlightLens() {
+        guard !pendingSpecials.contains(where: { $0.kind == .starlightLens }),
+              !BoardLayout.allPositions.contains(where: { position in
+                  guard case .special(let source) = board[position] else { return false }
+                  return source.kind == .starlightLens
+              }) else { return }
+        grant(SpecialGenerator(kind: .starlightLens, level: 1))
     }
 
     private mutating func grantCrate(level: Int) {
@@ -578,7 +591,7 @@ extension MergeGame {
         at position: BoardPosition, now: Date, using rng: inout R
     ) -> SpecialResult {
         guard case .special(var source) = board[position] else { return .notSpecial }
-        guard source.remaining(at: now) > 0 else { return .cooldown }
+        if source.kind != .starlightLens && source.remaining(at: now) <= 0 { return .cooldown }
         switch source.kind {
         case .crate:
             guard let target = board.nearestEmpty(to: position) else { return .boardFull }
@@ -610,6 +623,8 @@ extension MergeGame {
             }
             board[position] = source.isEmpty ? .empty : .special(source)
             return .reward(reward)
+        case .starlightLens:
+            return .notSpecial
         }
     }
 }

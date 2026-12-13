@@ -1,7 +1,7 @@
 import Foundation
 
 public struct SpecialGenerator: Hashable, Codable, Sendable {
-    public enum Kind: String, Codable, Sendable { case crate, capsule }
+    public enum Kind: String, Codable, Sendable { case crate, capsule, starlightLens }
     public let kind: Kind
     public let level: Int
     public private(set) var cooldownUntil: Date?
@@ -17,6 +17,7 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
         switch kind {
         case .crate: "supply-crate-lv\(level)"
         case .capsule: "bonus-capsule-" + ["s", "m", "l"][level - 1]
+        case .starlightLens: "starlight-lens"
         }
     }
 
@@ -24,10 +25,17 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
         switch kind {
         case .crate: "보급 상자"
         case .capsule: ["작은", "중간", "큰"][level - 1] + " 보너스 캡슐"
+        case .starlightLens: "별빛 렌즈"
         }
     }
 
-    var capacity: Int { kind == .crate ? 6 + level * 2 : [6, 10, 16][level - 1] }
+    var capacity: Int {
+        switch kind {
+        case .crate: 6 + level * 2
+        case .capsule: [6, 10, 16][level - 1]
+        case .starlightLens: 0
+        }
+    }
 
     /// 지금 추가 대기 없이 쓸 수 있는 횟수. 대기 중에는 0이다.
     public func remaining(at now: Date) -> Int {
@@ -35,11 +43,12 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
         switch kind {
         case .crate: return capacity - used
         case .capsule: return min(3 - used % 3, capacity - used)
+        case .starlightLens: return 0
         }
     }
 
     public func skipCost(at now: Date) -> Int? {
-        guard let until = cooldownUntil, until > now else { return nil }
+        guard kind != .starlightLens, let until = cooldownUntil, until > now else { return nil }
         return min(15, max(5, Int(ceil(until.timeIntervalSince(now) / 120))))
     }
 
@@ -47,6 +56,7 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
 
     var isEmpty: Bool { kind == .capsule && used == capacity }
     mutating func use(now: Date) {
+        guard kind != .starlightLens else { return }
         cooldownUntil = nil
         used += 1
         if kind == .crate && used == capacity {

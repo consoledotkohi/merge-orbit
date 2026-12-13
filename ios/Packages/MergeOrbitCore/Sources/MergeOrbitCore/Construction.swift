@@ -40,6 +40,7 @@ public struct Building: Identifiable, Equatable, Sendable {
     static let library = 63
     static let resonanceTower = 64
     static let plaza = 65
+    static let lensWorkshop = 72
 
     var finishes: Bool { stage + 1 == maxStage }
     var generatorUnlock: ItemChain? {
