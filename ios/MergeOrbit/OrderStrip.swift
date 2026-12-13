@@ -360,7 +360,7 @@ struct OrderStrip: View {
     }
 }
 
-private enum OrderRecipe {
+enum OrderRecipe {
     case catalog
     case processing(machine: String, inputs: [Input], duration: Duration)
 
@@ -370,7 +370,7 @@ private enum OrderRecipe {
     }
 }
 
-private struct OrderRecipePopup: View {
+struct OrderRecipePopup: View {
     let root: Item
     let generatorChains: Set<ItemChain>
     let close: () -> Void

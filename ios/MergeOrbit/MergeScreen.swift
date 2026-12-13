@@ -354,6 +354,16 @@ private struct BottomBar: View {
     let store: GameStore
     let size: CGFloat
     let isStorageHighlighted: Bool
+    @State private var recipeItem: RecipeItem?
+
+    private struct RecipeItem: Identifiable { let item: Item; var id: Item { item } }
+
+    private var hasSelection: Bool {
+        switch store.selected.map({ store.game.board[$0] }) {
+        case .item, .generator, .special: true
+        default: false
+        }
+    }
 
     var body: some View {
         let artworkWidth: CGFloat = textSize.isAccessibilitySize ? 44 : size
@@ -387,10 +397,32 @@ private struct BottomBar: View {
             // M9 정보 바
             InfoBar(store: store) { page = .catalog }
 
-            // M9a 정리
-            Button { store.sortBoard() } label: {
-                BottomBarArt("btn-merge-tidy", nominalHeight: size, artworkWidth: artworkWidth, stretchRow: 153)
-                    .pulse(store.sortToken).accessibilityLabel("정리")
+            // M9a 정리 ↔ 선택 아이템 정보. 같은 자리·같은 크기로만 바뀐다.
+            if hasSelection {
+                Button {
+                    if case .item(let item) = store.selected.map({ store.game.board[$0] }) {
+                        recipeItem = RecipeItem(item: item)
+                    } else {
+                        page = .catalog
+                    }
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "info.circle.fill").font(.system(size: 20, weight: .bold))
+                        Text("정보").font(.system(size: 11, weight: .heavy, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LinearGradient(colors: [Color(red: 0.42, green: 0.55, blue: 0.98), Theme.panelEdge],
+                                               startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.selection, lineWidth: 1.5))
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("선택한 아이템 정보")
+            } else {
+                Button { store.sortBoard() } label: {
+                    BottomBarArt("btn-merge-tidy", nominalHeight: size, artworkWidth: artworkWidth, stretchRow: 153)
+                        .pulse(reduced ? 0 : store.sortToken).accessibilityLabel("정리")
+                }
             }
 
             let available = store.game.buildings.filter {
@@ -407,6 +439,12 @@ private struct BottomBar: View {
             }
         }
         .buttonStyle(.plain)
+        .fullScreenCover(item: $recipeItem) { request in
+            OrderRecipePopup(root: request.item, generatorChains: store.game.board.generatorChains,
+                             close: { recipeItem = nil })
+                .presentationBackground(.clear)
+                .interactiveDismissDisabled()
+        }
     }
 }
 
@@ -584,35 +622,67 @@ private struct InfoBar: View {
         }
     }
 
+    private static let defaultGuide = "흩어진 물건은 정리로 모아요."
+
     private var content: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            switch store.selected.map({ store.game.board[$0] }) {
-            case .item(let item):
-                Text("\(item.name) · Lv\(item.level)")
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                Text(isBeforeFirstDelivery && store.game.station.orders.contains { $0.isReady(on: store.game.board) }
-                     ? Self.firstOrderHint : (item.merged.map { "합치면 → \($0.name)" } ?? "최고 단계예요!"))
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.panelEdge)
-            case .generator(let generator):
-                Text("\(generator.name) · Lv\(generator.level)")
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                Text(hint)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.panelEdge)
-            case .special(let source):
-                Text(source.name)
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+        let selection = store.selected.map { store.game.board[$0] }
+        return HStack(spacing: 6) {
+            if selection == nil || !isActionable(selection) {
+                BiboPortrait().frame(width: 28, height: 28)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                title(selection).font(.system(.subheadline, design: .rounded, weight: .heavy)).lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                ZStack(alignment: .topLeading) {
+                    // 줄 수를 고정해 상태가 바뀌어도 하단 높이가 같다.
+                    Text(" \n ").hidden()
+                    detail(selection)
+                }
+                .font(.system(.caption, design: .rounded, weight: .semibold))
+                .foregroundStyle(Theme.panelEdge)
+            }
+        }
+        .foregroundStyle(Theme.boardFrame)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .background(LinearGradient(colors: [.white, Color(red: 0.77, green: 0.81, blue: 0.99)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func isActionable(_ cell: Cell?) -> Bool {
+        switch cell {
+        case .item, .generator, .special: true
+        default: false
+        }
+    }
+
+    private func title(_ cell: Cell?) -> Text {
+        switch cell {
+        case .item(let item): Text("\(item.name) · Lv\(item.level)")
+        case .generator(let generator): Text("\(generator.name) · Lv\(generator.level)")
+        case .special(let source): Text(source.name)
+        default: Text("보드 정리")
+        }
+    }
+
+    @ViewBuilder
+    private func detail(_ cell: Cell?) -> some View {
+        switch cell {
+        case .item(let item):
+            Text(isBeforeFirstDelivery && store.game.station.orders.contains { $0.isReady(on: store.game.board) }
+                 ? Self.firstOrderHint : (item.merged.map { "합치면 → \($0.name)" } ?? "최고 단계예요!"))
+        case .generator:
+            Text(hint)
+        case .special(let source):
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 3) {
                     Text("남은 \(source.remaining(at: store.now))회")
                     if let until = source.cooldownUntil, until > store.now {
                         let seconds = Int(ceil(until.timeIntervalSince(store.now)))
-                        Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
-                            .monospacedDigit()
+                        Text(String(format: "%02d:%02d", seconds / 60, seconds % 60)).monospacedDigit()
                     }
                 }
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(Theme.panelEdge)
                 if let offer {
                     HStack(spacing: 3) {
                         Text("건너뛰기")
@@ -620,25 +690,16 @@ private struct InfoBar: View {
                             .clipShape(Circle()).accessibilityLabel("다크 매터")
                         Text("\(offer.cost)")
                     }
-                    .font(.caption.bold())
-                }
-            default:
-                HStack(spacing: 4) {
-                    BiboPortrait().frame(width: 28, height: 28)
-                    let message = guidance
-                    Text(textSize.isAccessibilitySize ? message.compact : message.text)
-                        .font(.caption.bold())
-                        .accessibilityLabel(message.text)
+                    .foregroundStyle(Theme.boardFrame)
                 }
             }
+        default:
+            let message = guidance
+            let isDefault = message.text == "번개 표시 생성기를 눌러 봐!"
+            let text = isDefault ? Self.defaultGuide : message.text
+            Text(textSize.isAccessibilitySize ? (isDefault ? text : message.compact) : text)
+                .accessibilityLabel(text)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(Theme.boardFrame)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .background(LinearGradient(colors: [.white, Color(red: 0.77, green: 0.81, blue: 0.99)], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
