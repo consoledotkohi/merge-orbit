@@ -116,6 +116,13 @@ public struct StationProgress: Codable, Equatable, Sendable {
     public static let expressWindow: TimeInterval = 15 * 60
 
     public private(set) var orders: [SupplyOrder] = []
+    // 첫 슬롯의 쉬운 주문과 세 번째 슬롯의 일일 주문 규칙은 유지하고, 표시 순서만 저장한다.
+    private var displaySlots: [Int]?
+    public var displayOrders: [SupplyOrder] {
+        guard let slots = displaySlots, slots.count == orders.count,
+              Set(slots) == Set(orders.indices) else { return orders }
+        return slots.map { orders[$0] }
+    }
     public private(set) var credits = 0
     public private(set) var cores = 0
     public private(set) var darkMatter = 0
@@ -224,6 +231,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         if orders.indices.contains(slot) {
             orders[slot] = order
         } else {
+            displaySlots?.append(slot)
             orders.append(order)
         }
     }
@@ -309,6 +317,10 @@ public struct StationProgress: Codable, Equatable, Sendable {
         cores += reward.cores
         darkMatter += earnedMatter
         issue(slot: slot, board: board, chapter: chapter, now: now)
+        var slots = displaySlots ?? Array(orders.indices)
+        slots.removeAll { $0 == slot }
+        slots.append(slot)
+        displaySlots = slots
         return delivery
     }
 }

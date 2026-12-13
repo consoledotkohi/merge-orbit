@@ -56,6 +56,41 @@ private func unlockedGame() throws -> MergeGame {
 }
 
 struct OrderTests {
+    @Test(arguments: [0, 1, 2])
+    func deliveredCardLeavesQueueAndNewCardJoinsTail(index: Int) throws {
+        var game = stockedGame()
+        for _ in 0..<5 {
+            var expected = game.station.displayOrders
+            let order = expected.remove(at: index)
+            let delivery = game.deliver(orderID: order.id, now: start)
+            try #require(delivery != nil)
+            let shown = game.station.displayOrders
+            #expect(Array(shown.dropLast()) == expected)
+            #expect(shown.last?.id == game.station.orders.map(\.id).max())
+            #expect(game.deliver(orderID: order.id, now: start) == nil)
+            let data = try JSONEncoder().encode(game)
+            game = try JSONDecoder().decode(MergeGame.self, from: data)
+            #expect(game.station.displayOrders == shown)
+            #expect(game.station.orders[0].item.level == 2)
+        }
+    }
+
+    @Test func replacementAndDailyRefreshKeepDisplayPositions() throws {
+        var game = try unlockedGame()
+        let first = game.station.displayOrders[0]
+        #expect(game.deliver(orderID: first.id, now: start) != nil)
+        let shown = game.station.displayOrders
+        #expect(shown[1].isDaily)
+        #expect(game.replaceOrder(id: shown[0].id, now: shown[0].freeReplacementAt) == true)
+        #expect(game.station.displayOrders.dropFirst() == shown.dropFirst())
+        let beforeReset = game.station.displayOrders
+        game.refreshDay(now: game.station.nextReset)
+        #expect(game.station.displayOrders[1].isDaily)
+        #expect(game.station.displayOrders[1].id != beforeReset[1].id)
+        #expect(game.station.displayOrders[0] == beforeReset[0])
+        #expect(game.station.displayOrders[2] == beforeReset[2])
+    }
+
     @Test func deliveryCapsuleIssuedOnlyOnce() throws {
         var game = stockedGame()
         var rng = FixedRandom(value: 0)
