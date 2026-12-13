@@ -47,7 +47,7 @@ private func finish(_ id: Int, in game: inout MergeGame) throws {
     }
 }
 
-private func unlockedGame() throws -> MergeGame {
+func unlockedGame() throws -> MergeGame {
     var game = try funded(stockedGame(lateItems: true), cores: 1000)
     try finish(11, in: &game)
     try finish(12, in: &game)

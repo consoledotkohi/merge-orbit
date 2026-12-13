@@ -131,10 +131,17 @@ struct SpecialGeneratorTests {
         var rng = FixedRandom(value: UInt64.max / 5 * 3)
         let time = now + 98 * Energy.regenInterval
         let result = game.openSpecial(at: origin, now: time, using: &rng)
-        #expect(result == .reward(.energy(2)))
-        #expect(game.energy.isFull)
-        #expect(game.openSpecial(at: origin, now: time, using: &rng) == .reward(.credits(10)))
-        #expect(game.station.credits == 10)
+        // 자연 회복 98에 캡슐 +5를 더하면 100을 넘어 그대로 쌓인다
+        #expect(result == .reward(.energy(5)))
+        #expect(game.energy.current == 103)
+        // 999 근처에서는 남은 만큼만 주고, 999면 크레딧으로 바꾼다
+        var nearCapacity = MergeGame(board: game.board, energy: Energy(current: 997, now: time))
+        var capacityRng = FixedRandom(value: UInt64.max / 5 * 3)
+        #expect(nearCapacity.openSpecial(at: origin, now: time, using: &capacityRng) == .reward(.energy(2)))
+        #expect(nearCapacity.energy.current == Energy.capacity)
+        #expect(nearCapacity.openSpecial(at: origin, now: time, using: &capacityRng) == .reward(.credits(10)))
+        #expect(nearCapacity.station.credits == 10)
+        #expect(nearCapacity.energy.current == Energy.capacity)
         rng = FixedRandom(value: UInt64.max / 5 * 4)
         #expect(game.openSpecial(at: origin, now: time, using: &rng) == .reward(.cores(1)))
         #expect(game.station.cores == 1)

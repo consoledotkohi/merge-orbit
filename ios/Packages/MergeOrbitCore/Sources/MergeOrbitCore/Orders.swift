@@ -128,12 +128,30 @@ public struct StationProgress: Codable, Equatable, Sendable {
     public private(set) var darkMatter = 0
     public private(set) var experience = 0
     public private(set) var dailyCompleted = 0
+    // 이전 저장과 호환되도록 횟수는 모두 옵셔널로 둔다 (없으면 0회 사용)
     private var paidEnergyRefills: Int?
-    public static let energyRefillCost = 20
-    public static let dailyEnergyRefillLimit = 2
-    public var energyRefillsRemaining: Int {
-        max(0, Self.dailyEnergyRefillLimit - (paidEnergyRefills ?? 0))
+    private var adEnergyRefills: Int?
+    private var supplyEnergyRefills: Int?
+    /** 이미 지급한 광고 보상 토큰 (최근 몇 개만) */
+    private var claimedAdRewards: [String]?
+    /** nil이면 자정 갱신을 쓰던 이전 저장 */
+    private var resetSchedule: Int?
+    public static let energyRefillCost = EnergyRefillSource.darkMatter.darkMatterCost
+    public static let dailyEnergyRefillLimit = EnergyRefillSource.darkMatter.dailyLimit
+    /** 충전 횟수와 일일 주문을 갱신하는 기기 현지 시각 */
+    public static let resetHour = 5
+    private static let currentResetSchedule = 1
+    private static let claimedAdRewardMemory = 16
+    public var energyRefillsRemaining: Int { energyRefillsRemaining(.darkMatter) }
+    public func energyRefillsRemaining(_ source: EnergyRefillSource) -> Int {
+        let used: Int? = switch source {
+        case .darkMatter: paidEnergyRefills
+        case .ad: adEnergyRefills
+        case .supply: supplyEnergyRefills
+        }
+        return max(0, source.dailyLimit - (used ?? 0))
     }
+    func hasClaimedAdReward(_ token: String) -> Bool { claimedAdRewards?.contains(token) == true }
     public private(set) var nextReset: Date
     public private(set) var deliveries = 0
     private var nextID = 0
@@ -143,14 +161,31 @@ public struct StationProgress: Codable, Equatable, Sendable {
     public var experiencePerLevel: Int { Int((50 * pow(Double(level), 1.3)).rounded(.up)) }
 
     init(board: Board, chapter: Int, now: Date) {
-        nextReset = Self.nextMidnight(after: now)
+        nextReset = Self.nextReset(after: now)
+        resetSchedule = Self.currentResetSchedule
         for slot in 0..<3 {
             issue(slot: slot, board: board, chapter: chapter, now: now)
         }
     }
 
-    private static func nextMidnight(after date: Date) -> Date {
-        Calendar.current.dateInterval(of: .day, for: date)!.end
+    /** date보다 뒤에 오는 첫 기기 현지 05:00 */
+    public static func nextReset(after date: Date, calendar: Calendar = .current) -> Date {
+        let today = calendar.date(bySettingHour: resetHour, minute: 0, second: 0, of: date)
+            ?? calendar.startOfDay(for: date).addingTimeInterval(TimeInterval(resetHour) * 3600)
+        if today > date { return today }
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: date)) ?? date.addingTimeInterval(86_400)
+        return calendar.date(bySettingHour: resetHour, minute: 0, second: 0, of: tomorrow)
+            ?? tomorrow.addingTimeInterval(TimeInterval(resetHour) * 3600)
+    }
+
+    /// 자정 갱신을 쓰던 저장은 다음 갱신을 그 자정 뒤 05:00로 옮긴다.
+    /// 00시에 이미 갱신했다고 보고 05시에 한 번 더 주지 않는다.
+    mutating func migrateResetSchedule() {
+        guard resetSchedule == nil else { return }
+        let calendar = Calendar.current
+        nextReset = calendar.date(bySettingHour: Self.resetHour, minute: 0, second: 0, of: nextReset)
+            ?? nextReset.addingTimeInterval(TimeInterval(Self.resetHour) * 3600)
+        resetSchedule = Self.currentResetSchedule
     }
 
     private func orderLevels(chapter: Int) -> ClosedRange<Int> {
@@ -242,13 +277,20 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
     }
 
+    /** 05시가 지났으면 일일 횟수를 갱신하고 true */
+    @discardableResult
+    mutating func resetDailyCountersIfNeeded(now: Date) -> Bool {
+        guard now >= nextReset else { return false }
+        nextReset = Self.nextReset(after: now)
+        dailyCompleted = 0
+        paidEnergyRefills = nil
+        adEnergyRefills = nil
+        supplyEnergyRefills = nil
+        return true
+    }
+
     mutating func refreshOrders(board: Board, chapter: Int, now: Date) {
-        let newDay = now >= nextReset
-        if newDay {
-            nextReset = Self.nextMidnight(after: now)
-            dailyCompleted = 0
-            paidEnergyRefills = nil
-        }
+        let newDay = resetDailyCountersIfNeeded(now: now)
         let count = projects.completed(Building.plaza) ? 5 : projects.completed(Building.garden) ? 4 : 3
         while orders.count < count {
             issue(slot: orders.count, board: board, chapter: chapter, now: now)
@@ -263,12 +305,22 @@ public struct StationProgress: Codable, Equatable, Sendable {
         darkMatter += 30
     }
 
-    mutating func payForEnergyRefill(maxCost: Int) -> Bool {
-        guard energyRefillsRemaining > 0, Self.energyRefillCost <= maxCost,
-              darkMatter >= Self.energyRefillCost else { return false }
-        darkMatter -= Self.energyRefillCost
-        paidEnergyRefills = (paidEnergyRefills ?? 0) + 1
-        return true
+    /** 검증을 마친 충전의 비용과 횟수만 기록한다 */
+    mutating func recordEnergyRefill(_ source: EnergyRefillSource, adToken: String? = nil) {
+        switch source {
+        case .darkMatter:
+            darkMatter -= source.darkMatterCost
+            paidEnergyRefills = (paidEnergyRefills ?? 0) + 1
+        case .ad:
+            adEnergyRefills = (adEnergyRefills ?? 0) + 1
+        case .supply:
+            supplyEnergyRefills = (supplyEnergyRefills ?? 0) + 1
+        }
+        if let adToken {
+            var claimed = claimedAdRewards ?? []
+            claimed.append(adToken)
+            claimedAdRewards = Array(claimed.suffix(Self.claimedAdRewardMemory))
+        }
     }
 
     mutating func build(_ building: Building) -> Bool {

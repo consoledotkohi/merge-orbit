@@ -160,18 +160,95 @@ public struct MergeGame: Codable, Sendable {
         energy.regenerate(now: now)
     }
 
+    // MARK: O1 에너지 충전
+
+    /** 지금 상태 그대로 다크 매터 충전이 가능한지 (이전 API 호환) */
     public var canRefillEnergy: Bool {
-        !energy.isFull && station.energyRefillsRemaining > 0
-            && station.darkMatter >= StationProgress.energyRefillCost
+        refillBlock(.darkMatter, adsAvailable: false, supplyVerified: false) == nil
     }
 
-    public mutating func refillEnergy(now: Date, maxCost: Int) -> Bool {
-        // 확인 창이 열린 사이 자연 회복으로 가득 차거나 날짜가 바뀔 수 있다.
+    /** now 시점의 회복과 05시 갱신을 반영했다고 보고 수단별 상태를 계산한다. 상태는 바꾸지 않는다 */
+    public func energyRefillStatus(
+        _ source: EnergyRefillSource, now: Date, adsAvailable: Bool, supplyVerified: Bool
+    ) -> EnergyRefillStatus {
+        var preview = self
+        preview.energy.regenerate(now: now)
+        preview.station.resetDailyCountersIfNeeded(now: now)
+        return EnergyRefillStatus(
+            source: source,
+            amount: source.amount,
+            cost: source.darkMatterCost,
+            remaining: preview.station.energyRefillsRemaining(source),
+            block: preview.refillBlock(source, adsAvailable: adsAvailable, supplyVerified: supplyVerified)
+        )
+    }
+
+    private func refillBlock(_ source: EnergyRefillSource, adsAvailable: Bool, supplyVerified: Bool) -> EnergyRefillBlock? {
+        if source == .ad && !adsAvailable { return .adUnavailable }
+        if source == .supply && !supplyVerified { return .notEligible }
+        if station.energyRefillsRemaining(source) <= 0 { return .limitReached }
+        if !source.allowedEnergy.contains(energy.current) { return .energyTooHigh }
+        if station.darkMatter < source.darkMatterCost { return .notEnoughDarkMatter }
+        return nil
+    }
+
+    /// 지급 직전에 자연 회복과 날짜 변경을 반영해 다시 검증한다. 실패하면 재화와 횟수를 그대로 둔다.
+    public mutating func refillEnergy(
+        _ source: EnergyRefillSource, now: Date, authorization: EnergyRefillAuthorization
+    ) -> Result<EnergyRefillResult, EnergyRefillBlock> {
         refreshDay(now: now)
         energy.regenerate(now: now)
-        guard !energy.isFull, station.payForEnergyRefill(maxCost: maxCost) else { return false }
-        energy.refill(now: now)
-        return true
+        var adToken: String?
+        switch (source, authorization) {
+        case (.darkMatter, .darkMatter(let maxCost)):
+            if let block = refillBlock(source, adsAvailable: false, supplyVerified: false) { return .failure(block) }
+            guard source.darkMatterCost <= maxCost else { return .failure(.costChanged) }
+        case (.ad, .adReward(let token)):
+            guard !token.isEmpty else { return .failure(.adUnavailable) }
+            guard !station.hasClaimedAdReward(token) else { return .failure(.duplicateReward) }
+            if let block = refillBlock(source, adsAvailable: true, supplyVerified: false) { return .failure(block) }
+            adToken = token
+        case (.supply, .supply(let verified)):
+            if let block = refillBlock(source, adsAvailable: false, supplyVerified: verified) { return .failure(block) }
+        case (.ad, _):
+            return .failure(.adUnavailable)
+        case (.supply, _):
+            return .failure(.notEligible)
+        case (.darkMatter, _):
+            return .failure(.costChanged)
+        }
+        let before = energy.current
+        guard energy.grantExactly(source.amount, now: now) else { return .failure(.energyTooHigh) }
+        station.recordEnergyRefill(source, adToken: adToken)
+        return .success(EnergyRefillResult(
+            source: source,
+            amount: source.amount,
+            energyBefore: before,
+            energyAfter: energy.current,
+            darkMatterSpent: source.darkMatterCost,
+            remaining: station.energyRefillsRemaining(source)
+        ))
+    }
+
+    /** 광고 SDK 결과를 받아 지급한다. 취소나 미확인이면 아무것도 바꾸지 않는다 */
+    public mutating func claimAdRefill(_ outcome: AdRewardOutcome, now: Date) -> Result<EnergyRefillResult, EnergyRefillBlock> {
+        switch outcome {
+        case .rewarded(let token): refillEnergy(.ad, now: now, authorization: .adReward(token: token))
+        case .cancelled: .failure(.cancelled)
+        case .unavailable: .failure(.adUnavailable)
+        }
+    }
+
+    /** 앱 재개: 자리를 비운 동안의 회복(100까지)과 05시 갱신을 반영한다 */
+    public mutating func resume(now: Date) {
+        energy.regenerate(now: now)
+        refreshDay(now: now)
+    }
+
+    /** 이전 API 호환: 다크 매터 +100 충전 */
+    public mutating func refillEnergy(now: Date, maxCost: Int) -> Bool {
+        if case .success = refillEnergy(.darkMatter, now: now, authorization: .darkMatter(maxCost: maxCost)) { return true }
+        return false
     }
 
     // MARK: 보관함
@@ -256,6 +333,8 @@ extension MergeGame {
         // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
             ?? StationProgress(board: board, chapter: chapter, now: .now)
+        // 자정 갱신을 쓰던 저장은 00시 갱신을 마친 것으로 보고 다음 갱신을 05시로 옮긴다
+        station.migrateResetSchedule()
         // 특수 생성기 도입 전에 창고를 완성한 저장에는 현재 단계의 상자만 보충한다.
         if station.projects.completed(13) {
             let level = station.projects.completed(56) ? 3 : station.projects.completed(36) ? 2 : 1
@@ -390,7 +469,8 @@ extension MergeGame {
             } else {
                 switch Int.random(in: 0..<100, using: &rng) {
                 case 0..<50: reward = .credits(10 * source.level)
-                case 50..<75: reward = energy.isFull ? .credits(10 * source.level) : .energy(min(5, Energy.maximum - energy.current))
+                // 에너지 +5는 999까지만 쌓고 초과분은 버린다. 이미 999면 크레딧으로 바꾼다
+                case 50..<75: reward = energy.isAtCapacity ? .credits(10 * source.level) : .energy(min(5, Energy.capacity - energy.current))
                 case 75..<98: reward = .cores(source.level)
                 default: reward = .darkMatter(1)
                 }

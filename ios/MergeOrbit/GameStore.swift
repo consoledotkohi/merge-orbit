@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import MergeOrbitCore
 
 /** 보드 위의 말 하나. 칸이 아니라 말에 id를 붙여서 이동, 자리 바꾸기, 정리가 미끄러지듯 움직이게 한다 */
@@ -81,21 +82,39 @@ final class GameStore {
     private var toastTask: Task<Void, Never>?
     private var bannerTask: Task<Void, Never>?
     private let saveURL: URL
+    /** 실광고·결제 연동 전까지 본앱은 미연동 기본값을 쓰고, 테스트에서만 주입한다 */
+    private let adRewards: any AdRewardProviding
+    private let supplyEligibility: any SupplyEligibilityProviding
+    /** 광고 시청을 기다리는 충전 수단. 대기 중에는 같은 요청을 다시 받지 않는다 */
+    private(set) var pendingEnergyRefill: EnergyRefillSource?
+    private var pendingRefillID: UUID?
 
-    init(now: Date = .now, saveURL: URL = GameStore.defaultSaveURL) {
+    init(
+        now: Date = .now,
+        saveURL: URL = GameStore.defaultSaveURL,
+        adRewards: any AdRewardProviding = UnavailableAdRewards(),
+        supplyEligibility: any SupplyEligibilityProviding = UnverifiedSupply()
+    ) {
         self.now = now
         self.saveURL = saveURL
+        self.adRewards = adRewards
+        self.supplyEligibility = supplyEligibility
         if let data = try? Data(contentsOf: saveURL),
            let saved = try? JSONDecoder().decode(MergeGame.self, from: data) {
             game = saved
-            game.regenerateEnergy(now: now)
-            game.refreshDay(now: now)
+            game.resume(now: now)
         } else {
             game = .newGame(now: now)
         }
         game.placePendingSpecials()
         for position in BoardLayout.allPositions where game.board[position].isMovable {
             addPiece(at: position, entrance: .none)
+        }
+        // 백그라운드에서 돌아오면 자리를 비운 동안의 회복과 05시 갱신을 바로 반영한다
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resume() }
         }
     }
 
@@ -301,9 +320,67 @@ final class GameStore {
         save()
     }
 
+    // MARK: O1 에너지 충전
+
+    /** 앱 재개: 회복(100까지)과 05시 갱신을 반영한다 */
+    func resume() {
+        now = .now
+        game.resume(now: now)
+        save()
+    }
+
+    /** store.now 기준으로 회복과 05시 갱신을 가정한 수단별 상태. 1초 틱마다 다시 읽으면 된다 */
+    func energyRefillStatus(_ source: EnergyRefillSource) -> EnergyRefillStatus {
+        game.energyRefillStatus(
+            source, now: now,
+            adsAvailable: adRewards.isAvailable,
+            supplyVerified: supplyEligibility.isEligible(now: now)
+        )
+    }
+
+    /// 사용자가 확인한 뒤에만 부른다. quotedCost는 확인창에서 보여 준 다크 매터 가격이다.
+    /// 지급 직전에 회복과 날짜 변경을 다시 반영하고, 실패하면 아무것도 차감하지 않는다.
+    func refillEnergy(_ source: EnergyRefillSource, quotedCost: Int) async -> Result<EnergyRefillResult, EnergyRefillBlock> {
+        guard pendingEnergyRefill == nil else { return .failure(.inProgress) }
+        now = .now
+        if let block = energyRefillStatus(source).block { return .failure(block) }
+        let result: Result<EnergyRefillResult, EnergyRefillBlock>
+        switch source {
+        case .darkMatter:
+            result = game.refillEnergy(.darkMatter, now: now, authorization: .darkMatter(maxCost: quotedCost))
+        case .supply:
+            result = game.refillEnergy(.supply, now: now,
+                                       authorization: .supply(verified: supplyEligibility.isEligible(now: now)))
+        case .ad:
+            let id = UUID()
+            pendingEnergyRefill = .ad
+            pendingRefillID = id
+            let outcome = await adRewards.requestEnergyReward()
+            // 대기 중 취소했으면 늦게 온 보상은 버린다
+            guard pendingRefillID == id else { return .failure(.cancelled) }
+            pendingEnergyRefill = nil
+            pendingRefillID = nil
+            now = .now
+            result = game.claimAdRefill(outcome, now: now)
+        }
+        if case .success = result {
+            energyBumpToken += 1
+            Haptics.drop()
+            save()
+        }
+        return result
+    }
+
+    /** 광고 대기 취소. 진행 중이던 refillEnergy는 .cancelled로 끝난다 */
+    func cancelEnergyRefill() {
+        pendingEnergyRefill = nil
+        pendingRefillID = nil
+    }
+
+    // 이전 화면 API 호환 (다크 매터 수단). O1 화면 전환 후 지워도 된다.
     var energyRefillsRemaining: Int { game.station.energyRefillsRemaining }
     var energyRefillCost: Int { StationProgress.energyRefillCost }
-    var canRefillEnergy: Bool { game.canRefillEnergy }
+    var canRefillEnergy: Bool { energyRefillStatus(.darkMatter).isAvailable }
 
     @discardableResult
     func refillEnergy(maxCost: Int) -> Bool {
@@ -312,8 +389,8 @@ final class GameStore {
         if didRefill {
             energyBumpToken += 1
             Haptics.drop()
+            save()
         }
-        save()
         return didRefill
     }
 
