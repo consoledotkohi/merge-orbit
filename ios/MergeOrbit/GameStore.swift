@@ -317,6 +317,18 @@ final class GameStore {
         return true
     }
 
+    // MARK: 생성기 구매
+
+    func buyGenerator(quoted: GeneratorPurchaseQuote) -> Result<BoardPosition, GeneratorPurchaseFailure> {
+        let result = game.buyGenerator(quoted: quoted)
+        if case .success(let position) = result {
+            addPiece(at: position, entrance: .pop)
+            Haptics.drop()
+            save()
+        }
+        return result
+    }
+
     // MARK: 꾸미기
 
     /// 확인창에서 보여 준 가격으로만 산다. 결제 권유 없이, 모자라면 버튼이 회색이라 여기까지 오지 않는다.

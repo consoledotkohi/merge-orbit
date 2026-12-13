@@ -1,11 +1,14 @@
 import SwiftUI
 import MergeOrbitCore
 
+private let penguinMarketID = 25
+
 /** S2 마을 화면: 행성 이름과 진행도 → 행성 전경(건물, 주민) → 건설 목록 → 머지 버튼 */
 struct VillageScreen: View {
     let store: GameStore
     @State private var showsMap = false
     @State private var showsShop = false
+    @State private var showsPenguinMarket = false
     @State private var notice: BuildNotice?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -40,7 +43,7 @@ struct VillageScreen: View {
                     .accessibilityLabel("상점")
                 }
                 .foregroundStyle(.white)
-                VillageScene(store: store, width: proxy.size.width)
+                VillageScene(store: store, width: proxy.size.width) { showsPenguinMarket = true }
                 buildList(buildings)
             }
             .padding(.horizontal, 6)
@@ -74,6 +77,7 @@ struct VillageScreen: View {
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.affinityNotice)
         .fullScreenCover(isPresented: $showsMap) { WarpMap(chapter: game.chapter) }
         .fullScreenCover(isPresented: $showsShop) { ShopScreen(store: store, tab: .cosmetic) }
+        .sheet(isPresented: $showsPenguinMarket) { PenguinMarketSheet(store: store) }
         .fullScreenCover(item: Binding(get: { store.cutscene }, set: { store.cutscene = $0 })) { scene in
             CutscenePlayer(scene: scene) { store.cutscene = nil }
         }
@@ -96,6 +100,21 @@ struct VillageScreen: View {
             .foregroundStyle(.white)
             ScrollView {
                 VStack(spacing: 6) {
+                    if store.game.chapter > 2 {
+                        Button { showsPenguinMarket = true } label: {
+                            HStack {
+                                Label("펭귄 마켓", systemImage: "building.2")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                            }
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .lightCard(radius: 12)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("펭귄 마켓 상세")
+                    }
                     ForEach(ordered) { row($0) }
                 }
                 .padding(.bottom, 84)
@@ -130,11 +149,19 @@ struct VillageScreen: View {
             .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 10))
             .saturation(building.isUnlocked ? 1 : 0).opacity(building.isUnlocked ? 1 : 0.5)
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(building.name).font(.system(size: 15, weight: .heavy, design: .rounded))
-                Text(subtitle(building)).font(.caption2.bold()).foregroundStyle(Palette.cardEdge).lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                ProgressView(value: Double(building.stage), total: Double(building.maxStage)).tint(Theme.credit)
+            if building.id == penguinMarketID {
+                Button { showsPenguinMarket = true } label: {
+                    HStack(spacing: 6) {
+                        summary(building)
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("펭귄 마켓 상세")
+            } else {
+                summary(building)
             }
             Spacer(minLength: 4)
             if let cost = building.cost, building.isUnlocked {
@@ -162,6 +189,15 @@ struct VillageScreen: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func summary(_ building: Building) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(building.name).font(.system(size: 15, weight: .heavy, design: .rounded))
+            Text(subtitle(building)).font(.caption2.bold()).foregroundStyle(Palette.cardEdge).lineLimit(1)
+                .minimumScaleFactor(0.8)
+            ProgressView(value: Double(building.stage), total: Double(building.maxStage)).tint(Theme.credit)
+        }
+    }
+
     private func subtitle(_ building: Building) -> String {
         let unlock = VillageSite.unlock(for: building.name)
         if building.isComplete { return "완성 · \(unlock)" }
@@ -177,11 +213,145 @@ struct VillageScreen: View {
     }
 }
 
+private struct PenguinMarketSheet: View {
+    let store: GameStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmation: GeneratorPurchaseQuote?
+    @State private var notice: String?
+
+    private var market: Building? { store.game.buildings.first { $0.id == penguinMarketID } }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if store.game.generatorPurchaseQuote(for: .miner) != .failure(.marketLocked) {
+                        HStack {
+                            Image("village-ch2-penguin-market-3")
+                                .resizable().scaledToFit()
+                                .frame(width: 86, height: 70)
+                                .accessibilityHidden(true)
+                            Spacer()
+                            BalanceChip(currency: .credits, value: store.game.station.credits)
+                        }
+                        Text("생성기를 하나 더 사서 같은 레벨끼리 합치면 강화돼요.")
+                            .font(.subheadline)
+                        if let notice { Text(notice).font(.subheadline.bold()) }
+                        let chains = store.game.board.generatorChains
+                        ForEach(ItemChain.allCases.filter { chains.contains($0) }, id: \.self) { chain in
+                            offer(for: chain)
+                        }
+                    } else {
+                        Label("펭귄 마켓을 완공하면 생성기를 살 수 있어요", systemImage: "lock.fill")
+                            .font(.headline)
+                        if let market {
+                            Text("건설 \(market.stage)/\(market.maxStage)단계").font(.subheadline)
+                        }
+                    }
+                }
+                .frame(maxWidth: 520, alignment: .leading)
+                .padding()
+                .frame(maxWidth: .infinity)
+            }
+            .background(StarField().ignoresSafeArea())
+            .foregroundStyle(.white)
+            .navigationTitle("펭귄 마켓")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } }
+            }
+            .alert("추가 생성기 구매", isPresented: Binding(
+                get: { confirmation != nil },
+                set: { if !$0 { confirmation = nil } }
+            ), presenting: confirmation) { quote in
+                Button("구매", role: nil) { purchase(quote) }
+                Button("취소", role: .cancel) {}
+            } message: { quote in
+                Text("\(quote.generator.name) Lv\(quote.generator.level) · 스타 크레딧 \(quote.price.amount.formatted())")
+            }
+        }
+    }
+
+    private func offer(for chain: ItemChain) -> some View {
+        let outcome = store.game.generatorPurchaseQuote(for: chain)
+        let quote = try? outcome.get()
+        let level = quote?.generator.level ?? BoardLayout.allPositions.compactMap { position -> Int? in
+            guard case .generator(let generator) = store.game.board[position], generator.chain == chain else { return nil }
+            return generator.level
+        }.max()
+        // 구매할 수 없는 행에도 기획 가격을 표시한다. 실제 구매에는 코어 견적만 사용한다.
+        let previewPrices = [1: 800, 2: 2_000, 3: 5_000, 4: 12_000]
+        let price = quote?.price.amount ?? level.flatMap { previewPrices[$0] }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                ItemArt(name: "base-\(chain.rawValue)")
+                    .frame(width: 72, height: 72)
+                    .background(chain.tint.opacity(0.19), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(chain.generatorName).font(.headline)
+                    if let level {
+                        if price != nil {
+                            Text("현재 Lv\(level) → 합치면 Lv\(level + 1)")
+                                .font(.subheadline.weight(.semibold))
+                        } else {
+                            Text("현재 Lv\(level)").font(.subheadline)
+                        }
+                    }
+                    if case .failure(let failure) = outcome {
+                        Text(message(for: failure)).font(.footnote.weight(.medium))
+                    }
+                }
+            }
+            if let price {
+                Button { confirmation = quote } label: {
+                    HStack(spacing: 6) {
+                        Text("구매")
+                        CurrencyIcon(currency: .credits, size: 20).accessibilityHidden(true)
+                        Text(price.formatted()).monospacedDigit()
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(ChunkyButtonStyle(tone: quote == nil ? .grey : .green, height: 44))
+                .disabled(quote == nil)
+                .accessibilityLabel("\(chain.generatorName) 구매, 스타 크레딧 \(price.formatted())")
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func purchase(_ quote: GeneratorPurchaseQuote) {
+        confirmation = nil
+        switch store.buyGenerator(quoted: quote) {
+        case .success:
+            notice = "\(quote.generator.name) 구매 완료"
+        case .failure(let failure):
+            notice = message(for: failure)
+        }
+    }
+
+    private func message(for failure: GeneratorPurchaseFailure) -> String {
+        switch failure {
+        case .marketLocked: "펭귄 마켓을 완공해야 해요"
+        case .chainNotOwned: "이 생성기를 먼저 해금해야 해요"
+        case .observatoryLocked: "5장 폭풍 관측소를 완공해야 해요"
+        case .maximumLevel: "최고 레벨이에요"
+        case .mergePartnerAlreadyOwned: "보드에 합칠 짝이 있어요"
+        case .boardFull: "보드에 빈칸이 필요해요"
+        case .insufficientCredits: "스타 크레딧이 부족해요"
+        case .quoteChanged: "견적이 바뀌었어요. 가격을 다시 확인해요"
+        }
+    }
+}
+
 // MARK: - 행성 전경과 주민
 
 private struct VillageScene: View {
     let store: GameStore
     let width: CGFloat
+    let openPenguinMarket: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -192,11 +362,20 @@ private struct VillageScene: View {
             ForEach(store.game.buildings.sorted { slot($0).y < slot($1).y }) { building in
                 if let site = VillageSite.site(for: building.name) {
                     let spot = site.slot
-                    Image("village-ch\(chapter)-\(site.key)-\(building.stage)").resizable()
+                    let art = Image("village-ch\(chapter)-\(site.key)-\(building.stage)").resizable()
                         .frame(width: spot.size * scale, height: spot.size * scale)
                         .opacity(building.isUnlocked || building.stage > 0 ? 1 : 0.55)
-                        .position(x: spot.x * scale, y: (spot.y - spot.size * 96 / 120 + spot.size / 2) * scale)
                         .accessibilityLabel("\(building.name) \(building.stage)단계")
+                    Group {
+                        if building.id == penguinMarketID {
+                            Button(action: openPenguinMarket) { art }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("펭귄 마켓 건물")
+                        } else {
+                            art
+                        }
+                    }
+                    .position(x: spot.x * scale, y: (spot.y - spot.size * 96 / 120 + spot.size / 2) * scale)
                 }
             }
             Decorations(items: store.game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale)
