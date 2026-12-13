@@ -397,7 +397,8 @@ extension MergeGame {
     /// 유료 교체는 사용자가 확인한 상한을 전달한 경우에만 허용한다.
     public mutating func replaceOrder(id: Int, now: Date, maxCost: Int = 0) -> Bool {
         refreshDay(now: now)
-        return station.replace(id: id, board: board, chapter: chapter, now: now, maxCost: maxCost)
+        return station.replace(id: id, board: board, storageFull: storage.count >= storageCapacity,
+                               chapter: chapter, now: now, maxCost: maxCost)
     }
 }
 

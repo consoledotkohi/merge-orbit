@@ -252,7 +252,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
     }
 
     /// 첫 칸은 현재 챕터의 가장 쉬운 단계다. 새 주문은 이미 만든 물건을 우선한다.
-    private mutating func issue(slot: Int, board: Board, chapter: Int, now: Date) {
+    private mutating func issue(slot: Int, board: Board, chapter: Int, now: Date,
+                                freeWithFullStorage: Bool = false) {
         let orderLevels = orderLevels(chapter: chapter)
         let lowest = orderLevels.lowerBound
         let levels = slot == 0 ? lowest...lowest : (lowest + 1)...orderLevels.upperBound
@@ -275,10 +276,14 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let express = slot == 1 && projects.completed(Building.merchantGuild)
         var requested = [item] + requirements(first: item, slot: slot, board: board, chapter: chapter,
                                               chains: chains, express: express)
-        if board.isStuck, !SupplyOrder.canFill(requested, on: board),
-           !orders.indices.contains(where: { $0 != slot && orders[$0].isReady(on: board) }),
-           let onBoard = stuckRequirements(count: requested.count, board: board, levels: orderLevels) {
-            requested = onBoard
+        if board.isStuck {
+            if freeWithFullStorage {
+                if let item = rescueItem(on: board, levels: orderLevels) { requested = [item] }
+            } else if !SupplyOrder.canFill(requested, on: board),
+                      !orders.indices.contains(where: { $0 != slot && orders[$0].isReady(on: board) }),
+                      let onBoard = stuckRequirements(count: requested.count, board: board, levels: orderLevels) {
+                requested = onBoard
+            }
         }
         nextID += 1
         let order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
@@ -292,6 +297,19 @@ public struct StationProgress: Codable, Equatable, Sendable {
             displaySlots?.append(slot)
             orders.append(order)
         }
+    }
+
+    /// 보드와 창고가 모두 찼어도 기존 납품이나 캡슐 소진으로 자리를 낼 수 있으면 일반 주문을 유지한다.
+    private func rescueItem(on board: Board, levels: ClosedRange<Int>) -> Item? {
+        guard !orders.contains(where: { $0.isReady(on: board) }) else { return nil }
+        var candidates: [Item] = []
+        for position in BoardLayout.allPositions {
+            let cell = board[position]
+            if case .special(let source) = cell, source.kind == .capsule { return nil }
+            if case .item(let item) = cell, item.chain != .relic { candidates.append(item) }
+        }
+        let preferred = candidates.filter { levels.contains($0.level) }
+        return (preferred.isEmpty ? candidates : preferred).min { $0.level < $1.level }
     }
 
     /// 막힌 보드(빈칸도 합칠 짝도 없음)에서는 지금 보드에 있는 물건만으로 주문을 만든다.
@@ -391,11 +409,11 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return true
     }
 
-    mutating func replace(id: Int, board: Board, chapter: Int, now: Date, maxCost: Int) -> Bool {
+    mutating func replace(id: Int, board: Board, storageFull: Bool, chapter: Int, now: Date, maxCost: Int) -> Bool {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return false }
         let price = orders[slot].replacementCost(at: now)
         guard price <= maxCost, spendCredits(price) else { return false }
-        issue(slot: slot, board: board, chapter: chapter, now: now)
+        issue(slot: slot, board: board, chapter: chapter, now: now, freeWithFullStorage: price == 0 && storageFull)
         return true
     }
 

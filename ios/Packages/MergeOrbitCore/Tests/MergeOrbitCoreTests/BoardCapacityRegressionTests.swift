@@ -197,7 +197,8 @@ struct BoardCapacityRegressionTests {
         #expect(play.game.pendingSpecials.isEmpty)
     }
 
-    @Test func freeReplacementFindsTheOnlyDeliverableItemWithoutAMerge() throws {
+    @Test(arguments: [1, 2])
+    func freeExitAfterMaxTierStockpiling(lastLevel: Int) throws {
         var play = CapacityPlay()
         try play.buildStage(13)
         try play.buildStage(13)
@@ -230,10 +231,11 @@ struct BoardCapacityRegressionTests {
             play.game.board[$0] == .generator(Generator(chain: other))
         })
         play.now += 2 * Energy.regenInterval
-        var bonus = FixedRandom(value: 0)
+        // 마지막 한 칸에 2단계가 나오면 정상 범위다. 1단계면 보드에 2~4단계가 전혀 없다.
+        var bonus = FixedRandom(value: lastLevel == 2 ? 0 : .max)
         let last = play.game.tapGenerator(at: generator, now: play.now, using: &bonus)
         guard case .produced(let item, let position) = last else { throw CapacityPlay.PlayError.production }
-        try #require(item.level == 2)
+        try #require(item.level == lastLevel)
         play.now += StationProgress.freeWait
         try play.reload()
         let full = play.game
@@ -241,24 +243,85 @@ struct BoardCapacityRegressionTests {
         try #require(full.board.count(of: Item(chain: .miner, level: 8)) == 34)
         try #require(!full.canExpandStorage)
         try #require(!full.station.orders.contains { $0.isReady(on: full.board) })
-        var seen = Set<Cell>()
-        for p in BoardLayout.allPositions {
-            let cell = full.board[p]
-            if !seen.insert(cell).inserted { try #require(MergeGame.merge(cell, cell) == nil) }
-        }
+        try #require(full.board.isStuck)
 
         let replaced = play.game.replaceOrder(id: easy.id, now: play.now)
         try #require(replaced)
+        try play.reload()
+        #expect(play.game.board == full.board)
+        #expect(play.game.storage == full.storage)
         #expect(play.game.station.credits == full.station.credits)
+        #expect(play.game.station.cores == full.station.cores)
         #expect(play.game.station.darkMatter == full.station.darkMatter)
-        let replacement = try #require(play.game.station.orders.first { $0.isReady(on: full.board) })
+        let replacement = try #require(play.game.station.orders.first)
+        try #require(replacement.id != easy.id)
+        try #require(replacement.items.count == 1 && replacement.item.level == lastLevel)
+        #expect(replacement.freeReplacementAt == play.now + StationProgress.freeWait)
+        let freed = try #require(replacement.positions(on: full.board)?.first)
+        if lastLevel == 2 { #expect(freed == position) }
+        #expect(play.game.replaceOrder(id: easy.id, now: play.now) == false)
+        #expect(play.game.replaceOrder(id: replacement.id, now: play.now) == false)
         let delivery = play.game.deliver(orderID: replacement.id, now: play.now, using: &play.rng)
-        try #require(delivery?.positions == [position])
+        try #require(delivery?.positions == [freed])
         play.game.placePendingSpecials()
+        try play.reload()
+        #expect(play.game.deliver(orderID: replacement.id, now: play.now, using: &play.rng) == nil)
+        #expect(play.game.station.deliveries == full.station.deliveries + 1)
+        let value = 1 << (lastLevel - 1)
+        #expect(play.game.station.credits == full.station.credits + 3 * value)
+        #expect(play.game.station.cores == full.station.cores + 1)
+        #expect(play.game.station.experience == full.station.experience + value)
+        #expect(play.game.station.darkMatter == full.station.darkMatter)
         try #require(play.game.board.emptyCount == 1)
         let retry = play.game.tapGenerator(at: generator, now: play.now, using: &play.rng)
-        #expect(retry == .produced(Item(chain: other, level: 1), at: position))
+        #expect(retry == .produced(Item(chain: other, level: 1), at: freed))
         #expect(play.game.energy.current == full.energy.current - 1)
         #expect(play.game.storage == full.storage)
+    }
+
+    // 6장 주문 선택 규칙만 따로 검사한다. 보드에 유물과 일반 물건이 함께 있는 경우다.
+    @Test func singleItemRescueExcludesRelicsAndRequiresNoOtherExit() throws {
+        let now = Date(timeIntervalSince1970: 1_780_000_000)
+        var board = Board.chapterOneStart()
+        let station = StationProgress(board: board, chapter: 6, now: now)
+        let cells = BoardLayout.allPositions.filter { board[$0] == .empty }
+        for p in cells { board[p] = .item(Item(chain: .miner, level: 8)) }
+        let seed = Item(chain: .hydrofarm, level: 1)
+        board[cells[0]] = .item(seed)
+        board[cells[1]] = .item(Item(chain: .relic, level: 5))
+        board[cells[2]] = .generator(Generator(chain: .relic))
+        board[cells[3]] = .special(SpecialGenerator(kind: .crate, level: 3))
+
+        func replace(_ original: StationProgress, full: Bool = true) throws -> StationProgress {
+            var state = original
+            let order = try #require(state.orders.first)
+            let changed = state.replace(id: order.id, board: board, storageFull: full,
+                                        chapter: 6, now: order.freeReplacementAt, maxCost: 0)
+            try #require(changed)
+            return state
+        }
+
+        let spareStorage = try replace(station, full: false)
+        #expect(spareStorage.orders[0].items.count == 3)
+        var paid = station
+        paid.credit(.credits(50))
+        let charged = paid.replace(id: station.orders[0].id, board: board, storageFull: true,
+                                   chapter: 6, now: now, maxCost: 50)
+        try #require(charged)
+        #expect(paid.credits == 0)
+        #expect(paid.orders[0].items.count == 3)
+
+        let rescued = try replace(station)
+        #expect(rescued.orders[0].items == [seed])
+        let alreadyReady = try replace(rescued)
+        #expect(alreadyReady.orders[0].items.count == 3)
+
+        let inRange = Item(chain: .miner, level: 6)
+        board[cells[4]] = .item(inRange)
+        let preferred = try replace(station)
+        #expect(preferred.orders[0].items == [inRange])
+        board[cells[5]] = .special(SpecialGenerator(kind: .capsule, level: 1))
+        let consumable = try replace(station)
+        #expect(consumable.orders[0].items.count == 3)
     }
 }
