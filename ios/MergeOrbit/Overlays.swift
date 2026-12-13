@@ -187,6 +187,11 @@ struct BuildCompleteOverlay: View {
                     .font(.system(size: 22, weight: .black, design: .rounded))
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .background(Palette.green, in: RoundedRectangle(cornerRadius: 14))
+                if notice.buildingID == 11 && notice.stage == 1 {
+                    Label("비보: 받은 코어로 도킹 게이트에 불을 켰어요.", systemImage: "lightbulb.fill")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(Theme.credit)
+                }
                 if let unlock = notice.unlock {
                     HStack(spacing: 10) {
                         Image(systemName: "lock.open.fill").foregroundStyle(Theme.energy)
@@ -236,6 +241,7 @@ struct CutscenePlayer: View {
     let finish: () -> Void
     @State private var index = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     var body: some View {
         let line = scene.lines[index]
@@ -255,6 +261,12 @@ struct CutscenePlayer: View {
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: advance)
+        .task(id: voiceOverEnabled ? nil : index) {
+            guard !voiceOverEnabled, let interval = scene.autoAdvanceInterval else { return }
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled else { return }
+            advance()
+        }
         .overlay(alignment: .topTrailing) {
             Button(action: finish) {
                 HStack(spacing: 4) {

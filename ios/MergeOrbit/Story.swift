@@ -35,18 +35,17 @@ struct Cutscene: Identifiable, Equatable {
 
     let id: String
     let lines: [Line]
+    var autoAdvanceInterval: Duration? = nil
 
     /** 튜토리얼 0단계: 할머니 편지와 도착 장면 */
     static let intro = Cutscene(id: "intro", lines: [
         Line(image: "cutscene-ch1-01", caption: "조종석에서 편지를 읽는 유리", speaker: .letter,
-             text: "오빗 라인은 아직 살아 있단다. 불을 다시 켜 주렴."),
-        Line(image: "cutscene-ch1-01", caption: "조종석에서 편지를 읽는 유리", speaker: .yuri,
-             text: "할머니가 물려준 정류장이라… 유산 정리만 하고 금방 돌아가야지."),
+             text: "유리야, 오빗 7호를 네게 맡긴다."),
+        Line(image: "cutscene-ch1-02", caption: "불 꺼진 오빗 7호에 도착한 유리", speaker: .yuri,
+             text: "할머니가 물려주신 오빗 7호야. 그런데 정거장 불이 다 꺼졌네."),
         Line(image: "cutscene-ch1-02", caption: "오빗 7호에 도착한 유리와 비보", speaker: .vivo,
-             text: "침입자 확인. …아, 신참 주인님이시군요. 생각보다 작으시네요."),
-        Line(image: "cutscene-ch1-02", caption: "오빗 7호에 도착한 유리와 비보", speaker: .yuri,
-             text: "작다니! 오늘부터 여기 주인은 나야. 잘 부탁해, 비보.")
-    ])
+             text: "신참 주인님, 어서 오세요. 할머님이 여기서 기다리라고 하셨어요.")
+    ], autoAdvanceInterval: .seconds(5))
 
     /** 챕터 마지막 스토리 건물을 완성하면 재생한다 */
     static func chapter(_ number: Int) -> Cutscene? {
@@ -55,9 +54,11 @@ struct Cutscene: Identifiable, Equatable {
         case 1:
             lines = [
                 Line(image: "cutscene-ch1-03", caption: "다락방에서 낡은 항로 지도를 펼친 유리", speaker: .yuri,
-                     text: "다락방에 낡은 항로 지도가 있어! 오빗 라인이 은하 바깥을 한 바퀴 돌고 있네."),
+                     text: "낡은 항로 지도야. 할머니 편지도 있어!"),
+                Line(image: "cutscene-ch1-03", caption: "다락방에서 낡은 항로 지도를 펼친 유리", speaker: .letter,
+                     text: "오빗 라인은 아직 살아 있단다. 불을 다시 켜 주렴."),
                 Line(image: "cutscene-ch1-03", caption: "다락방에서 낡은 항로 지도를 펼친 유리", speaker: .vivo,
-                     text: "할머님이 아끼시던 지도예요. 구기지 마세요. …워프 장치는 제가 손봐 둘게요.")
+                     text: "지도를 따라 프로스티아로 가요. 그곳의 불도 켜야죠.")
             ]
         case 2:
             lines = [

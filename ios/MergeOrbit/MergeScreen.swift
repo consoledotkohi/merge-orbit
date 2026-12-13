@@ -419,11 +419,16 @@ private struct InfoBar: View {
     }
 
     private static let energyHint = "에너지 칸을 눌러 봐!"
+    private static let firstOrderHint = "납품하면 수리용 코어를 받아요."
+
+    private var isBeforeFirstDelivery: Bool {
+        store.game.chapter == 1 && store.game.station.deliveries == 0
+    }
 
     private var hint: String {
         let game = store.game
         if game.station.orders.contains(where: { $0.isReady(on: game.board) }) {
-            return "완료를 눌러 납품해 봐!"
+            return isBeforeFirstDelivery ? Self.firstOrderHint : "완료를 눌러 납품해 봐!"
         }
         var seen = Set<Cell>()
         for piece in store.pieceList {
@@ -435,6 +440,13 @@ private struct InfoBar: View {
             return game.storage.count < game.storageCapacity ? "창고로 물건을 옮겨 봐!" : "보드와 창고가 꽉 찼어."
         }
         if game.energy.current < game.multiplier.energyCost { return Self.energyHint }
+        if isBeforeFirstDelivery && game.discovered.isEmpty {
+            return "할머님 정거장이에요. 채굴기부터!"
+        }
+        if game.chapter == 1, game.station.deliveries > 0,
+           let gate = game.buildings.first(where: { $0.id == 11 && $0.stage == 0 }), let cost = gate.cost {
+            return game.station.cores >= cost ? "마을에서 도킹 게이트에 불을 켜요!" : "코어를 더 모아 게이트에 불을 켜요!"
+        }
         if let selected = store.selected, case .generator = game.board[selected] {
             return "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
         }
@@ -483,7 +495,8 @@ private struct InfoBar: View {
             case .item(let item):
                 Text("\(item.name) · Lv\(item.level)")
                     .font(.system(size: 14, weight: .heavy, design: .rounded))
-                Text(item.merged.map { "합치면 → \($0.name)" } ?? "최고 단계예요!")
+                Text(isBeforeFirstDelivery && store.game.station.orders.contains { $0.isReady(on: store.game.board) }
+                     ? Self.firstOrderHint : (item.merged.map { "합치면 → \($0.name)" } ?? "최고 단계예요!"))
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.panelEdge)
             case .generator(let generator):
