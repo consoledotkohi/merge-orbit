@@ -7,13 +7,38 @@ struct OrderStrip: View {
     let delivered: (Delivery, CGPoint) -> Void
     @State private var replacing: SupplyOrder?
 
+    private var icon: CGFloat { min(54, max(34, height - 56)) }
+
+    private struct Requirement: Identifiable {
+        let item: Item
+        var quantity: Int
+        var id: Item { item }
+        var title: String { quantity == 1 ? item.name : "\(item.name) ×\(quantity)" }
+    }
+
+    private func requirements(_ order: SupplyOrder) -> [Requirement] {
+        var groups: [Requirement] = []
+        for item in order.items {
+            if let index = groups.firstIndex(where: { $0.item == item }) {
+                groups[index].quantity += 1
+            } else {
+                groups.append(Requirement(item: item, quantity: 1))
+            }
+        }
+        return groups
+    }
+
     var body: some View {
         GeometryReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(store.game.station.orders) { order in
-                        card(order)
-                            .frame(width: (proxy.size.width - (store.game.station.orders.count > 3 ? 30 : 12)) / 3)
+                        let groups = requirements(order)
+                        let base = (proxy.size.width - (store.game.station.orders.count > 3 ? 30 : 12)) / 3
+                        let minimum: CGFloat = order.isDaily ? 118 : 94
+                        let content = min(44, icon) + CGFloat(groups.count) * (icon + 6) + 10
+                        card(order, groups: groups)
+                            .frame(width: max(base, content, minimum))
                             .contentShape(Rectangle())
                             .simultaneousGesture(LongPressGesture().onEnded { _ in
                                 replacing = order
@@ -29,7 +54,9 @@ struct OrderStrip: View {
         .sheet(item: $replacing) { order in
             let price = order.replacementCost(at: store.now)
             VStack(spacing: 14) {
-                Text("\(order.guestName) · \(order.item.name)").font(.headline)
+                let summary = requirements(order).map(\.title).joined(separator: ", ")
+                Text("\(order.guestName) · \(summary)").font(.headline)
+                    .multilineTextAlignment(.center).padding(.horizontal)
                 Text("보유 \(store.game.station.credits) 크레딧")
                 if price > 0 {
                     Text("무료 교체까지 \(Int(ceil(order.freeReplacementAt.timeIntervalSince(store.now))))초")
@@ -45,35 +72,65 @@ struct OrderStrip: View {
         }
     }
 
-    private func card(_ order: SupplyOrder) -> some View {
-        let ready = store.game.board.count(of: order.item) > 0
+    private func requirementButton(_ group: Requirement, showCount: Bool) -> some View {
+        let item = group.item
+        let owned = store.game.board.count(of: item)
+        let fulfilled = owned >= group.quantity
+        return Button {
+            guard replacing == nil else { return }
+            if let position = BoardLayout.allPositions.first(where: { store.game.board[$0] == .item(item) }) {
+                store.tap(position)
+            }
+        } label: {
+            ItemArt(name: item.assetName).frame(width: icon, height: icon)
+                .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(alignment: .bottomTrailing) {
+                    if showCount {
+                        Text("\(owned)/\(group.quantity)")
+                            .font(.system(size: 10, weight: .heavy, design: .rounded))
+                            .foregroundStyle(fulfilled ? Theme.energy : Color.white)
+                            .padding(.horizontal, 3).background(.black.opacity(0.85), in: Capsule())
+                    }
+                }
+                .overlay(alignment: showCount ? .topTrailing : .bottomTrailing) {
+                    if fulfilled {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.black, Theme.energy)
+                    }
+                }
+        }
+        .accessibilityLabel(item.name)
+        .accessibilityValue("필요 \(group.quantity)개, 보유 \(owned)개")
+    }
+
+    private func card(_ order: SupplyOrder, groups: [Requirement]) -> some View {
+        let now = store.now
+        let reward = order.reward(at: now)
+        let ready = order.isReady(on: store.game.board)
         let edge = ready ? Theme.energy : order.isDaily ? Theme.credit : Theme.panelEdge
-        let icon = min(54, max(34, height - 56))
+        let daily = order.isDaily ? "일일 " : ""
+        let title = groups.count == 1 ? groups[0].title : order.isMixed ? "혼합 주문" : "묶음 주문"
+        let status: String
+        if order.isExpress(at: now), let until = order.expressUntil {
+            let seconds = Int(ceil(until.timeIntervalSince(now)))
+            status = daily + String(format: "급행 %d:%02d", seconds / 60, seconds % 60) + (ready ? " 완료" : "")
+        } else {
+            status = ready ? daily + "완료" : daily + title
+        }
         return VStack(spacing: height < 98 ? 1 : 3) {
             HStack(spacing: 6) {
                 GuestPortrait(name: order.guestName).frame(width: min(44, icon), height: min(44, icon))
-                Button {
-                    guard replacing == nil else { return }
-                    if let position = BoardLayout.allPositions.first(where: { store.game.board[$0] == .item(order.item) }) {
-                        store.tap(position)
-                    }
-                } label: {
-                    ItemArt(name: order.item.assetName).frame(width: icon, height: icon)
-                        .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 9))
-                        .overlay(alignment: .bottomTrailing) {
-                            if ready { Image(systemName: "checkmark.circle.fill").foregroundStyle(.black, Theme.energy) }
-                        }
+                ForEach(groups) { group in
+                    requirementButton(group, showCount: order.items.count > 1)
                 }
-                .accessibilityLabel(order.item.name)
             }
             HStack(spacing: 3) {
                 Image("topbar-credit").resizable().frame(width: 15, height: 15).clipShape(Circle())
-                Text(String(order.credits))
+                Text(String(reward.credits))
                 Image(systemName: "hexagon.fill").foregroundStyle(Theme.selection)
-                Text(String(order.cores))
-                if order.isDaily {
+                Text(String(reward.cores))
+                if reward.darkMatter > 0 {
                     Image("topbar-darkmatter").resizable().frame(width: 14, height: 14).clipShape(Circle())
-                    Text(String(order.darkMatter))
+                    Text(String(reward.darkMatter))
                 }
             }
             .frame(height: 16)
@@ -86,11 +143,11 @@ struct OrderStrip: View {
                             delivered(result, CGPoint(x: frame.midX, y: frame.minY))
                         }
                     } label: {
-                        Text(order.isDaily ? "일일 완료" : "완료").frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Text(status).frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Theme.energy, in: Capsule()).foregroundStyle(Theme.boardFrame)
                     }
                 } else {
-                    Text(order.isDaily ? "일일 · \(order.item.name)" : order.item.name)
+                    Text(status)
                         .foregroundStyle(order.isDaily ? Theme.credit : Theme.selection)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -132,7 +189,7 @@ struct RewardFlight: View {
                 VStack {
                     if result.leveledUp { Text("레벨 업!") }
                     Text("+\(result.credits) 크레딧")
-                    Text("+\(result.order.cores) 코어")
+                    Text("+\(result.cores) 코어")
                     if result.darkMatter > 0 { Text("+\(result.darkMatter) 다크 매터") }
                 }
                 .font(.caption.bold()).foregroundStyle(Theme.credit)

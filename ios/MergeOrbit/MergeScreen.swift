@@ -295,7 +295,7 @@ private struct InfoBar: View {
 
     private var hint: String {
         let game = store.game
-        if game.station.orders.contains(where: { game.board.count(of: $0.item) > 0 }) {
+        if game.station.orders.contains(where: { $0.isReady(on: game.board) }) {
             return "완료를 눌러 납품해 봐!"
         }
         var seen = Set<Cell>()
