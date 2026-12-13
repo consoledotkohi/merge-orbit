@@ -89,20 +89,33 @@ struct OrderStrip: View {
         .onAppear { settleImmediately() }
         .onDisappear { settleImmediately() }
         .sheet(item: $replacing) { order in
-            let price = order.replacementCost(at: store.now)
+            let waiting = order.replacementCost(at: store.now) > 0
+            // 막힌 보드에서는 결제를 권하지 않는다: 무료 대기만 보여 준다
+            let stuck = store.game.board.isStuck
+            let paid = SupplyOrder.paidReplacementCost
+            let left = Int(ceil(order.freeReplacementAt.timeIntervalSince(store.now)))
             VStack(spacing: 14) {
                 let summary = requirements(order).map(\.title).joined(separator: ", ")
                 Text("\(order.guestName) · \(summary)").font(.headline)
                     .multilineTextAlignment(.center).padding(.horizontal)
-                Text("보유 \(store.game.station.credits) 크레딧")
-                if price > 0 {
-                    Text("무료 교체까지 \(Int(ceil(order.freeReplacementAt.timeIntervalSince(store.now))))초")
+                if waiting {
+                    Text("무료 교체까지 \(left / 60):\(String(format: "%02d", left % 60))")
+                        .font(stuck ? .title2.bold().monospacedDigit() : .body.monospacedDigit())
+                        .accessibilityLabel("무료 교체까지 \(left)초")
+                    if !stuck {
+                        Text("보유 스타 크레딧 \(store.game.station.credits)").font(.subheadline)
+                        Button("스타 크레딧 \(paid)으로 바로 교체") {
+                            if store.replaceOrder(id: order.id, maxCost: paid) { replacing = nil }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(paid > store.game.station.credits)
+                    }
+                } else {
+                    Button("무료 교체") {
+                        if store.replaceOrder(id: order.id, maxCost: 0) { replacing = nil }
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                Button(price == 0 ? "무료 교체" : "\(price) 크레딧으로 교체") {
-                    if store.replaceOrder(id: order.id, maxCost: price) { replacing = nil }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(price > store.game.station.credits)
                 Button("취소") { replacing = nil }
             }
             .presentationDetents([.height(260)])
