@@ -58,6 +58,15 @@ final class GameStore {
     private(set) var discoveryBanner: Item?
     var isStorageOpen = false
     var isEnergyPanelOpen = false
+    /** O2: 쿨다운 중인 특수 생성기를 탭하면 그 칸 */
+    var cooldownPosition: BoardPosition?
+    /** O3: 납품 보상 연출이 끝난 뒤 띄운다 */
+    var levelUp: LevelUpNotice?
+    /** O5: 재생할 컷신. 건설 완료 창(O4)을 닫으면 이어서 튼다 */
+    var cutscene: Cutscene?
+    private var pendingCutscene: Cutscene?
+    private var levelUpTask: Task<Void, Never>?
+    static let introSeenKey = "story.introSeen"
 
     // 연출 상태
     private(set) var pieces: [Int: Piece] = [:]
@@ -105,6 +114,11 @@ final class GameStore {
             game.resume(now: now)
         } else {
             game = .newGame(now: now)
+            // 튜토리얼 0단계: 첫 실행에만 할머니 편지와 도착 장면
+            if !UserDefaults.standard.bool(forKey: Self.introSeenKey) {
+                UserDefaults.standard.set(true, forKey: Self.introSeenKey)
+                cutscene = .intro
+            }
         }
         game.placePendingSpecials()
         for position in BoardLayout.allPositions where game.board[position].isMovable {
@@ -243,7 +257,18 @@ final class GameStore {
 
     @discardableResult
     func deliver(orderID: Int) -> Delivery? {
+        let energyBefore = game.energy.current
         guard let result = game.deliver(orderID: orderID, now: .now) else { return nil }
+        if let level = result.newLevel {
+            let notice = LevelUpNotice(level: level, energy: game.energy.current, energyFilled: energyBefore < 100)
+            // 카드가 날아가고 보상 숫자가 오른 다음에 띄운다
+            levelUpTask?.cancel()
+            levelUpTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1_300))
+                guard !Task.isCancelled else { return }
+                self?.levelUp = notice
+            }
+        }
         for position in result.positions {
             removePiece(pieceID(at: position))
             if selected == position { selected = nil }
@@ -285,8 +310,17 @@ final class GameStore {
                 addPiece(at: position, entrance: .pop)
             }
         }
+        // 챕터 마지막 스토리 건물을 다 지으면 그 챕터 컷신
+        if building.id % 10 == 6, building.stage + 1 == building.maxStage {
+            pendingCutscene = Cutscene.chapter(building.id / 10)
+        }
         save()
         return true
+    }
+
+    func playPendingCutscene() {
+        cutscene = pendingCutscene
+        pendingCutscene = nil
     }
 
     func sortBoard() {
@@ -422,14 +456,17 @@ final class GameStore {
             if !before.contains(item) { showDiscovery(item) }
         case .reward(let reward):
             switch reward {
-            case .credits(let amount): showToast("크레딧 +\(amount)")
-            case .cores(let amount): showToast("코어 +\(amount)")
+            case .credits(let amount): showToast("스타 크레딧 +\(amount)")
+            case .cores(let amount): showToast("에너지 코어 +\(amount)")
             case .darkMatter(let amount): showToast("다크 매터 +\(amount)")
             case .energy(let amount):
                 energyBumpToken += 1
                 showToast("에너지 +\(amount)")
             }
-        case .cooldown, .notSpecial: return
+        case .cooldown:
+            cooldownPosition = position
+            return
+        case .notSpecial: return
         case .boardFull:
             if let id { bump(&shakeTokens, id) }
             Haptics.error()

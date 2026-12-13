@@ -1,0 +1,220 @@
+import SwiftUI
+import MergeOrbitCore
+
+/** 상점, 프로필, 마을, 오버레이가 같이 쓰는 입체 v2 조각들 */
+enum Palette {
+    static let card = LinearGradient(colors: [.white, Color(red: 0.86, green: 0.89, blue: 1.0)],
+                                     startPoint: .top, endPoint: .bottom)
+    static let cardEdge = Color(red: 0.56, green: 0.60, blue: 0.79)
+    static let ink = Color(red: 0.08, green: 0.09, blue: 0.20)
+    static let pink = Color(red: 1.0, green: 0.60, blue: 0.84)
+    static let green = LinearGradient(colors: [Color(red: 0.55, green: 0.92, blue: 0.55), Color(red: 0.24, green: 0.70, blue: 0.38)],
+                                      startPoint: .top, endPoint: .bottom)
+    static let gold = LinearGradient(colors: [Color(red: 1.0, green: 0.86, blue: 0.48), Color(red: 0.94, green: 0.62, blue: 0.24)],
+                                     startPoint: .top, endPoint: .bottom)
+    static let grey = LinearGradient(colors: [Color(red: 0.80, green: 0.83, blue: 0.92), Color(red: 0.56, green: 0.60, blue: 0.72)],
+                                     startPoint: .top, endPoint: .bottom)
+    static let sky = LinearGradient(colors: [Color(red: 0.70, green: 0.88, blue: 1.0), Color(red: 0.33, green: 0.62, blue: 0.95)],
+                                    startPoint: .top, endPoint: .bottom)
+    static let panel = LinearGradient(colors: [Color(red: 0.17, green: 0.20, blue: 0.42), Color(red: 0.10, green: 0.11, blue: 0.27)],
+                                      startPoint: .top, endPoint: .bottom)
+}
+
+enum Currency {
+    case credits, cores, darkMatter
+
+    var icon: String {
+        switch self {
+        case .credits: "topbar-credit"
+        case .cores: "topbar-core"
+        case .darkMatter: "topbar-darkmatter"
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .credits: "스타 크레딧"
+        case .cores: "에너지 코어"
+        case .darkMatter: "다크 매터"
+        }
+    }
+}
+
+struct CurrencyIcon: View {
+    let currency: Currency
+    var size: CGFloat = 22
+
+    var body: some View {
+        Image(currency.icon).resizable().scaledToFit().frame(width: size, height: size)
+            .clipShape(Circle()).accessibilityHidden(true)
+    }
+}
+
+/** 위 줄과 같은 모양의 보유량 칸 */
+struct BalanceChip: View {
+    let currency: Currency
+    let value: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            CurrencyIcon(currency: currency, size: 28)
+            Text(value.formatted())
+                .font(.system(size: 15, weight: .heavy, design: .rounded)).monospacedDigit()
+                .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .padding(.leading, 2).padding(.trailing, 10)
+        .frame(height: 34)
+        .background(.black.opacity(0.4), in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(currency.name) \(value)")
+    }
+}
+
+/** 왼쪽 위의 큰 닫기 버튼 */
+struct CloseButton: View {
+    var label = "닫기"
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 20, weight: .black))
+                .foregroundStyle(Color(red: 0.36, green: 0.40, blue: 0.56))
+                .frame(width: 44, height: 44)
+                .background(Palette.grey.opacity(0.9), in: Circle())
+                .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/** 분홍 캡슐이 선택을 표시하는 탭 줄 */
+struct TabPills<Tab: Hashable>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    let tabs: [(Tab, String)]
+    @Binding var selection: Tab
+    @Namespace private var pill
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(tabs, id: \.0) { tab, title in
+                let selected = tab == selection
+                Button {
+                    withAnimation(reduced ? nil : .snappy(duration: 0.25)) { selection = tab }
+                } label: {
+                    Text(title)
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(selected ? .white : Color(red: 0.75, green: 0.79, blue: 0.95))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background {
+                            if selected {
+                                Capsule().fill(LinearGradient(colors: [Palette.pink, Color(red: 0.93, green: 0.40, blue: 0.67)],
+                                                              startPoint: .top, endPoint: .bottom))
+                                    .matchedGeometryEffect(id: "pill", in: pill)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+            }
+        }
+        .padding(3)
+        .background(.black.opacity(0.35), in: Capsule())
+        .overlay(Capsule().stroke(Theme.panelEdge.opacity(0.6)))
+    }
+}
+
+/** 밝은 카드 (상점 상품, 손님, 건설 목록) */
+struct LightCard: ViewModifier {
+    var radius: CGFloat = 14
+    var edge: Color = Palette.cardEdge
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(Palette.ink)
+            .background(Palette.card, in: RoundedRectangle(cornerRadius: radius))
+            .background(edge, in: RoundedRectangle(cornerRadius: radius).offset(y: 3))
+    }
+}
+
+extension View {
+    func lightCard(radius: CGFloat = 14, edge: Color = Palette.cardEdge) -> some View {
+        modifier(LightCard(radius: radius, edge: edge))
+    }
+}
+
+/** 초록, 금색, 회색 입체 버튼 */
+struct ChunkyButtonStyle: ButtonStyle {
+    enum Tone { case green, gold, sky, grey }
+    var tone: Tone = .green
+    var height: CGFloat = 40
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill: LinearGradient = switch tone {
+        case .green: Palette.green
+        case .gold: Palette.gold
+        case .sky: Palette.sky
+        case .grey: Palette.grey
+        }
+        configuration.label
+            .font(.system(size: 15, weight: .heavy, design: .rounded))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: height)
+            .background(fill, in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.5), lineWidth: 1.5).padding(1))
+            .background(Capsule().fill(.black.opacity(0.25)).offset(y: 3))
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+    }
+}
+
+/** 원화 가격 표시 (결제 연동 전에는 안내만 띄운다) */
+func won(_ amount: Int) -> String { "₩" + amount.formatted() }
+
+/** 결제·광고 연동 전 안내. 상점에서 유저가 직접 누를 때만 뜬다 */
+struct PurchaseNotice: ViewModifier {
+    @Binding var product: String?
+
+    func body(content: Content) -> some View {
+        content.alert("결제 준비 중", isPresented: Binding(get: { product != nil }, set: { if !$0 { product = nil } }),
+                      presenting: product) { _ in
+            Button("확인", role: .cancel) { product = nil }
+        } message: { name in
+            Text("\(name)은(는) 스토어 연동 후 구매할 수 있어요.")
+        }
+    }
+}
+
+extension View {
+    func purchaseNotice(_ product: Binding<String?>) -> some View { modifier(PurchaseNotice(product: product)) }
+}
+
+/** 오버레이 공용: 어두운 바탕 + 가운데 카드 */
+struct OverlayCard<Content: View>: View {
+    var dismiss: (() -> Void)?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+                .onTapGesture { dismiss?() }
+                .accessibilityHidden(true)
+            content
+                .padding(18)
+                .frame(maxWidth: 340)
+                .lightCard(radius: 26)
+                .overlay(alignment: .topTrailing) {
+                    if let dismiss {
+                        CloseButton(action: dismiss).scaleEffect(0.85).padding(6)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .accessibilityAddTraits(.isModal)
+        }
+    }
+}

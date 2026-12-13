@@ -1,0 +1,295 @@
+import SwiftUI
+import MergeOrbitCore
+
+/** S2 마을 화면: 행성 이름과 진행도 → 행성 전경(건물, 주민) → 건설 목록 → 머지 버튼 */
+struct VillageScreen: View {
+    let store: GameStore
+    @State private var showsMap = false
+    @State private var showsShop = false
+    @State private var notice: BuildNotice?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private static let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
+
+    var body: some View {
+        let game = store.game
+        let buildings = game.buildings
+        let done = buildings.reduce(0) { $0 + $1.stage }
+        let total = buildings.reduce(0) { $0 + $1.maxStage }
+        GeometryReader { proxy in
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Button { showsMap = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "globe.asia.australia.fill").foregroundStyle(Theme.credit)
+                            Text(Self.planets[game.chapter - 1]).font(.system(size: 15, weight: .heavy, design: .rounded))
+                            ProgressView(value: Double(done), total: Double(max(total, 1))).tint(Theme.credit).frame(width: 40)
+                            Text("\(done)/\(total)").font(.caption.bold()).monospacedDigit()
+                        }
+                        .padding(.horizontal, 10).frame(height: 36)
+                        .background(.black.opacity(0.4), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(Self.planets[game.chapter - 1]), 진행 \(done) / \(total), 워프 지도 열기")
+                    BalanceChip(currency: .cores, value: game.station.cores)
+                    Spacer(minLength: 0)
+                    Button { showsShop = true } label: {
+                        Image("btn-shop").resizable().frame(width: 40, height: 40)
+                    }
+                    .accessibilityLabel("상점")
+                }
+                .foregroundStyle(.white)
+                VillageScene(store: store, width: proxy.size.width)
+                buildList(buildings)
+            }
+            .padding(.horizontal, 6)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Button { dismiss() } label: {
+                Image("btn-merge").resizable().scaledToFit().frame(width: 70, height: 76)
+            }
+            .accessibilityLabel("머지 화면으로")
+            .padding(.trailing, 8)
+        }
+        .background(StarField().ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .overlay {
+            if let notice {
+                BuildCompleteOverlay(notice: notice) {
+                    self.notice = nil
+                    store.playPendingCutscene()
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(reduced ? nil : .easeInOut(duration: 0.2), value: notice)
+        .fullScreenCover(isPresented: $showsMap) { WarpMap(chapter: game.chapter) }
+        .fullScreenCover(isPresented: $showsShop) { ShopScreen(store: store, tab: .cosmetic) }
+        .fullScreenCover(item: Binding(get: { store.cutscene }, set: { store.cutscene = $0 })) { scene in
+            CutscenePlayer(scene: scene) { store.cutscene = nil }
+        }
+    }
+
+    private func buildList(_ buildings: [Building]) -> some View {
+        let available = buildings.filter { $0.isUnlocked && $0.cost != nil }
+        let ordered = buildings.sorted { rank($0) < rank($1) }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("건설").font(.system(size: 17, weight: .heavy, design: .rounded)).accessibilityAddTraits(.isHeader)
+                Text("지금 지을 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.cores }.count)")
+                    .font(.caption.bold()).foregroundStyle(.white.opacity(0.75))
+                Spacer()
+                if store.game.station.dailyLimit > 0 {
+                    Text("일일 주문 \(store.game.station.dailyCompleted)/\(store.game.station.dailyLimit)")
+                        .font(.caption.bold()).foregroundStyle(Theme.credit)
+                }
+            }
+            .foregroundStyle(.white)
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(ordered) { row($0) }
+                }
+                .padding(.bottom, 84)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .padding(8)
+        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge, lineWidth: 1.4))
+    }
+
+    private func rank(_ building: Building) -> Int {
+        if building.isComplete { return 3 }
+        if !building.isUnlocked { return 2 }
+        return (building.cost ?? .max) <= store.game.station.cores ? 0 : 1
+    }
+
+    private func row(_ building: Building) -> some View {
+        let chapter = store.game.chapter
+        let site = VillageSite.site(for: building.name)
+        let affordable = building.cost.map { $0 <= store.game.station.cores } ?? false
+        return HStack(spacing: 8) {
+            Group {
+                if let site {
+                    Image("village-ch\(chapter)-\(site.key)-\(min(building.stage + (building.isComplete ? 0 : 1), building.maxStage))")
+                        .resizable().scaledToFit()
+                } else {
+                    Image(systemName: "building.2")
+                }
+            }
+            .frame(width: 48, height: 48)
+            .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 10))
+            .saturation(building.isUnlocked ? 1 : 0).opacity(building.isUnlocked ? 1 : 0.5)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(building.name).font(.system(size: 15, weight: .heavy, design: .rounded))
+                Text(subtitle(building)).font(.caption2.bold()).foregroundStyle(Palette.cardEdge).lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                ProgressView(value: Double(building.stage), total: Double(building.maxStage)).tint(Theme.credit)
+            }
+            Spacer(minLength: 4)
+            if let cost = building.cost, building.isUnlocked {
+                Button {
+                    build(building)
+                } label: {
+                    HStack(spacing: 4) {
+                        CurrencyIcon(currency: .cores, size: 20)
+                        Text("\(cost)").monospacedDigit()
+                    }
+                }
+                .buttonStyle(ChunkyButtonStyle(tone: affordable ? .green : .grey, height: 38))
+                .frame(width: 84)
+                .disabled(!affordable)
+                .accessibilityLabel(affordable ? "짓기, 에너지 코어 \(cost)" : "짓기, 에너지 코어 \(cost), 코어 부족")
+            } else {
+                Image(systemName: building.isComplete ? "checkmark.circle.fill" : "lock.fill")
+                    .font(.title2).foregroundStyle(building.isComplete ? Theme.energy : Palette.cardEdge)
+                    .frame(width: 84)
+                    .accessibilityLabel(building.isComplete ? "완성" : "잠김")
+            }
+        }
+        .padding(7)
+        .lightCard(radius: 12)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func subtitle(_ building: Building) -> String {
+        let unlock = VillageSite.unlock(for: building.name)
+        if building.isComplete { return "완성 · \(unlock)" }
+        if !building.isUnlocked { return "다른 건물을 먼저 고쳐요" }
+        return "\(building.stage)단계 → \(building.stage + 1)단계 · \(unlock)"
+    }
+
+    private func build(_ building: Building) {
+        guard store.build(building) else { return }
+        let finishes = building.stage + 1 == building.maxStage
+        notice = BuildNotice(chapter: store.game.chapter, buildingID: building.id, name: building.name,
+                             stage: building.stage + 1, unlock: finishes ? VillageSite.unlock(for: building.name) : nil)
+    }
+}
+
+// MARK: - 행성 전경과 주민
+
+private struct VillageScene: View {
+    let store: GameStore
+    let width: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        let chapter = store.game.chapter
+        let scale = width / 390
+        ZStack(alignment: .topLeading) {
+            Image("village-ch\(chapter)-background").resizable().frame(width: width, height: 320 * scale)
+            ForEach(store.game.buildings.sorted { slot($0).y < slot($1).y }) { building in
+                if let site = VillageSite.site(for: building.name) {
+                    let spot = site.slot
+                    Image("village-ch\(chapter)-\(site.key)-\(building.stage)").resizable()
+                        .frame(width: spot.size * scale, height: spot.size * scale)
+                        .opacity(building.isUnlocked || building.stage > 0 ? 1 : 0.55)
+                        .position(x: spot.x * scale, y: (spot.y - spot.size * 96 / 120 + spot.size / 2) * scale)
+                        .accessibilityLabel("\(building.name) \(building.stage)단계")
+                }
+            }
+            Residents(guests: residents, scale: scale, reduced: reduced)
+        }
+        .frame(width: width, height: 320 * scale)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private func slot(_ building: Building) -> CGPoint {
+        VillageSite.site(for: building.name).map { CGPoint(x: $0.slot.x, y: $0.slot.y) } ?? .zero
+    }
+
+    /** 지난 챕터 손님은 모두, 이번 챕터 손님은 첫 건물(손님 입구)을 고친 뒤부터 마을을 돌아다닌다 */
+    private var residents: [Guest] {
+        let chapter = store.game.chapter
+        let opened = (store.game.buildings.first?.stage ?? 0) > 0
+        return Guest.all.filter { $0.chapter < chapter || ($0.chapter == chapter && opened) }
+            .suffix(6)
+    }
+}
+
+/** 마을 산책로를 따라 오가는 주민. 두 걸음 그림을 번갈아 보여 주고, 동작 줄이기면 제자리에 선다 */
+private struct Residents: View {
+    let guests: [Guest]
+    let scale: CGFloat
+    let reduced: Bool
+    // 배경의 산책로 (390×320 기준)
+    private let path: [CGPoint] = [CGPoint(x: 60, y: 236), CGPoint(x: 140, y: 218), CGPoint(x: 196, y: 210),
+                                   CGPoint(x: 260, y: 204), CGPoint(x: 334, y: 222)]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 15, paused: reduced)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(guests.enumerated()), id: \.element.id) { index, guest in
+                    let wide = guest.id == "lumiwhale"
+                    let speed = wide ? 0.018 : 0.035 + Double(index % 3) * 0.008
+                    // 0→1→0 왕복
+                    let phase = (time * speed + Double(index) * 0.23).truncatingRemainder(dividingBy: 2)
+                    let t = reduced ? 0.15 + Double(index) * 0.14 : (phase < 1 ? phase : 2 - phase)
+                    let point = position(t)
+                    let frame = reduced ? "idle" : (Int(time * 4 + Double(index)) % 2 == 0 ? "walk1" : "walk2")
+                    let size: CGFloat = 38 * scale
+                    Image("resident-\(guest.id)-\(wide ? "idle" : frame)").resizable()
+                        .frame(width: size * (wide ? 2 : 1), height: size)
+                        .scaleEffect(x: phase < 1 || reduced ? 1 : -1)
+                        .position(x: point.x * scale, y: (point.y - (wide ? 40 : 16)) * scale)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func position(_ t: Double) -> CGPoint {
+        let segment = min(Int(t * Double(path.count - 1)), path.count - 2)
+        let local = t * Double(path.count - 1) - Double(segment)
+        let a = path[segment], b = path[segment + 1]
+        return CGPoint(x: a.x + (b.x - a.x) * local, y: a.y + (b.y - a.y) * local)
+    }
+}
+
+// MARK: - 건물 자리와 해금 내용
+
+struct VillageSite {
+    struct Slot { let x: CGFloat; let y: CGFloat; let size: CGFloat }
+    let key: String
+    let slot: Slot
+
+    // design/art/src/village_kit.py SLOTS: 뒤 가운데, 왼쪽, 오른쪽, 앞 왼쪽, 앞 가운데, 앞 오른쪽
+    private static let back = Slot(x: 198, y: 184, size: 142), left = Slot(x: 96, y: 204, size: 124)
+    private static let right = Slot(x: 302, y: 208, size: 124), frontLeft = Slot(x: 58, y: 252, size: 112)
+    private static let front = Slot(x: 160, y: 258, size: 120), frontRight = Slot(x: 262, y: 260, size: 116)
+
+    private static let sites: [String: (String, Slot, String)] = [
+        "도킹 게이트": ("gate", back, "손님 입장, 주문판"), "온실": ("greenhouse", left, "하이드로팜"),
+        "창고": ("storage", right, "창고 4칸, 보급 상자 Lv1"), "손님 라운지": ("lounge", front, "종족 호감도"),
+        "비보의 관제실": ("control", frontRight, "일일 주문"), "할머니의 다락방": ("attic", frontLeft, "첫 편지, 워프"),
+        "얼음 부두": ("ice-dock", back, "펭글라"), "혜성 채굴장": ("comet-mine", left, "혜성 얼음 탱크"),
+        "오로라 온천": ("aurora-spa", right, "프로스"), "얼음 동굴": ("ice-cave", frontLeft, "문양 발견"),
+        "보일러실": ("boiler-room", front, "에너지 x2"), "펭귄 마켓": ("penguin-market", frontRight, "생성기 추가 구매"),
+        "버섯 착륙장": ("mushroom-pad", back, "무리무리"), "포자 농장": ("spore-farm", left, "포자 농장"),
+        "상단 캠프": ("caravan-camp", right, "꾸물 상단, 선호 보너스"), "할머니의 오두막": ("grandma-hut", frontLeft, "보급 상자 Lv2"),
+        "나무 위 숙소": ("treehouse", front, "주민 입주"), "빛버섯 정원": ("glow-garden", frontRight, "동시 주문 4"),
+        "구름 부두": ("cloud-pier", back, "옥토 선장"), "화물 도킹베이": ("cargo-bay", left, "화물 도킹베이"),
+        "고래 정박지": ("whale-mooring", right, "루미웨일"), "상인 길드": ("merchant-guild", frontLeft, "급행 주문"),
+        "터빈 발전탑": ("turbine-tower", front, "에너지 x4"), "하이퍼링크 사 지점": ("hyperlink-branch", frontRight, "라이벌, 창고 +1"),
+        "피뢰침 착륙장": ("rod-pad", back, "스파키"), "플라즈마 발전소": ("plasma-plant", left, "플라즈마 발전기"),
+        "도마뱀 공방": ("lizard-workshop", right, "렙토, 대량 주문"), "번개 레일": ("lightning-rail", frontLeft, "이전 행성 방문, 일일 주문 4"),
+        "폭풍 관측소": ("storm-observatory", front, "생성기 Lv5"), "고대 기록 보관소": ("ancient-archive", frontRight, "보급 상자 Lv3"),
+        "메아리 계곡 입구": ("echo-valley-gate", back, "에코링"), "유물 발굴 현장": ("dig-site", left, "유물 발굴기"),
+        "부엉이 도서관": ("owl-library", right, "부엉 교수, 스토리 주문"), "봉인된 문": ("sealed-door", frontLeft, "제작자 정체"),
+        "공명 탑": ("resonance-tower", front, "에너지 x8"), "메아리 광장": ("echo-plaza", frontRight, "동시 주문 5"),
+        "등대 꼭대기": ("lighthouse-top", back, "등대의 불씨로 점등"), "렌즈 공방": ("lens-workshop", left, "별빛 렌즈"),
+        "등대 계단": ("lighthouse-stairs", right, "피날레 주문"), "할머니의 방": ("grandma-room", frontLeft, "마지막 편지"),
+        "별의 아이 정원": ("star-child-garden", front, "노바"), "등대 섬 부두": ("island-pier", frontRight, "올드 루멘")
+    ]
+
+    static func site(for name: String) -> VillageSite? {
+        sites[name].map { VillageSite(key: $0.0, slot: $0.1) }
+    }
+
+    static func unlock(for name: String) -> String { sites[name]?.2 ?? "" }
+}

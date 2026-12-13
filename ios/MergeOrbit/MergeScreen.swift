@@ -112,6 +112,21 @@ struct MergeScreen: View {
             if let message { AccessibilityNotification.Announcement(message).post() }
         }
         .onPreferenceChange(StorageFrameKey.self) { storageFrame = $0 }
+        #if DEBUG
+        // 스크린샷용: xcrun simctl launch ... -screen shop
+        .task {
+            guard let name = UserDefaults.standard.string(forKey: "screen") else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            page = StationPage.allCases.first { "\($0)" == name }
+            switch name {
+            case "intro": store.cutscene = .intro
+            case "story": store.cutscene = Cutscene.chapter(UserDefaults.standard.integer(forKey: "chapter"))
+            case "levelup": store.levelUp = LevelUpNotice(level: 13, energy: 100, energyFilled: true)
+            case "energy": store.isEnergyPanelOpen = true
+            default: break
+            }
+        }
+        #endif
         .task {
             // 효과음 합성, 진동 엔진 준비를 첫 터치 전에 끝내 둔다
             Haptics.prepare()
@@ -120,10 +135,36 @@ struct MergeScreen: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        .sheet(item: $page) { destination in
-            StationMenu(store: store, root: destination)
+        .sheet(item: sheetPage) { StationSheet(store: store, page: $0) }
+        .fullScreenCover(item: coverPage) { StationCover(store: store, page: $0) }
+        // 마을이 열려 있으면 마을 화면이 컷신을 띄운다
+        .fullScreenCover(item: Binding(get: { page == nil ? store.cutscene : nil }, set: { store.cutscene = $0 })) { scene in
+            CutscenePlayer(scene: scene) { store.cutscene = nil }
         }
+        .overlay {
+            if let position = store.cooldownPosition {
+                CooldownOverlay(store: store, position: position) { store.cooldownPosition = nil }
+                    .transition(.opacity)
+            }
+        }
+        .overlay {
+            if let notice = store.levelUp {
+                LevelUpOverlay(notice: notice) { store.levelUp = nil }
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.cooldownPosition)
+        .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.levelUp)
         .transaction { if reduced { $0.animation = nil; $0.disablesAnimations = true } }
+    }
+
+    /** 상점처럼 화면 전체를 덮는 곳과, 아래에서 올라오는 시트를 나눈다 */
+    private var coverPage: Binding<StationPage?> {
+        Binding(get: { page?.isFullScreen == true ? page : nil }, set: { page = $0 })
+    }
+
+    private var sheetPage: Binding<StationPage?> {
+        Binding(get: { page?.isFullScreen == false ? page : nil }, set: { page = $0 })
     }
 
     private func isOverStorage(_ point: CGPoint) -> Bool {
@@ -214,7 +255,7 @@ private struct TopBar: View {
 
             Chip(narrow: narrow, icon: "topbar-credit", tint: Theme.credit, value: store.game.station.credits)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("크레딧 \(store.game.station.credits)")
+                .accessibilityLabel("스타 크레딧 \(store.game.station.credits)")
             Button { page = .matter } label: {
                 Chip(narrow: narrow, icon: "topbar-darkmatter", tint: Theme.darkMatter, value: store.game.station.darkMatter)
             }
@@ -753,17 +794,28 @@ private struct DiscoveryBanner: View {
     let item: Item
 
     var body: some View {
-        HStack(spacing: 8) {
-            ItemArt(name: item.assetName).frame(width: 34, height: 34)
+        HStack(spacing: 10) {
+            ItemArt(name: item.assetName).frame(width: 46, height: 46)
+                .background(.white.opacity(0.25), in: Circle())
             VStack(alignment: .leading, spacing: 0) {
                 Text("도감에 추가!").font(.system(size: 12, weight: .heavy, design: .rounded)).foregroundStyle(Theme.credit)
-                Text(item.name).font(.system(size: 15, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                Text(item.name).font(.system(size: 18, weight: .heavy, design: .rounded)).foregroundStyle(.white)
             }
+            Spacer(minLength: 8)
+            Text("Lv\(item.level)").font(.system(size: 12, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color(red: 0.36, green: 0.25, blue: 0.70))
+                .padding(.horizontal, 9).padding(.vertical, 3)
+                .background(.white, in: Capsule())
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Theme.panel, in: Capsule())
-        .overlay(Capsule().stroke(Theme.credit.opacity(0.7), lineWidth: 1.5))
+        .frame(maxWidth: 320)
+        .background(LinearGradient(colors: [Color(red: 0.66, green: 0.50, blue: 1.0), Color(red: 0.45, green: 0.32, blue: 0.86)],
+                                   startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.7), lineWidth: 2))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("도감에 추가, \(item.name), 레벨 \(item.level)")
         .allowsHitTesting(false)
     }
 }
@@ -815,7 +867,7 @@ struct StorageExpansion: View {
             } label: {
                 HStack {
                     Image(credits ? "topbar-credit" : "topbar-darkmatter").resizable().clipShape(Circle()).frame(width: 24, height: 24)
-                    Text("한 칸 확장 · \(price.amount) \(credits ? "크레딧" : "다크 매터")")
+                    Text("한 칸 확장 · \(credits ? "스타 크레딧" : "다크 매터") \(price.amount)")
                     Text("보유 \(balance)").foregroundStyle(.secondary)
                 }
                 .font(.caption.bold()).frame(height: 44)

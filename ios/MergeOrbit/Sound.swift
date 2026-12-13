@@ -18,6 +18,8 @@ final class Sound {
     }
 
     var isEnabled = true
+    /** 설정의 효과음 크기 (0이면 끔) */
+    var volume: Float = Settings.effectsVolume
     private var preparing = false
     private let worker = SoundWorker()
 
@@ -31,14 +33,14 @@ final class Sound {
     }
 
     func play(_ effect: Effect, volume: Float = 1) {
-        guard isEnabled else { return }
-        worker.play(.effect(effect), volume: volume)
+        guard isEnabled, self.volume > 0 else { return }
+        worker.play(.effect(effect), volume: volume * self.volume)
     }
 
     /** 합치기: step = 단계 + 콤보 */
     func merge(step: Int) {
-        guard isEnabled else { return }
-        worker.play(.merge(min(max(step, 0), 23)), volume: 1)
+        guard isEnabled, volume > 0 else { return }
+        worker.play(.merge(min(max(step, 0), 23)), volume: volume)
     }
 }
 

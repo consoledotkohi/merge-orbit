@@ -1,0 +1,129 @@
+import SwiftUI
+
+/** O5 스토리 컷신. 그림 한 장에 대사 여러 줄. 비보는 투덜대는 존댓말, 유리는 친근한 반말 */
+struct Cutscene: Identifiable, Equatable {
+    enum Speaker: Equatable {
+        case yuri, vivo, letter, leo, guest(String)
+
+        var title: String {
+            switch self {
+            case .yuri: "유리"
+            case .vivo: "비보"
+            case .letter: "할머니의 편지"
+            case .leo: "레오 패스트"
+            case .guest(let name): name
+            }
+        }
+
+        var tint: Color {
+            switch self {
+            case .yuri: Color(red: 1.0, green: 0.55, blue: 0.45)
+            case .vivo: Color(red: 0.36, green: 0.75, blue: 0.64)
+            case .letter: Color(red: 0.54, green: 0.42, blue: 1.0)
+            case .leo: Color(red: 0.25, green: 0.30, blue: 0.48)
+            case .guest: Color(red: 0.94, green: 0.62, blue: 0.24)
+            }
+        }
+    }
+
+    struct Line: Equatable {
+        let image: String
+        let caption: String
+        let speaker: Speaker
+        let text: String
+    }
+
+    let id: String
+    let lines: [Line]
+
+    /** 튜토리얼 0단계: 할머니 편지와 도착 장면 */
+    static let intro = Cutscene(id: "intro", lines: [
+        Line(image: "cutscene-ch1-01", caption: "조종석에서 편지를 읽는 유리", speaker: .letter,
+             text: "오빗 라인은 아직 살아 있단다. 불을 다시 켜 주렴."),
+        Line(image: "cutscene-ch1-01", caption: "조종석에서 편지를 읽는 유리", speaker: .yuri,
+             text: "할머니가 물려준 정류장이라… 유산 정리만 하고 금방 돌아가야지."),
+        Line(image: "cutscene-ch1-02", caption: "오빗 7호에 도착한 유리와 비보", speaker: .vivo,
+             text: "침입자 확인. …아, 신참 주인님이시군요. 생각보다 작으시네요."),
+        Line(image: "cutscene-ch1-02", caption: "오빗 7호에 도착한 유리와 비보", speaker: .yuri,
+             text: "작다니! 오늘부터 여기 주인은 나야. 잘 부탁해, 비보.")
+    ])
+
+    /** 챕터 마지막 스토리 건물을 완성하면 재생한다 */
+    static func chapter(_ number: Int) -> Cutscene? {
+        let lines: [Line]
+        switch number {
+        case 1:
+            lines = [
+                Line(image: "cutscene-ch1-03", caption: "다락방에서 낡은 항로 지도를 펼친 유리", speaker: .yuri,
+                     text: "다락방에 낡은 항로 지도가 있어! 오빗 라인이 은하 바깥을 한 바퀴 돌고 있네."),
+                Line(image: "cutscene-ch1-03", caption: "다락방에서 낡은 항로 지도를 펼친 유리", speaker: .vivo,
+                     text: "할머님이 아끼시던 지도예요. 구기지 마세요. …워프 장치는 제가 손봐 둘게요.")
+            ]
+        case 2:
+            lines = [
+                Line(image: "cutscene-ch2-01", caption: "얼어붙은 온천 앞의 유리와 펭글라 가족", speaker: .yuri,
+                     text: "온천이 다시 김을 내뿜어! 펭글라 가족도 신났어."),
+                Line(image: "cutscene-ch2-02", caption: "얼음 동굴 벽의 빛나는 문양", speaker: .yuri,
+                     text: "동굴 벽 문양… 내 스카프 무늬랑 똑같아!"),
+                Line(image: "cutscene-ch2-02", caption: "얼음 동굴 벽의 빛나는 문양", speaker: .vivo,
+                     text: "그 무늬는… 지지직… 기록을 찾을 수 없어요. 추우니까 빨리 나가요."),
+                Line(image: "cutscene-ch2-02", caption: "얼음 동굴 벽의 빛나는 문양", speaker: .letter,
+                     text: "스카프는 꼭 하고 다니렴. 길을 알려 줄 거야.")
+            ]
+        case 3:
+            lines = [
+                Line(image: "cutscene-ch3-01", caption: "버던 착륙장에서 반기는 무리무리", speaker: .guest("무리무리"),
+                     text: "별 할머니 손녀구나! 여기선 다들 별 할머니를 기억해!"),
+                Line(image: "cutscene-ch3-02", caption: "오두막에서 찾은 젊은 할머니의 사진", speaker: .yuri,
+                     text: "할머니도 젊을 때는 신참 운송업자였구나."),
+                Line(image: "cutscene-ch3-02", caption: "오두막에서 찾은 젊은 할머니의 사진", speaker: .vivo,
+                     text: "기억 조각 하나가 돌아왔어요. …할머님도 처음엔 자주 길을 잃으셨죠. 주인님처럼요.")
+            ]
+        case 4:
+            lines = [
+                Line(image: "cutscene-ch4-01", caption: "정류장을 사겠다는 레오 패스트", speaker: .leo,
+                     text: "이 정류장, 내가 사지. 워프 고속도로가 훨씬 빠르거든."),
+                Line(image: "cutscene-ch4-01", caption: "정류장을 사겠다는 레오 패스트", speaker: .yuri,
+                     text: "안 팔아! 빠른 길이 늘 좋은 길은 아니야."),
+                Line(image: "cutscene-ch4-02", caption: "지점을 되찾은 옥토 선장", speaker: .guest("옥토 선장"),
+                     text: "하이퍼링크 지점은 우리가 되찾았다! 네불라 하버는 의리로 뭉친 항구지!"),
+                Line(image: "cutscene-ch4-02", caption: "지점을 되찾은 옥토 선장", speaker: .letter,
+                     text: "빠른 길이 늘 좋은 길은 아니란다.")
+            ]
+        case 5:
+            lines = [
+                Line(image: "cutscene-ch5-01", caption: "고대 기록 보관소의 직조공 기록", speaker: .yuri,
+                     text: "직조공들이 꺼져 가는 별을 지키려고 이 항로를 엮었대."),
+                Line(image: "cutscene-ch5-02", caption: "비보에게 돌아온 할머니의 기억", speaker: .vivo,
+                     text: "기억 조각이 또 돌아왔어요. 할머님이 이 렌치를 처음 쥐여 주셨던 날이에요."),
+                Line(image: "cutscene-ch5-02", caption: "비보에게 돌아온 할머니의 기억", speaker: .letter,
+                     text: "별은 서로 이어져 있을 때 오래 빛난단다.")
+            ]
+        case 6:
+            lines = [
+                Line(image: "cutscene-ch6-01", caption: "메아리 유적에서 울리는 목소리", speaker: .guest("메아리"),
+                     text: "…불을 다시 켜 주렴… 켜 주렴…"),
+                Line(image: "cutscene-ch6-01", caption: "메아리 유적에서 울리는 목소리", speaker: .yuri,
+                     text: "할머니 목소리야!"),
+                Line(image: "cutscene-ch6-02", caption: "처음 만난 별의 아이 노바", speaker: .yuri,
+                     text: "이 작은 별, 빛나는 무늬가 할머니 스카프랑 같아."),
+                Line(image: "cutscene-ch6-02", caption: "처음 만난 별의 아이 노바", speaker: .letter,
+                     text: "마지막 편지는 등대에 두었다.")
+            ]
+        case 7:
+            lines = [
+                Line(image: "cutscene-ch7-01", caption: "등대 섬 부두에서 기다리던 올드 루멘", speaker: .guest("올드 루멘"),
+                     text: "에스텔의 손녀로구나. 오래 기다렸단다."),
+                Line(image: "cutscene-ch7-02", caption: "불이 켜진 등대와 새 항로", speaker: .vivo,
+                     text: "할머님은 마지막 날까지 저 너머를 보고 계셨어요. …주인님이 이어 가시길 바라셨어요."),
+                Line(image: "cutscene-ch7-02", caption: "불이 켜진 등대와 새 항로", speaker: .letter,
+                     text: "나는 저 너머까지 가 보지 못했지만, 너라면 갈 수 있을 거야. 불을 켜면 길이 보일 거란다."),
+                Line(image: "cutscene-ch7-02", caption: "불이 켜진 등대와 새 항로", speaker: .yuri,
+                     text: "새 항로가 보여. 할머니, 여기가 이제 내 집이야.")
+            ]
+        default:
+            return nil
+        }
+        return Cutscene(id: "ch\(number)", lines: lines)
+    }
+}
