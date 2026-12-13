@@ -160,6 +160,20 @@ public struct MergeGame: Codable, Sendable {
         energy.regenerate(now: now)
     }
 
+    public var canRefillEnergy: Bool {
+        !energy.isFull && station.energyRefillsRemaining > 0
+            && station.darkMatter >= StationProgress.energyRefillCost
+    }
+
+    public mutating func refillEnergy(now: Date, maxCost: Int) -> Bool {
+        // 확인 창이 열린 사이 자연 회복으로 가득 차거나 날짜가 바뀔 수 있다.
+        refreshDay(now: now)
+        energy.regenerate(now: now)
+        guard !energy.isFull, station.payForEnergyRefill(maxCost: maxCost) else { return false }
+        energy.refill(now: now)
+        return true
+    }
+
     // MARK: 보관함
 
     public static let maximumStorageCapacity = 10

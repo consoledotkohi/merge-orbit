@@ -128,6 +128,12 @@ public struct StationProgress: Codable, Equatable, Sendable {
     public private(set) var darkMatter = 0
     public private(set) var experience = 0
     public private(set) var dailyCompleted = 0
+    private var paidEnergyRefills: Int?
+    public static let energyRefillCost = 20
+    public static let dailyEnergyRefillLimit = 2
+    public var energyRefillsRemaining: Int {
+        max(0, Self.dailyEnergyRefillLimit - (paidEnergyRefills ?? 0))
+    }
     public private(set) var nextReset: Date
     public private(set) var deliveries = 0
     private var nextID = 0
@@ -241,6 +247,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         if newDay {
             nextReset = Self.nextMidnight(after: now)
             dailyCompleted = 0
+            paidEnergyRefills = nil
         }
         let count = projects.completed(Building.plaza) ? 5 : projects.completed(Building.garden) ? 4 : 3
         while orders.count < count {
@@ -254,6 +261,14 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     mutating func completeChapter() {
         darkMatter += 30
+    }
+
+    mutating func payForEnergyRefill(maxCost: Int) -> Bool {
+        guard energyRefillsRemaining > 0, Self.energyRefillCost <= maxCost,
+              darkMatter >= Self.energyRefillCost else { return false }
+        darkMatter -= Self.energyRefillCost
+        paidEnergyRefills = (paidEnergyRefills ?? 0) + 1
+        return true
     }
 
     mutating func build(_ building: Building) -> Bool {

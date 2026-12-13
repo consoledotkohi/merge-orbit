@@ -301,6 +301,22 @@ final class GameStore {
         save()
     }
 
+    var energyRefillsRemaining: Int { game.station.energyRefillsRemaining }
+    var energyRefillCost: Int { StationProgress.energyRefillCost }
+    var canRefillEnergy: Bool { game.canRefillEnergy }
+
+    @discardableResult
+    func refillEnergy(maxCost: Int) -> Bool {
+        now = .now
+        let didRefill = game.refillEnergy(now: now, maxCost: maxCost)
+        if didRefill {
+            energyBumpToken += 1
+            Haptics.drop()
+        }
+        save()
+        return didRefill
+    }
+
     func removeExpiredEffects() {
         let now = Date.now
         effects.removeAll { now.timeIntervalSince($0.start) > $0.duration }
