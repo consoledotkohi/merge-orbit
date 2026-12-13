@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "filename": "outfit-picnic.png",
+      "idiom": "universal",
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

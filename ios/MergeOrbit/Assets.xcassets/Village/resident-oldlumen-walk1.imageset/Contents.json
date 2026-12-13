@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "filename": "resident-oldlumen-walk1.png",
+      "idiom": "universal",
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

@@ -10,36 +10,10 @@ from export_item_art import ROOT, CONTENTS_FOLDER, render
 SOURCE = Path(ROOT) / "design/art/characters"
 OUTPUT = Path(ROOT) / "ios/MergeOrbit/Assets.xcassets/Characters"
 
-# Eye coordinates in the original SVGs. Aim just below center to allow
-# space for headgear without making the smaller faces recede in the row.
-FRAMING = {
-    # name: (horizontal center, eye line, width)
-    "tinkerbot": (100, 160, 119),
-    "porong": (100, 190, 131),
-    "pengla": (100, 104, 106),
-    "fros": (100, 150, 117),
-    "murimuri": (100, 134, 110),
-    "kkumul": (67, 150, 82),
-    "octo": (100, 146, 114),
-    "lumiwhale": (78, 152, 134),
-    "electric": (60, 64, 118),
-    "lizard": (60, 64, 115),
-    "echo": (60, 64, 115),
-    "owl": (60, 64, 122),
-    "keeper": (60, 67, 124),
-    "starchild": (60, 64, 118),
-}
-
-# Compact tall accessories only in the portrait export. Anchor their bases
-# to the head, leaving the original full-body art and facial features intact.
-ACCESSORIES = {
-    # first path, following element, transform
-    "tinkerbot": ('<path d="M114,118', '<ellipse cx="100" cy="162"', 'translate(51 60) scale(.57 .50)'),
-    "porong": ('<path d="M84,160', '<path d="M42,242', 'translate(28 74) scale(.72 .54)'),
-    "murimuri": ('<path d="M100,104', '<ellipse cx="100" cy="108"', 'translate(52 54) scale(.48)'),
-    "kkumul": ('<path d="M56,124', '<ellipse cx="66" cy="126"', 'translate(27 53) scale(.60 .58)'),
-    "octo": ('<path d="M58,104', '</svg>', 'translate(8 28) scale(.92 .78)'),
-}
+# Confirmed guest IDs. Each face SVG already frames the bust in a 5:4 window;
+# the export widens it to a square so the portrait fills the round chips.
+GUESTS = ["tinkerbot", "porong", "pengla", "fros", "murimuri", "kkumul", "octo",
+          "lumiwhale", "sparky", "lepto", "echoling", "owlprof", "oldlumen", "nova"]
 
 
 def portrait_light(image):
@@ -66,20 +40,10 @@ def export(source, tmp, window=None):
     name = source.stem
     svg = source.read_text()
     guest = name.removesuffix("-face")
-    if guest in FRAMING:
-        cx, eye, side = FRAMING[guest]
-        window = (cx - side / 2, eye - side * .55, side)
-        if guest in ACCESSORIES:
-            start, end, transform = ACCESSORIES[guest]
-            a = svg.index(start)
-            b = svg.index(end, a)
-            svg = f'{svg[:a]}<g transform="{transform}">{svg[a:b]}</g>{svg[b:]}'
-        if guest == "porong":
-            # Leave the spoon and motion marks outside the portrait.
-            svg = svg[:svg.index('<g transform="rotate(22 160 200)')] + '</svg>'
-        if guest == "murimuri":
-            # Omit the raised hand when it is detached from the cropped body.
-            svg = svg[:svg.index('<path d="M78,186')] + svg[svg.index('<g transform="translate(52 54)'):]
+    if guest in GUESTS:
+        x, y, w, h = map(float, re.search(r'viewBox="([^"]+)"', svg).group(1).split())
+        window = (x, y - (w - h) * .6, w)
+        if guest == "murimuri" and '<path d="M140,86' in svg:
             # Speech bubbles are separate UI in the order strip.
             svg = svg[:svg.index('<path d="M140,86')] + '</svg>'
     if window:
@@ -91,17 +55,17 @@ def export(source, tmp, window=None):
     png = tmp / "portrait-face.png"
     render(str(file), str(png))
     image = Image.open(png).convert("RGBA")
-    if guest in ACCESSORIES or guest in ("pengla", "fros", "lumiwhale") or name.startswith("yuri-"):
+    if guest in GUESTS or name.startswith(("yuri-", "leo-")):
         mask = Image.new("L", image.size)
         draw = ImageDraw.Draw(mask)
         draw.ellipse((0, 0, image.width-1, image.height-1), fill=255)
-        if guest in ("pengla", "kkumul", "tinkerbot"):
+        if guest in ("pengla", "kkumul", "tinkerbot", "sparky", "nova"):
             # Keep the antenna tips inside the square above the circular bust.
             draw.rectangle((image.width // 8, 0, 7 * image.width // 8, image.height // 2), fill=255)
         image = Image.composite(image, Image.new("RGBA", image.size), mask)
     result = Image.new("RGBA", (288, 288))
     result.paste(image.resize((276, 276), Image.Resampling.LANCZOS), (6, 6))
-    if guest in FRAMING:
+    if guest in GUESTS:
         result = portrait_light(result)
     folder = OUTPUT / f"{name}.imageset"
     folder.mkdir(exist_ok=True)
@@ -118,12 +82,14 @@ def main():
     (OUTPUT / "Contents.json").write_text(json.dumps(CONTENTS_FOLDER, indent=2) + "\n")
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
-        for identifier in FRAMING:
-            file = SOURCE / f"customers/{identifier}-face.svg"
-            export(file if file.exists() else file.parent / "drafts" / file.name, tmp)
-        export(SOURCE / "vivo/vivo-face-joy.svg", tmp, (11, 9, 174))
+        for identifier in GUESTS:
+            export(SOURCE / f"customers/{identifier}-face.svg", tmp)
+        for file in sorted((SOURCE / "vivo").glob("vivo-face-*.svg")):
+            export(file, tmp, (11, 9, 174))
         for file in sorted((SOURCE / "yuri").glob("yuri-face-*.svg")):
             export(file, tmp, (19, 1, 162))
+        for file in sorted((SOURCE / "leo").glob("leo-face-*.svg")):
+            export(file, tmp, (20, 0, 160))
 
 
 if __name__ == "__main__":
