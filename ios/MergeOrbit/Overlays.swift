@@ -240,8 +240,11 @@ struct CutscenePlayer: View {
     let scene: Cutscene
     let finish: () -> Void
     @State private var index = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @ScaledMetric(relativeTo: .body) private var dialogueSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var labelSize: CGFloat = 15
 
     var body: some View {
         let line = scene.lines[index]
@@ -256,11 +259,26 @@ struct CutscenePlayer: View {
                     .id(line.image)
                     .transition(.opacity)
                     .accessibilityLabel(line.caption)
-                dialogue(line)
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(spacing: 8) {
+                        HStack {
+                            Spacer()
+                            skipButton
+                        }
+                        Spacer(minLength: 0)
+                        scrollableDialogue(line, height: proxy.size.height * 0.5)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                } else {
+                    dialogue(line)
+                }
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture(perform: advance)
+        .onTapGesture {
+            if !dynamicTypeSize.isAccessibilitySize { advance() }
+        }
         .task(id: voiceOverEnabled ? nil : index) {
             guard !voiceOverEnabled, let interval = scene.autoAdvanceInterval else { return }
             try? await Task.sleep(for: interval)
@@ -268,19 +286,9 @@ struct CutscenePlayer: View {
             advance()
         }
         .overlay(alignment: .topTrailing) {
-            Button(action: finish) {
-                HStack(spacing: 4) {
-                    Text("건너뛰기")
-                    Image(systemName: "chevron.forward.2")
-                }
-                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14).frame(minHeight: 40)
-                .background(.black.opacity(0.55), in: Capsule())
-                .overlay(Capsule().stroke(.white.opacity(0.35)))
+            if !dynamicTypeSize.isAccessibilitySize {
+                skipButton.padding(.trailing, 14).padding(.top, 4)
             }
-            .padding(.trailing, 14).padding(.top, 4)
-            .accessibilityLabel("컷신 건너뛰기")
         }
         .animation(reduced ? nil : .easeInOut(duration: 0.35), value: index)
         .statusBarHidden()
@@ -289,22 +297,11 @@ struct CutscenePlayer: View {
 
     private func dialogue(_ line: Cutscene.Line) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(line.speaker.title)
-                .font(.system(size: 15, weight: .heavy, design: .rounded)).foregroundStyle(.white)
-                .padding(.horizontal, 18).padding(.vertical, 5)
-                .background(line.speaker.tint, in: Capsule())
+            speaker(line)
                 .offset(y: -26).padding(.bottom, -26)
-            Text(line.text)
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
-                .foregroundStyle(Palette.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            dialogueText(line)
             HStack {
-                Capsule().fill(Palette.cardEdge.opacity(0.4)).frame(width: 40, height: 4)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(Palette.cardEdge)
-                            .frame(width: 40 * CGFloat(index + 1) / CGFloat(scene.lines.count), height: 4)
-                    }
+                progress
                 Spacer()
                 Image(systemName: "arrowtriangle.down.fill").foregroundStyle(Palette.pink).font(.caption)
             }
@@ -317,6 +314,82 @@ struct CutscenePlayer: View {
         .accessibilityLabel("\(line.speaker.title): \(line.text)")
         .accessibilityHint("두 번 탭하면 다음 대사")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private var skipButton: some View {
+        Button(action: finish) {
+            HStack(spacing: 4) {
+                Text("건너뛰기")
+                Image(systemName: "chevron.forward.2")
+            }
+            .font(.system(size: labelSize, weight: .heavy, design: .rounded))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
+            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 44 : 40)
+            .background(.black.opacity(0.55), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.35)))
+        }
+        .accessibilityLabel("컷신 건너뛰기")
+    }
+
+    private func scrollableDialogue(_ line: Cutscene.Line, height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    speaker(line)
+                    dialogueText(line)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+            }
+            .id(index)
+            .frame(maxHeight: height)
+
+            HStack(spacing: 8) {
+                progress
+                    .accessibilityLabel("대사 진행 \(index + 1) / \(scene.lines.count)")
+                Spacer(minLength: 0)
+                Button(action: advance) {
+                    Label("다음 대사", systemImage: "chevron.right")
+                        .font(.system(size: labelSize, weight: .heavy, design: .rounded))
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Palette.ink)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(Palette.card)
+        }
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 20))
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+    }
+
+    private func speaker(_ line: Cutscene.Line) -> some View {
+        Text(line.speaker.title)
+            .font(.system(size: labelSize, weight: .heavy, design: .rounded))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18).padding(.vertical, 5)
+            .background(line.speaker.tint, in: Capsule())
+    }
+
+    private func dialogueText(_ line: Cutscene.Line) -> some View {
+        Text(line.text)
+            .font(.system(size: dialogueSize, weight: .semibold, design: .rounded))
+            .foregroundStyle(Palette.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var progress: some View {
+        Capsule().fill(Palette.cardEdge.opacity(0.4)).frame(width: 40, height: 4)
+            .overlay(alignment: .leading) {
+                Capsule().fill(Palette.cardEdge)
+                    .frame(width: 40 * CGFloat(index + 1) / CGFloat(scene.lines.count), height: 4)
+            }
     }
 
     private func advance() {
