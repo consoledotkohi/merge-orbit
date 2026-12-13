@@ -309,6 +309,7 @@ struct EnergyRefillTests {
         let data = try JSONSerialization.data(withJSONObject: json)
 
         var game = try JSONDecoder().decode(MergeGame.self, from: data)
+        game.resume(now: local(day: 11, hour: 0, minute: 30))
         #expect(game.station.nextReset == five)
         #expect(game.station.energyRefillsRemaining(.ad) == 2)
         #expect(game.station.energyRefillsRemaining(.supply) == 1)
@@ -330,6 +331,64 @@ struct EnergyRefillTests {
         #expect(game.station.darkMatter == 20)
         // 보드와 진행도는 그대로 이어진다
         #expect(game.board == current.board)
+    }
+
+    /// 이전 버전 저장: 갱신 방식 필드와 광고·보급 횟수가 없고, 다크 매터 2회와 일일 주문 3개를 이미 썼다.
+    private func legacySave(savedAt: Date) throws -> MergeGame {
+        var current = try game(energy: 0, dark: 100, at: savedAt)
+        _ = try refill(&current, .darkMatter, at: savedAt).get()
+        current = try with(current, energy: 0, at: savedAt)
+        _ = try refill(&current, .darkMatter, at: savedAt).get()
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
+        var station = try #require(json["station"] as? [String: Any])
+        for key in ["resetSchedule", "adEnergyRefills", "supplyEnergyRefills", "claimedAdRewards"] {
+            station.removeValue(forKey: key)
+        }
+        // 이전 버전이 저장하던 값: 저장한 날의 다음 자정
+        let midnight = calendar.dateInterval(of: .day, for: savedAt)!.end
+        station["nextReset"] = midnight.timeIntervalSinceReferenceDate
+        station["dailyCompleted"] = 3
+        json["station"] = station
+        return try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    /// 저장 시각, 첫 실행 시각, 그 뒤 확인 시각, 확인 시점에 갱신되어 있어야 하는지
+    @Test(arguments: [
+        // 자정 직전 저장: 05시 전 첫 실행은 그날 05:00에 한 번 갱신
+        (local(day: 10, hour: 23, minute: 59), local(day: 11, hour: 4, minute: 59), local(day: 11, hour: 4, minute: 59, second: 59), false),
+        (local(day: 10, hour: 23, minute: 59), local(day: 11, hour: 4, minute: 59), local(day: 11, hour: 5), true),
+        // 자정 직전 저장, 05시 이후 첫 실행: 바로 갱신
+        (local(day: 10, hour: 23, minute: 59), local(day: 11, hour: 9), local(day: 11, hour: 9), true),
+        // 자정 직후 저장(이전 앱이 00시에 이미 갱신), 04:59 첫 실행 → 저장도 05시 전이 확실하므로 그날 05:00
+        (local(day: 11, hour: 0, minute: 1), local(day: 11, hour: 4, minute: 59), local(day: 11, hour: 4, minute: 59, second: 59), false),
+        (local(day: 11, hour: 0, minute: 1), local(day: 11, hour: 4, minute: 59), local(day: 11, hour: 5), true),
+        // 자정 직후 저장, 05시 이후 첫 실행: 저장이 05시 이후였을 수도 있어 다음 날 05:00까지 기다린다 (보수적)
+        (local(day: 11, hour: 0, minute: 1), local(day: 11, hour: 9), local(day: 11, hour: 23), false),
+        (local(day: 11, hour: 0, minute: 1), local(day: 11, hour: 9), local(day: 12, hour: 5), true),
+        // 여러 날 경과: 첫 실행에 한 번만 갱신
+        (local(day: 10, hour: 23, minute: 59), local(day: 14, hour: 3), local(day: 14, hour: 3), true),
+        (local(day: 11, hour: 0, minute: 1), local(day: 14, hour: 9), local(day: 14, hour: 9), true),
+    ])
+    func legacySaveFirstFiveOClockReset(savedAt: Date, firstLaunch: Date, checkAt: Date, refreshed: Bool) throws {
+        var game = try legacySave(savedAt: savedAt)
+        game.resume(now: firstLaunch)
+        game = try reload(game)
+        game.resume(now: checkAt)
+        #expect(game.station.energyRefillsRemaining == (refreshed ? 2 : 0))
+        #expect(game.station.dailyCompleted == (refreshed ? 0 : 3))
+        #expect(game.station.nextReset > checkAt)
+        #expect(calendar.component(.hour, from: game.station.nextReset) == StationProgress.resetHour)
+        if refreshed {
+            // 갱신은 한 번뿐: 다시 다 쓰면 다음 05:00 전까지 늘지 않는다
+            for _ in 0..<2 {
+                game = try with(game, energy: 0, at: checkAt)
+                _ = try refill(&game, .darkMatter, at: checkAt).get()
+            }
+            let justBefore = game.station.nextReset - 1
+            game = try reload(game)
+            game.resume(now: justBefore)
+            #expect(game.station.energyRefillsRemaining == 0)
+        }
     }
 
     @Test func resumeAfterLongAbsenceCapsRecoveryAndRefreshesDay() throws {

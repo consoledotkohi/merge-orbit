@@ -333,8 +333,7 @@ extension MergeGame {
         // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
             ?? StationProgress(board: board, chapter: chapter, now: .now)
-        // 자정 갱신을 쓰던 저장은 00시 갱신을 마친 것으로 보고 다음 갱신을 05시로 옮긴다
-        station.migrateResetSchedule()
+        // 자정 갱신을 쓰던 저장은 첫 갱신 때 실행 시각을 함께 보고 05시 기준으로 옮긴다 (StationProgress.migrateResetSchedule)
         // 특수 생성기 도입 전에 창고를 완성한 저장에는 현재 단계의 상자만 보충한다.
         if station.projects.completed(13) {
             let level = station.projects.completed(56) ? 3 : station.projects.completed(36) ? 2 : 1

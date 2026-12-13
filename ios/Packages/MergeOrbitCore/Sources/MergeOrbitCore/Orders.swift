@@ -178,13 +178,16 @@ public struct StationProgress: Codable, Equatable, Sendable {
             ?? tomorrow.addingTimeInterval(TimeInterval(resetHour) * 3600)
     }
 
-    /// 자정 갱신을 쓰던 저장은 다음 갱신을 그 자정 뒤 05:00로 옮긴다.
-    /// 00시에 이미 갱신했다고 보고 05시에 한 번 더 주지 않는다.
-    mutating func migrateResetSchedule() {
+    /// 자정 갱신을 쓰던 저장을 처음 갱신할 때 한 번만 05시 기준으로 옮긴다.
+    /// 저장 시각은 기록되어 있지 않으므로 추정하지 않는다. 확실한 근거는 둘뿐이다.
+    /// - 저장된 다음 자정(midnight): 마지막 횟수 사용은 그보다 앞선다.
+    /// - 첫 실행 시각(now): 저장은 그보다 앞선다.
+    /// 둘 중 이른 시각 이후의 첫 05:00에 갱신하면 이미 쓴 횟수가 두 번 갱신되지 않는다.
+    /// 예: 자정 직후 저장 뒤 04:59 첫 실행이면 그날 05:00, 자정 직후 저장 뒤 09:00 첫 실행이면
+    /// 저장이 05시 이후였을 가능성을 배제할 수 없어 다음 날 05:00.
+    mutating func migrateResetSchedule(now: Date) {
         guard resetSchedule == nil else { return }
-        let calendar = Calendar.current
-        nextReset = calendar.date(bySettingHour: Self.resetHour, minute: 0, second: 0, of: nextReset)
-            ?? nextReset.addingTimeInterval(TimeInterval(Self.resetHour) * 3600)
+        nextReset = Self.nextReset(after: min(now, nextReset))
         resetSchedule = Self.currentResetSchedule
     }
 
@@ -280,6 +283,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
     /** 05시가 지났으면 일일 횟수를 갱신하고 true */
     @discardableResult
     mutating func resetDailyCountersIfNeeded(now: Date) -> Bool {
+        migrateResetSchedule(now: now)
         guard now >= nextReset else { return false }
         nextReset = Self.nextReset(after: now)
         dailyCompleted = 0
