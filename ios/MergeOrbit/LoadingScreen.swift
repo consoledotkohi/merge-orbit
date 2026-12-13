@@ -1,8 +1,7 @@
 import SwiftUI
 
+/** S0 로딩 화면. 표시 시간을 정하지 않고, 준비가 끝나면 앱이 곧바로 S1로 바꾼다 */
 struct LoadingScreen: View {
-    static let duration: TimeInterval = 1.2
-
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var progress = 0.0
 
@@ -60,7 +59,7 @@ struct LoadingScreen: View {
                     .overlay(Capsule().stroke(Theme.panelEdge))
                     .frame(height: 8)
                     .onAppear {
-                        withAnimation(reduceMotion ? nil : .linear(duration: Self.duration)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) {
                             progress = 1
                         }
                     }
