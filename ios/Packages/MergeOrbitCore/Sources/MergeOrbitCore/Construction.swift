@@ -44,16 +44,19 @@ public struct Building: Identifiable, Equatable, Sendable {
 
     var finishes: Bool { stage + 1 == maxStage }
     var generatorUnlock: ItemChain? {
-        guard finishes else { return nil }
-        switch id {
-        case 12: return .hydrofarm
-        case 22: return .cometTank
-        case 32: return .sporeFarm
-        case 42: return .cargoDock
-        case 52: return .plasma
-        case 62: return .relic
-        default: return nil
-        }
+        finishes ? Self.generatorUnlocks[id] : nil
+    }
+
+    fileprivate static let generatorUnlocks: [Int: ItemChain] = [
+        12: .hydrofarm, 22: .cometTank, 32: .sporeFarm, 42: .cargoDock, 52: .plasma, 62: .relic
+    ]
+}
+
+extension ItemChain {
+    /// 생성기를 받으려면 완공해야 하는 건물. 시작 생성기는 nil.
+    public var generatorUnlockBuildingName: String? {
+        guard let id = Building.generatorUnlocks.first(where: { $0.value == self })?.key else { return nil }
+        return Construction().buildings(chapter: unlockChapter).first { $0.id == id }?.name
     }
 }
 

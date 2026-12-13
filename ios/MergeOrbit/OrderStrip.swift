@@ -24,7 +24,7 @@ struct OrderStrip: View {
     let height: CGFloat
     let delivered: (Delivery, CGPoint) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var replacing: SupplyOrder?
+    @State private var presented: OrderSheet?
     /** 화면에 그리는 카드 순서. 떠나는 카드는 스냅샷을 들고 빈자리를 지킨다. */
     @State private var slots: [Slot]
     @State private var windingUp: Set<Int> = []
@@ -42,6 +42,18 @@ struct OrderStrip: View {
     private struct Slot: Identifiable, Equatable {
         let id: Int
         var leaving: SupplyOrder?
+    }
+
+    private enum OrderSheet: Identifiable {
+        case recipe(Item)
+        case replacement(SupplyOrder)
+
+        var id: String {
+            switch self {
+            case .recipe(let item): item.assetName
+            case .replacement(let order): "replacement-\(order.id)"
+            }
+        }
     }
 
     private var orders: [SupplyOrder] { store.game.station.displayOrders }
@@ -88,38 +100,51 @@ struct OrderStrip: View {
         .onChange(of: orders.map(\.id)) { flushArrivals() }
         .onAppear { settleImmediately() }
         .onDisappear { settleImmediately() }
-        .sheet(item: $replacing) { order in
-            let waiting = order.replacementCost(at: store.now) > 0
-            // 막힌 보드에서는 결제를 권하지 않는다: 무료 대기만 보여 준다
-            let stuck = store.game.board.isStuck
-            let paid = SupplyOrder.paidReplacementCost
-            let left = Int(ceil(order.freeReplacementAt.timeIntervalSince(store.now)))
-            VStack(spacing: 14) {
-                let summary = requirements(order).map(\.title).joined(separator: ", ")
-                Text("\(order.guestName) · \(summary)").font(.headline)
-                    .multilineTextAlignment(.center).padding(.horizontal)
-                if waiting {
-                    Text("무료 교체까지 \(left / 60):\(String(format: "%02d", left % 60))")
-                        .font(stuck ? .title2.bold().monospacedDigit() : .body.monospacedDigit())
-                        .accessibilityLabel("무료 교체까지 \(left)초")
-                    if !stuck {
-                        Text("보유 스타 크레딧 \(store.game.station.credits)").font(.subheadline)
-                        Button("스타 크레딧 \(paid)으로 바로 교체") {
-                            if store.replaceOrder(id: order.id, maxCost: paid) { replacing = nil }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(paid > store.game.station.credits)
+        .sheet(item: $presented) { sheet in
+            switch sheet {
+            case .recipe(let item):
+                OrderRecipeSheet(item: item, isOnBoard: boardPosition(of: item) != nil) {
+                    if let position = boardPosition(of: item), store.selected != position {
+                        store.tap(position)
                     }
-                } else {
-                    Button("무료 교체") {
-                        if store.replaceOrder(id: order.id, maxCost: 0) { replacing = nil }
+                }
+            case .replacement(let order):
+                replacementSheet(order)
+            }
+        }
+    }
+
+    private func replacementSheet(_ order: SupplyOrder) -> some View {
+        let waiting = order.replacementCost(at: store.now) > 0
+        // 막힌 보드에서는 결제를 권하지 않는다: 무료 대기만 보여 준다
+        let stuck = store.game.board.isStuck
+        let paid = SupplyOrder.paidReplacementCost
+        let left = Int(ceil(order.freeReplacementAt.timeIntervalSince(store.now)))
+        return VStack(spacing: 14) {
+            let summary = requirements(order).map(\.title).joined(separator: ", ")
+            Text("\(order.guestName) · \(summary)").font(.headline)
+                .multilineTextAlignment(.center).padding(.horizontal)
+            if waiting {
+                Text("무료 교체까지 \(left / 60):\(String(format: "%02d", left % 60))")
+                    .font(stuck ? .title2.bold().monospacedDigit() : .body.monospacedDigit())
+                    .accessibilityLabel("무료 교체까지 \(left)초")
+                if !stuck {
+                    Text("보유 스타 크레딧 \(store.game.station.credits)").font(.subheadline)
+                    Button("스타 크레딧 \(paid)으로 바로 교체") {
+                        if store.replaceOrder(id: order.id, maxCost: paid) { presented = nil }
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(paid > store.game.station.credits)
                 }
-                Button("취소") { replacing = nil }
+            } else {
+                Button("무료 교체") {
+                    if store.replaceOrder(id: order.id, maxCost: 0) { presented = nil }
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .presentationDetents([.height(260)])
+            Button("취소") { presented = nil }
         }
+        .presentationDetents([.height(260)])
     }
 
     private func cell(_ order: SupplyOrder, departing: Bool, width: CGFloat) -> some View {
@@ -155,9 +180,11 @@ struct OrderStrip: View {
                 removal: .opacity
             ))
             .simultaneousGesture(LongPressGesture().onEnded { _ in
-                if !departing { replacing = order }
+                if !departing, presented == nil { presented = .replacement(order) }
             })
-            .accessibilityAction(named: "주문 교체") { if !departing { replacing = order } }
+            .accessibilityAction(named: "주문 교체") {
+                if !departing, presented == nil { presented = .replacement(order) }
+            }
             .accessibilityHidden(departing)
     }
 
@@ -165,7 +192,7 @@ struct OrderStrip: View {
 
     /** 납품은 탭 즉시 한 번만 처리하고, 화면은 떠나는 카드 스냅샷으로 연출한다. */
     private func deliver(_ order: SupplyOrder, buttonFrame: CGRect) {
-        guard replacing == nil, tasks[order.id] == nil,
+        guard presented == nil, tasks[order.id] == nil,
               let index = slots.firstIndex(where: { $0.id == order.id && $0.leaving == nil }),
               let result = store.deliver(orderID: order.id) else { return }
         slots[index].leaving = order
@@ -238,10 +265,8 @@ struct OrderStrip: View {
         let owned = departing ? group.quantity : store.game.board.count(of: item)
         let fulfilled = owned >= group.quantity
         return Button {
-            guard replacing == nil, !departing else { return }
-            if let position = BoardLayout.allPositions.first(where: { store.game.board[$0] == .item(item) }) {
-                store.tap(position)
-            }
+            guard presented == nil, !departing else { return }
+            presented = .recipe(item)
         } label: {
             ItemArt(name: item.assetName).frame(width: icon, height: icon)
                 .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 9))
@@ -261,6 +286,11 @@ struct OrderStrip: View {
         }
         .accessibilityLabel(item.name)
         .accessibilityValue("필요 \(group.quantity)개, 보유 \(owned)개")
+        .accessibilityHint("만드는 방법 보기")
+    }
+
+    private func boardPosition(of item: Item) -> BoardPosition? {
+        BoardLayout.allPositions.first { store.game.board[$0] == .item(item) }
     }
 
     private func card(_ order: SupplyOrder, groups: [Requirement], departing: Bool) -> some View {
@@ -328,6 +358,106 @@ struct OrderStrip: View {
         .background(LinearGradient(colors: [edge.opacity(0.55), Theme.panel], startPoint: .top, endPoint: .bottom),
                     in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(edge, lineWidth: 2))
+    }
+}
+
+private struct OrderRecipeSheet: View {
+    let item: Item
+    let isOnBoard: Bool
+    let showOnBoard: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    if item.level > 1 {
+                        let material = Item(chain: item.chain, level: item.level - 1)
+                        HStack(spacing: 8) {
+                            art(material.assetName)
+                            Image(systemName: "plus")
+                            art(material.assetName)
+                            Image(systemName: "arrow.right")
+                            art(item.assetName)
+                        }
+                        .accessibilityHidden(true)
+                        Text("Lv\(material.level) \(material.name) 2개를 합치면 Lv\(item.level) \(item.name) 완성")
+                            .font(.headline)
+                    } else {
+                        art(item.assetName)
+                            .accessibilityHidden(true)
+                        Text("Lv1 \(item.name) · 생성기에서 얻어요")
+                            .font(.headline)
+                    }
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            generatorArt
+                            source.fixedSize()
+                        }
+                        VStack(spacing: 8) {
+                            generatorArt
+                            source
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(12)
+                    .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16))
+
+                    if isOnBoard {
+                        Button("보드에서 보기") {
+                            showOnBoard()
+                            dismiss()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(Theme.selection)
+                        .controlSize(.large)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .padding(20)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .foregroundStyle(.white)
+            .navigationTitle("만드는 방법")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("닫기") { dismiss() }
+                        .tint(Theme.selection)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDragIndicator(.visible)
+    }
+
+    private var generatorArt: some View {
+        art("base-\(item.chain.rawValue)")
+            .accessibilityHidden(true)
+    }
+
+    private var source: some View {
+        VStack(spacing: 4) {
+            Text("출발 생성기 · \(item.chain.generatorName)")
+                .font(.headline)
+            if let building = item.chain.generatorUnlockBuildingName {
+                Text("\(item.chain.unlockChapter)장 \(building) 완공 시 획득")
+                    .font(.subheadline)
+            } else {
+                Text("처음부터 사용 가능")
+                    .font(.subheadline)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func art(_ name: String) -> some View {
+        ItemArt(name: name)
+            .frame(width: 64, height: 64)
+            .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
