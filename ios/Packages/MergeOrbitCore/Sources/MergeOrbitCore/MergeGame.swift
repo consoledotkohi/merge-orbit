@@ -459,6 +459,15 @@ extension MergeGame {
 
     public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
 
+    public var canRevisitPlanets: Bool { station.projects.completed(Building.lightningRail) }
+
+    public func revisitBuildings(in targetChapter: Int) -> [Building]? {
+        guard canRevisitPlanets, targetChapter < chapter else { return nil }
+        let buildings = station.projects.buildings(chapter: targetChapter)
+        guard !buildings.isEmpty, buildings.allSatisfy(\.isComplete) else { return nil }
+        return buildings
+    }
+
     /// 이전 단계의 요청을 재전송해도 코어가 두 번 빠지지 않도록 현재 견적과 비교한다.
     public mutating func build(_ building: Building, now: Date) -> Bool {
         guard buildings.contains(building) else { return false }

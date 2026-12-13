@@ -377,6 +377,9 @@ struct AffinityOverlay: View {
 
 struct WarpMap: View {
     let chapter: Int
+    var visitableChapters: Set<Int> = []
+    var revisitHint = "마을의 워프 지도에서 이전 행성을 방문할 수 있어요"
+    var onVisit: ((Int) -> Void)?
     @Environment(\.dismiss) private var dismiss
     private let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
     private let tints: [Color] = [Color(red: 0.62, green: 0.66, blue: 0.92), Color(red: 0.70, green: 0.90, blue: 1.0),
@@ -408,11 +411,20 @@ struct WarpMap: View {
                     }
                     .stroke(Theme.credit, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
                     ForEach(planets.indices, id: \.self) { index in
-                        planet(index).position(points[index])
+                        let destination = index + 1
+                        if let onVisit, visitableChapters.contains(destination) {
+                            Button { onVisit(destination) } label: { planet(index).contentShape(Rectangle()) }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("\(planets[index]), 방문하기")
+                                .position(points[index])
+                        } else {
+                            planet(index).position(points[index])
+                        }
                     }
                 }
             }
-            Text("클리어한 행성만 이동할 수 있어요").font(.footnote.bold())
+            Text(revisitHint).font(.footnote.bold()).multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, minHeight: 40)
                 .background(.black.opacity(0.3), in: Capsule())
                 .overlay(Capsule().stroke(Theme.panelEdge))

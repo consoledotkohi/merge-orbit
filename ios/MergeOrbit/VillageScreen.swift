@@ -7,6 +7,7 @@ private let penguinMarketID = 25
 struct VillageScreen: View {
     let store: GameStore
     @State private var showsMap = false
+    @State private var visitingChapter: Int?
     @State private var showsShop = false
     @State private var showsPenguinMarket = false
     @State private var notice: BuildNotice?
@@ -17,7 +18,10 @@ struct VillageScreen: View {
 
     var body: some View {
         let game = store.game
-        let buildings = game.buildings
+        let revisitedBuildings = visitingChapter.flatMap { game.revisitBuildings(in: $0) }
+        let viewedChapter = revisitedBuildings == nil ? game.chapter : visitingChapter ?? game.chapter
+        let buildings = revisitedBuildings ?? game.buildings
+        let isRevisiting = revisitedBuildings != nil
         let done = buildings.reduce(0) { $0 + $1.stage }
         let total = buildings.reduce(0) { $0 + $1.maxStage }
         GeometryReader { proxy in
@@ -26,7 +30,7 @@ struct VillageScreen: View {
                     Button { showsMap = true } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "globe.asia.australia.fill").foregroundStyle(Theme.credit)
-                            Text(Self.planets[game.chapter - 1]).font(.system(size: 15, weight: .heavy, design: .rounded))
+                            Text(Self.planets[viewedChapter - 1]).font(.system(size: 15, weight: .heavy, design: .rounded))
                             ProgressView(value: Double(done), total: Double(max(total, 1))).tint(Theme.credit).frame(width: 40)
                             Text("\(done)/\(total)").font(.caption.bold()).monospacedDigit()
                         }
@@ -34,17 +38,25 @@ struct VillageScreen: View {
                         .background(.black.opacity(0.4), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(Self.planets[game.chapter - 1]), 진행 \(done) / \(total), 워프 지도 열기")
-                    BalanceChip(currency: .cores, value: game.station.cores)
+                    .accessibilityLabel("\(Self.planets[viewedChapter - 1]), 진행 \(done) / \(total), 워프 지도 열기")
+                    if !isRevisiting { BalanceChip(currency: .cores, value: game.station.cores) }
                     Spacer(minLength: 0)
-                    Button { showsShop = true } label: {
-                        Image("btn-shop").resizable().frame(width: 40, height: 40)
+                    if isRevisiting {
+                        Button("현재 마을로") { visitingChapter = nil }
+                            .font(.subheadline.bold())
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 44)
+                    } else {
+                        Button { showsShop = true } label: {
+                            Image("btn-shop").resizable().frame(width: 40, height: 40)
+                        }
+                        .accessibilityLabel("상점")
                     }
-                    .accessibilityLabel("상점")
                 }
                 .foregroundStyle(.white)
-                VillageScene(store: store, width: proxy.size.width) { showsPenguinMarket = true }
-                buildList(buildings)
+                VillageScene(store: store, width: proxy.size.width, chapter: viewedChapter, buildings: buildings,
+                             openPenguinMarket: isRevisiting ? nil : { showsPenguinMarket = true })
+                buildList(buildings, chapter: viewedChapter, isRevisiting: isRevisiting)
             }
             .padding(.horizontal, 6)
         }
@@ -75,7 +87,17 @@ struct VillageScreen: View {
         }
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: notice)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.affinityNotice)
-        .fullScreenCover(isPresented: $showsMap) { WarpMap(chapter: game.chapter) }
+        .fullScreenCover(isPresented: $showsMap) {
+            let destinations = Self.planets.indices.map { $0 + 1 }.filter { store.game.revisitBuildings(in: $0) != nil }
+            WarpMap(chapter: store.game.chapter, visitableChapters: Set(destinations),
+                    revisitHint: store.game.canRevisitPlanets
+                        ? "클리어한 행성만 방문할 수 있어요"
+                        : "5장 번개 레일을 완공하면 이전 행성을 방문할 수 있어요") { target in
+                guard store.game.revisitBuildings(in: target) != nil else { return }
+                visitingChapter = target
+                showsMap = false
+            }
+        }
         .fullScreenCover(isPresented: $showsShop) { ShopScreen(store: store, tab: .cosmetic) }
         .sheet(isPresented: $showsPenguinMarket) { PenguinMarketSheet(store: store) }
         .fullScreenCover(item: Binding(get: { store.cutscene }, set: { store.cutscene = $0 })) { scene in
@@ -83,16 +105,19 @@ struct VillageScreen: View {
         }
     }
 
-    private func buildList(_ buildings: [Building]) -> some View {
+    private func buildList(_ buildings: [Building], chapter: Int, isRevisiting: Bool) -> some View {
         let available = buildings.filter { $0.isUnlocked && $0.cost != nil }
         let ordered = buildings.sorted { rank($0) < rank($1) }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("건설").font(.system(size: 17, weight: .heavy, design: .rounded)).accessibilityAddTraits(.isHeader)
-                Text("지금 지을 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.cores }.count)")
-                    .font(.caption.bold()).foregroundStyle(.white.opacity(0.75))
+                Text(isRevisiting ? "복구 완료 건물" : "건설")
+                    .font(.system(size: 17, weight: .heavy, design: .rounded)).accessibilityAddTraits(.isHeader)
+                if !isRevisiting {
+                    Text("지금 지을 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.cores }.count)")
+                        .font(.caption.bold()).foregroundStyle(.white.opacity(0.75))
+                }
                 Spacer()
-                if store.game.station.dailyLimit > 0 {
+                if !isRevisiting, store.game.station.dailyLimit > 0 {
                     Text("일일 주문 \(store.game.station.dailyCompleted)/\(store.game.station.dailyLimit)")
                         .font(.caption.bold()).foregroundStyle(Theme.credit)
                 }
@@ -100,7 +125,7 @@ struct VillageScreen: View {
             .foregroundStyle(.white)
             ScrollView {
                 VStack(spacing: 6) {
-                    if store.game.chapter > 2 {
+                    if !isRevisiting, chapter > 2 {
                         Button { showsPenguinMarket = true } label: {
                             HStack {
                                 Label("펭귄 마켓", systemImage: "building.2")
@@ -115,10 +140,11 @@ struct VillageScreen: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("펭귄 마켓 상세")
                     }
-                    ForEach(ordered) { row($0) }
+                    ForEach(ordered) { row($0, chapter: chapter, isRevisiting: isRevisiting) }
                 }
                 .padding(.bottom, 84)
             }
+            .id(chapter)
             .scrollIndicators(.hidden)
         }
         .padding(8)
@@ -132,8 +158,7 @@ struct VillageScreen: View {
         return (building.cost ?? .max) <= store.game.station.cores ? 0 : 1
     }
 
-    private func row(_ building: Building) -> some View {
-        let chapter = store.game.chapter
+    private func row(_ building: Building, chapter: Int, isRevisiting: Bool) -> some View {
         let site = VillageSite.site(for: building.name)
         let affordable = building.cost.map { $0 <= store.game.station.cores } ?? false
         return HStack(spacing: 8) {
@@ -149,7 +174,7 @@ struct VillageScreen: View {
             .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 10))
             .saturation(building.isUnlocked ? 1 : 0).opacity(building.isUnlocked ? 1 : 0.5)
             .accessibilityHidden(true)
-            if building.id == penguinMarketID {
+            if !isRevisiting, building.id == penguinMarketID {
                 Button { showsPenguinMarket = true } label: {
                     HStack(spacing: 6) {
                         summary(building)
@@ -164,7 +189,7 @@ struct VillageScreen: View {
                 summary(building)
             }
             Spacer(minLength: 4)
-            if let cost = building.cost, building.isUnlocked {
+            if !isRevisiting, let cost = building.cost, building.isUnlocked {
                 Button {
                     build(building)
                 } label: {
@@ -351,15 +376,16 @@ private struct PenguinMarketSheet: View {
 private struct VillageScene: View {
     let store: GameStore
     let width: CGFloat
-    let openPenguinMarket: () -> Void
+    let chapter: Int
+    let buildings: [Building]
+    let openPenguinMarket: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        let chapter = store.game.chapter
         let scale = width / 390
         ZStack(alignment: .topLeading) {
             Image("village-ch\(chapter)-background").resizable().frame(width: width, height: 320 * scale)
-            ForEach(store.game.buildings.sorted { slot($0).y < slot($1).y }) { building in
+            ForEach(buildings.sorted { slot($0).y < slot($1).y }) { building in
                 if let site = VillageSite.site(for: building.name) {
                     let spot = site.slot
                     let art = Image("village-ch\(chapter)-\(site.key)-\(building.stage)").resizable()
@@ -367,7 +393,7 @@ private struct VillageScene: View {
                         .opacity(building.isUnlocked || building.stage > 0 ? 1 : 0.55)
                         .accessibilityLabel("\(building.name) \(building.stage)단계")
                     Group {
-                        if building.id == penguinMarketID {
+                        if building.id == penguinMarketID, let openPenguinMarket {
                             Button(action: openPenguinMarket) { art }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("펭귄 마켓 건물")
@@ -389,12 +415,11 @@ private struct VillageScene: View {
         VillageSite.site(for: building.name).map { CGPoint(x: $0.slot.x, y: $0.slot.y) } ?? .zero
     }
 
-    /// 입주한 종족만 걷기 그림으로 돌아다닌다. 이 챕터 주민을 먼저 세운다.
-    /// 지난 행성 재방문(워프)이 아직 없어서 지난 챕터 주민도 지금 마을에 함께 보인다.
+    /// 방문한 행성에서는 그곳의 입주민을 보여 준다. 현재 마을에는 앞선 행성의 입주민도 들른다.
     private var residents: [Guest] {
-        let chapter = store.game.chapter
         let movedIn = store.game.station.residents.filter { $0.chapter <= chapter }
-        let ordered = movedIn.filter { $0.chapter == chapter } + movedIn.filter { $0.chapter < chapter }.reversed()
+        let local = movedIn.filter { $0.chapter == chapter }
+        let ordered = chapter == store.game.chapter ? local + movedIn.filter { $0.chapter < chapter }.reversed() : local
         return ordered.prefix(6).map(Guest.init(species:))
     }
 }
