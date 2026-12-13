@@ -15,7 +15,9 @@ struct OrderStrip: View {
                         card(order)
                             .frame(width: (proxy.size.width - (store.game.station.orders.count > 3 ? 30 : 12)) / 3)
                             .contentShape(Rectangle())
-                            .onLongPressGesture { replacing = order }
+                            .simultaneousGesture(LongPressGesture().onEnded { _ in
+                                replacing = order
+                            })
                             .accessibilityAction(named: "주문 교체") { replacing = order }
                     }
                 }
@@ -51,6 +53,7 @@ struct OrderStrip: View {
             HStack(spacing: 6) {
                 GuestPortrait(name: order.guestName).frame(width: min(44, icon), height: min(44, icon))
                 Button {
+                    guard replacing == nil else { return }
                     if let position = BoardLayout.allPositions.first(where: { store.game.board[$0] == .item(order.item) }) {
                         store.tap(position)
                     }
@@ -77,6 +80,7 @@ struct OrderStrip: View {
             GeometryReader { geo in
                 if ready {
                     Button {
+                        guard replacing == nil else { return }
                         let frame = geo.frame(in: .named("station"))
                         if let result = store.deliver(orderID: order.id) {
                             delivered(result, CGPoint(x: frame.midX, y: frame.minY))
