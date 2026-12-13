@@ -496,10 +496,18 @@ private struct SeasonPassTab: View {
                         .accessibilityFocused($focus, equals: .claim(tier))
                     }
                 }
+                if let next = upcoming.first {
+                    lockedReward(next, reward: rewards[next - 1], points: pass.points)
+                }
             }
 
-            DisclosureGroup("무료 보상 기록과 다음 단계") {
+            DisclosureGroup {
                 VStack(spacing: 10) {
+                    if claimed.isEmpty && upcoming.count <= 1 {
+                        Text("표시할 무료 보상 기록과 이후 단계가 없어요.")
+                            .font(.subheadline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     ForEach(claimed.reversed(), id: \.self) { tier in
                         let reward = rewards[tier - 1]
                         rewardCard(tier, title: reward.title, state: "받음", symbol: "checkmark.circle.fill") {
@@ -508,21 +516,14 @@ private struct SeasonPassTab: View {
                             EmptyView()
                         }
                     }
-                    ForEach(upcoming, id: \.self) { tier in
-                        let reward = rewards[tier - 1]
-                        let needed = tier * SeasonInfo.pointsPerTier - pass.points
-                        rewardCard(tier, title: reward.title,
-                                   state: "미달 · \(needed.formatted())포인트 더 필요", symbol: "lock.fill") {
-                            reward.icon
-                        } action: {
-                            EmptyView()
-                        }
+                    ForEach(upcoming.dropFirst(), id: \.self) { tier in
+                        lockedReward(tier, reward: rewards[tier - 1], points: pass.points)
                     }
                 }
-                .padding(.top, 8)
+            } label: {
+                Text("무료 보상 기록과 다음 단계").font(.headline)
             }
-            .font(.headline)
-            .tint(Theme.credit)
+            .disclosureGroupStyle(SeasonDisclosureStyle(symbol: "gift.fill"))
 
             DisclosureGroup {
                 VStack(spacing: 10) {
@@ -536,17 +537,26 @@ private struct SeasonPassTab: View {
                         }
                     }
                 }
-                .padding(.top, 8)
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("프리미엄 보상 미리보기").font(.headline)
                     Text("\(won(9_900)) · 결제 준비 중").font(.subheadline)
                 }
             }
-            .tint(Theme.credit)
+            .disclosureGroupStyle(SeasonDisclosureStyle(symbol: "star.fill"))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 2)
+    }
+
+    private func lockedReward(_ tier: Int, reward: SeasonReward, points: Int) -> some View {
+        let needed = tier * SeasonInfo.pointsPerTier - points
+        return rewardCard(tier, title: reward.title,
+                          state: "잠김 · \(needed.formatted())포인트 더 필요", symbol: "lock.fill") {
+            reward.icon
+        } action: {
+            EmptyView()
+        }
     }
 
     private func header(_ pass: SeasonPass, now: Date) -> some View {
@@ -648,6 +658,49 @@ private struct SeasonPassTab: View {
         case "decor": Image(systemName: "sparkles").resizable().scaledToFit().foregroundStyle(Theme.credit)
         case "board": Image(systemName: "square.grid.3x3.fill").resizable().scaledToFit().foregroundStyle(Theme.selection)
         default: Image(image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+private struct SeasonDisclosureStyle: DisclosureGroupStyle {
+    let symbol: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    configuration.isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 32, height: 32)
+                        .background(Palette.sky, in: RoundedRectangle(cornerRadius: 8))
+                        .accessibilityHidden(true)
+                    configuration.label
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.subheadline.bold())
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .lightCard()
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? "펼쳐짐" : "접힘")
+
+            if configuration.isExpanded {
+                configuration.content
+            }
         }
     }
 }
