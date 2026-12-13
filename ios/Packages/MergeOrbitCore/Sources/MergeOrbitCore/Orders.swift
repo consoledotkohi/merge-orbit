@@ -312,3 +312,14 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return delivery
     }
 }
+
+extension StationProgress {
+    mutating func credit(_ reward: CapsuleReward) {
+        switch reward {
+        case .credits(let amount): credits += amount
+        case .cores(let amount): cores += amount
+        case .darkMatter(let amount): darkMatter += amount
+        case .energy: break // 에너지는 MergeGame이 관리한다.
+        }
+    }
+}

@@ -24,8 +24,8 @@ private func stockedGame(lateItems: Bool = false) -> MergeGame {
 }
 
 // 자원과 진행도는 실제 저장 형식을 통해 주입해 게임에 테스트 전용 API를 두지 않는다.
-private func funded(_ original: MergeGame, credits: Int = 0, cores: Int = 0, dark: Int = 0,
-                    chapter: Int = 1) throws -> MergeGame {
+func funded(_ original: MergeGame, credits: Int = 0, cores: Int = 0, dark: Int = 0,
+            chapter: Int = 1) throws -> MergeGame {
     let data = try JSONEncoder().encode(original)
     var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     var station = try #require(json["station"] as? [String: Any])
@@ -56,6 +56,19 @@ private func unlockedGame() throws -> MergeGame {
 }
 
 struct OrderTests {
+    @Test func deliveryCapsuleIssuedOnlyOnce() throws {
+        var game = stockedGame()
+        var rng = FixedRandom(value: 0)
+        let id = game.station.orders[0].id
+        let result = game.deliver(orderID: id, now: start, using: &rng)
+        try #require(result != nil)
+        #expect(game.deliver(orderID: id, now: start, using: &rng) == nil)
+        #expect(game.pendingSpecials == [SpecialGenerator(kind: .capsule, level: 1)])
+        let positions = game.placePendingSpecials()
+        #expect(positions.count == 1)
+        #expect(game.pendingSpecials.isEmpty)
+    }
+
     @Test func firstTwoOrdersAndEconomy() {
         let game = MergeGame.newGame(now: start)
         let orders = game.station.orders
@@ -157,12 +170,14 @@ struct OrderTests {
     @Test func levelUpCarriesExperienceOverAndRefillsEnergy() throws {
         var game = stockedGame()
         var earned = 0
+        var rng = FixedRandom(value: .max)
         for i in 0..<18 {
             let order = game.station.orders[i % 3]
-            let result = game.deliver(orderID: order.id, now: start)
+            let result = game.deliver(orderID: order.id, now: start, using: &rng)
             let delivery = try #require(result)
             earned += order.experience
             if earned >= 50 {
+                #expect(game.pendingSpecials == [SpecialGenerator(kind: .capsule, level: 1)])
                 #expect(delivery.newLevel == 2)
                 #expect(delivery.credits == order.credits + 100)
                 #expect(game.station.darkMatter == 5)
@@ -366,6 +381,14 @@ struct ChapterFlowTests {
             let data = try JSONEncoder().encode(game)
             game = try JSONDecoder().decode(MergeGame.self, from: data)
             #expect(game.chapter == min(chapter + 1, 7))
+            let sources = BoardLayout.allPositions.compactMap { position -> SpecialGenerator? in
+                guard case .special(let source) = game.board[position] else { return nil }
+                return source
+            }
+            let crateLevel = chapter >= 5 ? 3 : chapter >= 3 ? 2 : 1
+            #expect(sources.filter { $0.kind == .crate }.map(\.level) == [crateLevel])
+            #expect(sources.filter { $0.kind == .capsule && $0.level == 3 }.count == chapter)
+            #expect(game.pendingSpecials.isEmpty)
             #expect(game.station.darkMatter == chapter * 30)
             #expect(game.station.dailyLimit == (chapter >= 5 ? 4 : 3))
             #expect(game.station.orders.count == (chapter >= 6 ? 5 : chapter >= 3 ? 4 : 3))

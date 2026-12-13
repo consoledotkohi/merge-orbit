@@ -265,7 +265,7 @@ private struct BottomBar: View {
             }
 
             // M9 정보 바
-            Button { page = .catalog } label: { InfoBar(store: store) }
+            InfoBar(store: store) { page = .catalog }
 
             // M9a 정리
             Button { store.sortBoard() } label: {
@@ -292,6 +292,25 @@ private struct BottomBar: View {
 
 private struct InfoBar: View {
     let store: GameStore
+    let openCatalog: () -> Void
+    @State private var pending: SkipOffer?
+
+    private struct SkipOffer: Identifiable, Hashable {
+        let position: BoardPosition
+        let pieceID: Int
+        let source: SpecialGenerator
+        let cost: Int
+        var id: Self { self }
+    }
+
+    private var offer: SkipOffer? {
+        guard let position = store.selected,
+              case .special(let source) = store.game.board[position],
+              let pieceID = store.pieceID(at: position),
+              let until = source.cooldownUntil, until > store.now,
+              let cost = source.skipCost(at: store.now) else { return nil }
+        return SkipOffer(position: position, pieceID: pieceID, source: source, cost: cost)
+    }
 
     private var hint: String {
         let game = store.game
@@ -315,6 +334,33 @@ private struct InfoBar: View {
     }
 
     var body: some View {
+        let current = offer
+        Button {
+            if let current {
+                if pending == nil && offer == current { pending = current }
+            } else {
+                openCatalog()
+            }
+        } label: {
+            content
+        }
+        .onChange(of: current) { _, next in
+            if pending != next { pending = nil }
+        }
+        .alert(item: $pending) { request in
+            Alert(
+                title: Text("\(request.source.name) 대기 건너뛰기"),
+                message: Text("다크 매터 \(request.cost)개를 사용할까요?"),
+                primaryButton: .default(Text("사용")) {
+                    guard offer == request else { return }
+                    _ = store.skipCooldown(at: request.position, maxCost: request.cost)
+                },
+                secondaryButton: .cancel(Text("취소"))
+            )
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 2) {
             switch store.selected.map({ store.game.board[$0] }) {
             case .item(let item):
@@ -329,6 +375,28 @@ private struct InfoBar: View {
                 Text(hint)
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.panelEdge)
+            case .special(let source):
+                Text(source.name)
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                HStack(spacing: 3) {
+                    Text("남은 \(source.remaining(at: store.now))회")
+                    if let until = source.cooldownUntil, until > store.now {
+                        let seconds = Int(ceil(until.timeIntervalSince(store.now)))
+                        Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
+                            .monospacedDigit()
+                    }
+                }
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.panelEdge)
+                if let offer {
+                    HStack(spacing: 3) {
+                        Text("건너뛰기")
+                        Image("topbar-darkmatter").resizable().frame(width: 13, height: 13)
+                            .clipShape(Circle()).accessibilityLabel("다크 매터")
+                        Text("\(offer.cost)")
+                    }
+                    .font(.caption.bold())
+                }
             default:
                 HStack(spacing: 4) {
                     BiboPortrait().frame(width: 28, height: 28)

@@ -272,6 +272,18 @@ struct CellContent: View {
                     ItemArt(name: item.assetName)
                 case .generator(let generator):
                     GeneratorView(generator: generator, side: side)
+                case .special(let source):
+                    ItemArt(name: source.assetName)
+                        .overlay(alignment: .topLeading) {
+                            TimelineView(.explicit([Date.now, source.cooldownUntil].compactMap { $0 }.sorted())) { context in
+                                Text("\(source.remaining(at: context.date))")
+                                    .font(.system(size: side * 0.2, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 4)
+                                    .background(Theme.boardFrame, in: Capsule())
+                                    .padding(2)
+                            }
+                        }
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)

@@ -14,7 +14,7 @@ struct Piece: Identifiable, Equatable {
 
     let id: Int
     var position: BoardPosition
-    let cell: Cell
+    var cell: Cell
     var entrance: Entrance
 }
 
@@ -93,6 +93,7 @@ final class GameStore {
         } else {
             game = .newGame(now: now)
         }
+        game.placePendingSpecials()
         for position in BoardLayout.allPositions where game.board[position].isMovable {
             addPiece(at: position, entrance: .none)
         }
@@ -120,6 +121,9 @@ final class GameStore {
 
     func tap(_ position: BoardPosition) {
         switch game.board[position] {
+        case .special:
+            selected = position
+            openSpecial(at: position)
         case .generator:
             selected = position
             produce(at: position)
@@ -255,8 +259,12 @@ final class GameStore {
             }
             return false
         }
-        for position in BoardLayout.allPositions where game.board[position].isMovable && pieceID(at: position) == nil {
-            addPiece(at: position, entrance: .pop)
+        for position in BoardLayout.allPositions where game.board[position].isMovable {
+            if let id = pieceID(at: position) {
+                if pieces[id]?.cell != game.board[position] { pieces[id]?.cell = game.board[position] }
+            } else {
+                addPiece(at: position, entrance: .pop)
+            }
         }
         save()
         return true
@@ -299,6 +307,52 @@ final class GameStore {
     }
 
     // MARK: 내부
+
+    @discardableResult
+    func skipCooldown(at position: BoardPosition, maxCost: Int) -> Bool {
+        guard game.skipCooldown(at: position, now: .now, maxCost: maxCost) else {
+            if game.station.darkMatter < maxCost { showToast("다크 매터가 부족해요") }
+            return false
+        }
+        if let id = pieceID(at: position) { pieces[id]?.cell = game.board[position] }
+        save()
+        return true
+    }
+
+    private func openSpecial(at position: BoardPosition) {
+        let before = game.discovered
+        let id = pieceID(at: position)
+        switch game.openSpecial(at: position, now: .now) {
+        case .produced(let item, let target):
+            addPiece(at: target, entrance: .fly(from: position))
+            addEffect(.spawn(chain: item.chain), at: position)
+            if !before.contains(item) { showDiscovery(item) }
+        case .reward(let reward):
+            switch reward {
+            case .credits(let amount): showToast("크레딧 +\(amount)")
+            case .cores(let amount): showToast("코어 +\(amount)")
+            case .darkMatter(let amount): showToast("다크 매터 +\(amount)")
+            case .energy(let amount):
+                energyBumpToken += 1
+                showToast("에너지 +\(amount)")
+            }
+        case .cooldown, .notSpecial: return
+        case .boardFull:
+            if let id { bump(&shakeTokens, id) }
+            Haptics.error()
+            showToast("보드가 꽉 찼어요")
+            return
+        }
+        if game.board[position] == .empty {
+            removePiece(id)
+            selected = nil
+        } else if let id {
+            pieces[id]?.cell = game.board[position]
+            bump(&squishTokens, id)
+        }
+        Haptics.produce()
+        save()
+    }
 
     private func produce(at position: BoardPosition) {
         let before = game.discovered
@@ -357,6 +411,7 @@ final class GameStore {
         case .item(let item): (item.chain, item.level)
         // 생성기 레벨업은 고단계 아이템만큼 화려하게
         case .generator(let generator): (generator.chain, min(ItemChain.maxLevel, generator.level + 4))
+        case .special(let source): (.relic, source.level + 3)
         case .empty, .scrap: (.miner, 1)
         }
     }
@@ -382,6 +437,11 @@ final class GameStore {
     }
 
     private func save() {
+        if !game.pendingSpecials.isEmpty {
+            for position in game.placePendingSpecials() {
+                addPiece(at: position, entrance: .pop)
+            }
+        }
         do {
             try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(game).write(to: saveURL, options: .atomic)

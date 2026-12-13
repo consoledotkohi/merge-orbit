@@ -39,6 +39,7 @@ public struct MergeGame: Codable, Sendable {
     public private(set) var chapter: Int
     public private(set) var station: StationProgress
     private var tutorialDropsRemaining: Int?
+    public private(set) var pendingSpecials: [SpecialGenerator] = []
     /** 처음 만들어 본 아이템 (도감) */
     public private(set) var discovered: Set<Item>
 
@@ -88,7 +89,7 @@ public struct MergeGame: Codable, Sendable {
             board[to] = source
             board[from] = .empty
             return .moved
-        case .item, .generator:
+        case .item, .generator, .special:
             board[to] = source
             board[from] = target
             return .swapped
@@ -102,6 +103,8 @@ public struct MergeGame: Codable, Sendable {
         switch (a, b) {
         case (.item(let x), .item(let y)) where x == y:
             x.merged.map(Cell.item)
+        case (.special(let x), .special(let y)):
+            x.merged(with: y).map(Cell.special)
         case (.generator(let x), .generator(let y)) where x == y:
             x.merged.map(Cell.generator)
         default:
@@ -204,7 +207,7 @@ public struct MergeGame: Codable, Sendable {
         let freePositions = BoardLayout.allPositions.filter {
             switch board[$0] {
             case .empty, .item: true
-            case .scrap, .generator: false
+            case .scrap, .generator, .special: false
             }
         }
         let items = freePositions
@@ -234,10 +237,16 @@ extension MergeGame {
         storageCapacity = try values.decode(Int.self, forKey: .storageCapacity)
         chapter = try values.decode(Int.self, forKey: .chapter)
         discovered = try values.decode(Set<Item>.self, forKey: .discovered)
+        pendingSpecials = try values.decodeIfPresent([SpecialGenerator].self, forKey: .pendingSpecials) ?? []
         tutorialDropsRemaining = try values.decodeIfPresent(Int.self, forKey: .tutorialDropsRemaining)
         // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
             ?? StationProgress(board: board, chapter: chapter, now: .now)
+        // 특수 생성기 도입 전에 창고를 완성한 저장에는 현재 단계의 상자만 보충한다.
+        if station.projects.completed(13) {
+            let level = station.projects.completed(56) ? 3 : station.projects.completed(36) ? 2 : 1
+            grantCrate(level: level)
+        }
     }
 
     public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
@@ -255,10 +264,15 @@ extension MergeGame {
         if building.id == Building.branchOffice && building.finishes {
             storageCapacity = min(storageCapacity + 1, Self.maximumStorageCapacity)
         }
+        if building.id == 13 && building.finishes { grantCrate(level: 1) }
         if building.finishes && buildings.allSatisfy(\.isComplete) {
             station.completeChapter()
+            if chapter == 3 { grantCrate(level: 2) }
+            if chapter == 5 { grantCrate(level: 3) }
+            grant(SpecialGenerator(kind: .capsule, level: 3))
             if chapter < 7 { chapter += 1 }
         }
+        placePendingSpecials()
         refreshDay(now: now)
         return true
     }
@@ -268,9 +282,23 @@ extension MergeGame {
     }
 
     public mutating func deliver(orderID: Int, now: Date) -> Delivery? {
+        var rng = SystemRandomNumberGenerator()
+        return deliver(orderID: orderID, now: now, using: &rng)
+    }
+
+    public mutating func deliver<R: RandomNumberGenerator>(
+        orderID: Int, now: Date, using rng: inout R
+    ) -> Delivery? {
         refreshDay(now: now)
-        let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now)
-        if delivery?.leveledUp == true { energy.refill(now: now) }
+        let oldLevel = station.level
+        guard let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now) else { return nil }
+        if delivery.leveledUp {
+            energy.refill(now: now)
+            for _ in oldLevel..<station.level { grant(SpecialGenerator(kind: .capsule, level: 1)) }
+        }
+        if Double.random(in: 0..<1, using: &rng) < 0.05 {
+            grant(SpecialGenerator(kind: .capsule, level: 1))
+        }
         return delivery
     }
 
@@ -278,5 +306,88 @@ extension MergeGame {
     public mutating func replaceOrder(id: Int, now: Date, maxCost: Int = 0) -> Bool {
         refreshDay(now: now)
         return station.replace(id: id, board: board, chapter: chapter, now: now, maxCost: maxCost)
+    }
+}
+
+extension MergeGame {
+    /// 보상 공간이 없으면 저장했다가 빈칸이 생긴 직후에 배치한다.
+    private mutating func grant(_ source: SpecialGenerator) {
+        pendingSpecials.append(source)
+    }
+
+    @discardableResult
+    public mutating func placePendingSpecials() -> [BoardPosition] {
+        var placed: [BoardPosition] = []
+        while !pendingSpecials.isEmpty, let spot = board.nearestEmpty(to: BoardPosition(column: 3, row: 6)) {
+            board[spot] = .special(pendingSpecials.removeFirst())
+            placed.append(spot)
+        }
+        return placed
+    }
+
+    private mutating func grantCrate(level: Int) {
+        let upgraded = SpecialGenerator(kind: .crate, level: level)
+        for position in BoardLayout.allPositions {
+            guard case .special(let current) = board[position], current.kind == .crate else { continue }
+            if level > current.level { board[position] = .special(upgraded) }
+            return
+        }
+        if let index = pendingSpecials.firstIndex(where: { $0.kind == .crate }) {
+            if level > pendingSpecials[index].level { pendingSpecials[index] = upgraded }
+        } else {
+            grant(upgraded)
+        }
+    }
+
+    public mutating func skipCooldown(at position: BoardPosition, now: Date, maxCost: Int) -> Bool {
+        guard case .special(var source) = board[position],
+              let cost = source.skipCost(at: now), cost <= maxCost,
+              station.pay(StoragePrice(currency: .darkMatter, amount: cost)) else { return false }
+        source.skip()
+        board[position] = .special(source)
+        return true
+    }
+
+    public mutating func openSpecial(at position: BoardPosition, now: Date) -> SpecialResult {
+        var rng = SystemRandomNumberGenerator()
+        return openSpecial(at: position, now: now, using: &rng)
+    }
+
+    public mutating func openSpecial<R: RandomNumberGenerator>(
+        at position: BoardPosition, now: Date, using rng: inout R
+    ) -> SpecialResult {
+        guard case .special(var source) = board[position] else { return .notSpecial }
+        guard source.remaining(at: now) > 0 else { return .cooldown }
+        switch source.kind {
+        case .crate:
+            guard let target = board.nearestEmpty(to: position) else { return .boardFull }
+            let item = source.drop(chains: board.generatorChains, orders: station.orders, using: &rng)
+            source.use(now: now)
+            board[position] = .special(source)
+            board[target] = .item(item)
+            discovered.insert(item)
+            return .produced(item, at: target)
+        case .capsule:
+            energy.regenerate(now: now)
+            source.use(now: now)
+            let reward: CapsuleReward
+            if source.isEmpty && source.level == 3 {
+                reward = .darkMatter(3)
+            } else {
+                switch Int.random(in: 0..<100, using: &rng) {
+                case 0..<50: reward = .credits(10 * source.level)
+                case 50..<75: reward = energy.isFull ? .credits(10 * source.level) : .energy(min(5, Energy.maximum - energy.current))
+                case 75..<98: reward = .cores(source.level)
+                default: reward = .darkMatter(1)
+                }
+            }
+            if case .energy(let amount) = reward {
+                energy.add(amount, now: now)
+            } else {
+                station.credit(reward)
+            }
+            board[position] = source.isEmpty ? .empty : .special(source)
+            return .reward(reward)
+        }
     }
 }
