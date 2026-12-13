@@ -321,6 +321,19 @@ struct AffinityOverlay: View {
     var goToVillage: (() -> Void)?
     let close: () -> Void
 
+    init(guest: Guest, stage: Int, movedIn: Bool, goToVillage: (() -> Void)? = nil, close: @escaping () -> Void) {
+        self.guest = guest
+        self.stage = stage
+        self.movedIn = movedIn
+        self.goToVillage = goToVillage
+        self.close = close
+    }
+
+    init(notice: AffinityNotice, goToVillage: (() -> Void)?, close: @escaping () -> Void) {
+        self.init(guest: Guest(species: notice.species), stage: notice.hearts, movedIn: notice.movedIn,
+                  goToVillage: goToVillage, close: close)
+    }
+
     var body: some View {
         OverlayCard(dismiss: nil) {
             VStack(spacing: 12) {
@@ -332,12 +345,16 @@ struct AffinityOverlay: View {
                 Hearts(stage: stage, size: 20)
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "quote.opening").foregroundStyle(Palette.cardEdge)
-                    Text(guest.story).font(.system(size: 15, weight: .semibold, design: .rounded))
+                    Text(guest.story(stage: stage) ?? "").font(.system(size: 15, weight: .semibold, design: .rounded))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
                 .padding(14)
                 .background(Color(red: 0.93, green: 0.94, blue: 1.0), in: RoundedRectangle(cornerRadius: 14))
+                if movedIn {
+                    Text("\(guest.name) 주문 스타 크레딧 +\(Affinity.residentBonusPercent)%")
+                        .font(.footnote.bold()).foregroundStyle(Palette.cardEdge)
+                }
                 if movedIn, let goToVillage {
                     Button(action: goToVillage) { Label("마을로 가기", systemImage: "house.fill") }
                         .buttonStyle(ChunkyButtonStyle(tone: .gold, height: 50))

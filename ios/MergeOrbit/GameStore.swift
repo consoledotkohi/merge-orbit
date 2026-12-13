@@ -47,6 +47,14 @@ struct BoardEffect: Identifiable {
     }
 }
 
+/** O6: 하트가 오르거나 입주했을 때 띄우는 알림 */
+struct AffinityNotice: Identifiable, Equatable {
+    let id = UUID()
+    let species: GuestSpecies
+    let hearts: Int
+    let movedIn: Bool
+}
+
 /** 머지 화면 상태. 게임 규칙은 MergeOrbitCore.MergeGame이 갖고, 여기서는 화면용 상태, 연출, 저장을 맡는다 */
 @MainActor
 @Observable
@@ -62,6 +70,9 @@ final class GameStore {
     var cooldownPosition: BoardPosition?
     /** O3: 납품 보상 연출이 끝난 뒤 띄운다 */
     var levelUp: LevelUpNotice?
+    /** O6: 레벨업 창이 닫힌 뒤 차례로 띄운다 */
+    private(set) var affinityNotices: [AffinityNotice] = []
+    var affinityNotice: AffinityNotice? { levelUp == nil ? affinityNotices.first : nil }
     /** O5: 재생할 컷신. 건설 완료 창(O4)을 닫으면 이어서 튼다 */
     var cutscene: Cutscene?
     private var pendingCutscene: Cutscene?
@@ -269,6 +280,13 @@ final class GameStore {
                 self?.levelUp = notice
             }
         }
+        if let change = result.affinity, change.heartRaised || change.movedIn {
+            let notice = AffinityNotice(species: change.species, hearts: change.heartsAfter, movedIn: change.movedIn)
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1_300))
+                self?.affinityNotices.append(notice)
+            }
+        }
         for position in result.positions {
             removePiece(pieceID(at: position))
             if selected == position { selected = nil }
@@ -294,8 +312,18 @@ final class GameStore {
         return true
     }
 
+    #if DEBUG
+    /** 스크린샷용 */
+    func showAffinityNotice(_ notice: AffinityNotice) { affinityNotices.append(notice) }
+    #endif
+
+    func dismissAffinityNotice() {
+        if !affinityNotices.isEmpty { affinityNotices.removeFirst() }
+    }
+
     @discardableResult
     func build(_ building: Building) -> Bool {
+        let residentsBefore = game.station.residents
         guard game.build(building, now: .now) else {
             if game.board.emptyCount == 0 && game.buildings.contains(building) && building.isUnlocked,
                let cost = building.cost, game.station.cores >= cost {
@@ -309,6 +337,10 @@ final class GameStore {
             } else {
                 addPiece(at: position, entrance: .pop)
             }
+        }
+        // 나무 위 숙소 완성: 이미 하트 5개인 종족이 한꺼번에 입주한다
+        for species in game.station.residents where !residentsBefore.contains(species) {
+            affinityNotices.append(AffinityNotice(species: species, hearts: Affinity.maxHearts, movedIn: true))
         }
         // 챕터 마지막 스토리 건물을 다 지으면 그 챕터 컷신
         if building.id % 10 == 6, building.stage + 1 == building.maxStage {

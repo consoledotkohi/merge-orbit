@@ -1,0 +1,92 @@
+import Foundation
+
+/** 손님 종족 14종. rawValue는 앱 그림 이름(<id>-face, resident-<id>-walk1)과 같다 */
+public enum GuestSpecies: String, CaseIterable, Codable, Sendable {
+    case tinkerbot, porong, pengla, fros, murimuri, kkumul, octo, lumiwhale
+    case sparky, lepto, echoling, owlprof, oldlumen, nova
+
+    public var name: String {
+        switch self {
+        case .tinkerbot: "틴커봇"
+        case .porong: "뽀롱이"
+        case .pengla: "펭글라"
+        case .fros: "프로스"
+        case .murimuri: "무리무리"
+        case .kkumul: "꾸물 상단"
+        case .octo: "옥토 선장"
+        case .lumiwhale: "루미웨일"
+        case .sparky: "스파키"
+        case .lepto: "렙토"
+        case .echoling: "에코링"
+        case .owlprof: "부엉 교수"
+        case .oldlumen: "올드 루멘"
+        case .nova: "노바"
+        }
+    }
+
+    /** 처음 찾아오는 챕터. 입주하면 이 챕터 마을을 돌아다닌다 */
+    public var chapter: Int {
+        switch self {
+        case .tinkerbot, .porong: 1
+        case .pengla, .fros: 2
+        case .murimuri, .kkumul: 3
+        case .octo, .lumiwhale: 4
+        case .sparky, .lepto: 5
+        case .echoling, .owlprof: 6
+        case .oldlumen, .nova: 7
+        }
+    }
+
+    /** 단계마다 열리는 사연 한 줄 (GuestStories) */
+    public var stories: [String] { GuestStories.lines[self] ?? [] }
+}
+
+/** 손님 호감도: 그 종족 주문 하나를 납품할 때마다 +1. 누적 값으로 하트 단계를 정한다 */
+public struct Affinity: Codable, Equatable, Sendable {
+    /** 하트가 하나씩 차는 누적 납품 수 (기획 확정) */
+    public static let thresholds = [3, 8, 15, 25, 40]
+    public static var maxHearts: Int { thresholds.count }
+    /** 입주한 종족 주문의 스타 크레딧 보너스 (+10%) */
+    public static let residentBonusPercent = 10
+
+    private var points: [String: Int] = [:]
+
+    public init() {}
+
+    public func points(_ species: GuestSpecies) -> Int { points[species.rawValue] ?? 0 }
+
+    public func hearts(_ species: GuestSpecies) -> Int {
+        Self.hearts(points: points(species))
+    }
+
+    public static func hearts(points: Int) -> Int {
+        thresholds.filter { points >= $0 }.count
+    }
+
+    /** 다음 하트까지 (지금 단계에서 쌓인 수, 필요한 수). 최대면 nil */
+    public func progress(_ species: GuestSpecies) -> (current: Int, needed: Int)? {
+        let heart = hearts(species)
+        guard heart < Self.maxHearts else { return nil }
+        let floor = heart == 0 ? 0 : Self.thresholds[heart - 1]
+        return (points(species) - floor, Self.thresholds[heart] - floor)
+    }
+
+    /** 열린 사연 수 = 하트 수 */
+    public func storiesUnlocked(_ species: GuestSpecies) -> Int { hearts(species) }
+
+    public func isMaxed(_ species: GuestSpecies) -> Bool { hearts(species) == Self.maxHearts }
+
+    mutating func add(_ species: GuestSpecies, amount: Int = 1) {
+        points[species.rawValue] = points(species) + max(amount, 0)
+    }
+}
+
+/** 납품으로 바뀐 호감도. 하트가 올랐으면 O6를 띄운다 */
+public struct AffinityChange: Equatable, Sendable {
+    public let species: GuestSpecies
+    public let heartsBefore: Int
+    public let heartsAfter: Int
+    /** 이번 납품으로 입주했는지 */
+    public let movedIn: Bool
+    public var heartRaised: Bool { heartsAfter > heartsBefore }
+}

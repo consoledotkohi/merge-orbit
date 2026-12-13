@@ -123,6 +123,8 @@ struct MergeScreen: View {
             case "story": store.cutscene = Cutscene.chapter(UserDefaults.standard.integer(forKey: "chapter"))
             case "levelup": store.levelUp = LevelUpNotice(level: 13, energy: 100, energyFilled: true)
             case "energy": store.isEnergyPanelOpen = true
+            case "affinity": store.showAffinityNotice(AffinityNotice(species: .porong, hearts: 2, movedIn: false))
+            case "movein": store.showAffinityNotice(AffinityNotice(species: .tinkerbot, hearts: 5, movedIn: true))
             default: break
             }
         }
@@ -153,6 +155,17 @@ struct MergeScreen: View {
                     .transition(.opacity)
             }
         }
+        .overlay {
+            // 마을, 상점처럼 화면을 덮는 곳이 열려 있으면 그 화면이 띄운다
+            if page == nil, let notice = store.affinityNotice {
+                AffinityOverlay(notice: notice, goToVillage: {
+                    store.dismissAffinityNotice()
+                    page = .village
+                }, close: { store.dismissAffinityNotice() })
+                .transition(.opacity)
+            }
+        }
+        .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.affinityNotice)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.cooldownPosition)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.levelUp)
         .transaction { if reduced { $0.animation = nil; $0.disablesAnimations = true } }

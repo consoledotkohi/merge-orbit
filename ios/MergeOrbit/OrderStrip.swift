@@ -265,7 +265,7 @@ struct OrderStrip: View {
 
     private func card(_ order: SupplyOrder, groups: [Requirement], departing: Bool) -> some View {
         let now = store.now
-        let reward = order.reward(at: now)
+        let reward = store.game.station.reward(for: order, at: now)
         let ready = departing || order.isReady(on: store.game.board)
         let edge = ready ? Theme.energy : order.isDaily ? Theme.credit : Theme.panelEdge
         let daily = order.isDaily ? "일일 " : ""

@@ -63,7 +63,15 @@ struct VillageScreen: View {
                 .transition(.opacity)
             }
         }
+        .overlay {
+            // 숙소 완성으로 입주하면 건설 완료 창을 닫은 뒤 띄운다. 이미 마을이라 이동 버튼은 없다
+            if notice == nil, store.cutscene == nil, let affinity = store.affinityNotice {
+                AffinityOverlay(notice: affinity, goToVillage: nil) { store.dismissAffinityNotice() }
+                    .transition(.opacity)
+            }
+        }
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: notice)
+        .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.affinityNotice)
         .fullScreenCover(isPresented: $showsMap) { WarpMap(chapter: game.chapter) }
         .fullScreenCover(isPresented: $showsShop) { ShopScreen(store: store, tab: .cosmetic) }
         .fullScreenCover(item: Binding(get: { store.cutscene }, set: { store.cutscene = $0 })) { scene in
@@ -201,12 +209,13 @@ private struct VillageScene: View {
         VillageSite.site(for: building.name).map { CGPoint(x: $0.slot.x, y: $0.slot.y) } ?? .zero
     }
 
-    /** 지난 챕터 손님은 모두, 이번 챕터 손님은 첫 건물(손님 입구)을 고친 뒤부터 마을을 돌아다닌다 */
+    /// 입주한 종족만 걷기 그림으로 돌아다닌다. 이 챕터 주민을 먼저 세운다.
+    /// 지난 행성 재방문(워프)이 아직 없어서 지난 챕터 주민도 지금 마을에 함께 보인다.
     private var residents: [Guest] {
         let chapter = store.game.chapter
-        let opened = (store.game.buildings.first?.stage ?? 0) > 0
-        return Guest.all.filter { $0.chapter < chapter || ($0.chapter == chapter && opened) }
-            .suffix(6)
+        let movedIn = store.game.station.residents.filter { $0.chapter <= chapter }
+        let ordered = movedIn.filter { $0.chapter == chapter } + movedIn.filter { $0.chapter < chapter }.reversed()
+        return ordered.prefix(6).map(Guest.init(species:))
     }
 }
 

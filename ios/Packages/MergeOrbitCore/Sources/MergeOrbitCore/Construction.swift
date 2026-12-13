@@ -24,9 +24,11 @@ public struct Building: Identifiable, Equatable, Sendable {
     public var isComplete: Bool { stage == maxStage }
 
     // ID는 챕터 번호 × 10 + 챕터 내 순서(1부터). 세이브에 표시명 대신 ID를 기록한다.
+    static let lounge = 14
     static let controlRoom = 15
     static let boilerRoom = 24
     static let caravanCamp = 33
+    static let treehouse = 34
     static let garden = 35
     static let merchantGuild = 44
     static let turbine = 45

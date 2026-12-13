@@ -52,7 +52,7 @@ struct ProfileSheet: View {
         .preferredColorScheme(.dark)
         .overlay {
             if let guest {
-                AffinityOverlay(guest: guest, stage: 0, movedIn: false) { self.guest = nil }
+                GuestStorySheet(guest: guest, station: store.game.station) { self.guest = nil }
             }
         }
     }
@@ -166,7 +166,12 @@ private struct GuestList: View {
             HStack {
                 Text("손님 호감도").font(.headline.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("입주 0 / \(Guest.all.count)").font(.caption.bold())
+                Text("입주 \(store.game.station.residents.count) / \(Guest.all.count)").font(.caption.bold())
+            }
+            if !store.game.station.affinityUnlocked {
+                hint("마을의 손님 라운지를 고치면 호감도가 쌓여요")
+            } else if !store.game.station.residencyUnlocked {
+                hint("하트 5개 손님은 나무 위 숙소(버던)를 고치면 입주해요")
             }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(Guest.all) { guest in
@@ -179,17 +184,40 @@ private struct GuestList: View {
         }
     }
 
+    private func hint(_ text: String) -> some View {
+        Label(text, systemImage: "info.circle.fill").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func tile(_ guest: Guest, met: Bool) -> some View {
-        HStack(spacing: 8) {
+        let station = store.game.station
+        let hearts = station.affinity.hearts(guest.species)
+        let resident = station.isResident(guest.species)
+        return HStack(spacing: 8) {
             Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 54, height: 54)
                 .brightness(met ? 0 : -1).opacity(met ? 1 : 0.35)
+                .overlay(alignment: .bottomTrailing) {
+                    if met && resident {
+                        Image(systemName: "house.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                            .padding(4).background(Palette.pink, in: Circle())
+                            .accessibilityHidden(true)
+                    }
+                }
             VStack(alignment: .leading, spacing: 3) {
                 Text(met ? guest.name : "???").font(.system(size: 14, weight: .heavy, design: .rounded))
                 if met {
-                    Hearts(stage: 0)
-                    Text("사연 0/5").font(.system(size: 10, weight: .heavy, design: .rounded)).foregroundStyle(.white)
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Theme.panelEdge, in: Capsule())
+                    Hearts(stage: hearts)
+                    HStack(spacing: 4) {
+                        Text("사연 \(hearts)/\(Affinity.maxHearts)").font(.system(size: 10, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(Theme.panelEdge, in: Capsule())
+                        if resident {
+                            Text("입주").font(.system(size: 10, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Palette.pink, in: Capsule())
+                        }
+                    }
                 } else {
                     Text("아직 못 만났어요").font(.caption2).foregroundStyle(.white.opacity(0.6))
                 }
@@ -200,8 +228,60 @@ private struct GuestList: View {
         .frame(minHeight: 74)
         .modifier(GuestTileStyle(met: met))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(met ? "\(guest.name), 호감도 0단계, 사연 0/5" : "아직 못 만난 손님")
+        .accessibilityLabel(met ? "\(guest.name), 호감도 \(hearts)단계, 사연 \(hearts)/\(Affinity.maxHearts)\(resident ? ", 입주" : "")"
+                            : "아직 못 만난 손님")
         .accessibilityAddTraits(met ? .isButton : [])
+    }
+}
+
+/** 손님 칸을 누르면: 하트, 다음 하트까지, 열린 사연 목록 */
+private struct GuestStorySheet: View {
+    let guest: Guest
+    let station: StationProgress
+    let close: () -> Void
+
+    var body: some View {
+        let affinity = station.affinity
+        let hearts = affinity.hearts(guest.species)
+        OverlayCard(dismiss: close) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 64, height: 64)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(guest.name).font(.system(size: 19, weight: .heavy, design: .rounded))
+                        Hearts(stage: hearts, size: 16)
+                        Text(status(affinity, hearts: hearts)).font(.caption.bold()).foregroundStyle(Palette.cardEdge)
+                    }
+                }
+                ForEach(Array(guest.species.stories.enumerated()), id: \.offset) { index, line in
+                    let open = index < hearts
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: open ? "heart.fill" : "lock.fill")
+                            .foregroundStyle(open ? Palette.pink : Palette.cardEdge).frame(width: 18)
+                        Text(open ? line : "하트 \(index + 1)개가 되면 열려요")
+                            .font(.system(size: 14, weight: open ? .semibold : .regular, design: .rounded))
+                            .foregroundStyle(open ? Palette.ink : Palette.cardEdge)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(10)
+                    .background(Color(red: 0.93, green: 0.94, blue: 1.0), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .foregroundStyle(Palette.ink)
+        }
+    }
+
+    private func status(_ affinity: Affinity, hearts: Int) -> String {
+        if station.isResident(guest.species) {
+            return "마을에 입주 · 주문 크레딧 +\(Affinity.residentBonusPercent)%"
+        }
+        if let progress = affinity.progress(guest.species) {
+            return "다음 하트까지 납품 \(progress.needed - progress.current)번"
+        }
+        return "나무 위 숙소를 고치면 입주해요"
     }
 }
 

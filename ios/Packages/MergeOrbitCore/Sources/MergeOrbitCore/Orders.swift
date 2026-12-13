@@ -16,9 +16,13 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public let freeReplacementAt: Date
     public let expressUntil: Date?
     private let preferencesUnlocked: Bool?
+    /** 체인과 무관하게 찾아온 손님 (챕터 7의 올드 루멘, 노바). 이전 저장에는 없다 */
+    private let visitor: GuestSpecies?
 
     init(id: Int, item: Item, additionalItems: [Item] = [], isDaily: Bool,
-         freeReplacementAt: Date, expressUntil: Date? = nil, preferencesUnlocked: Bool = false) {
+         freeReplacementAt: Date, expressUntil: Date? = nil, preferencesUnlocked: Bool = false,
+         visitor: GuestSpecies? = nil) {
+        self.visitor = visitor
         self.id = id
         self.item = item
         self.additionalItems = additionalItems.isEmpty ? nil : additionalItems
@@ -50,40 +54,49 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
     public func isExpress(at now: Date) -> Bool { expressUntil.map { now < $0 } ?? false }
 
-    private var guest: (id: String, name: String) {
+    /** 주문을 낸 손님 종족. 호감도는 이 종족에 쌓인다 */
+    public var guest: GuestSpecies {
+        if let visitor { return visitor }
         switch item.chain {
-        case .miner: ("tinkerbot", "틴커봇")
-        case .hydrofarm: ("porong", "뽀롱이")
-        case .cometTank: id.isMultiple(of: 2) ? ("pengla", "펭글라") : ("fros", "프로스")
-        case .sporeFarm: id.isMultiple(of: 2) ? ("murimuri", "무리무리") : ("kkumul", "꾸물 상단")
-        case .cargoDock: id.isMultiple(of: 2) ? ("octo", "옥토 선장") : ("lumiwhale", "루미웨일")
-        case .plasma: id.isMultiple(of: 2) ? ("electric", "스파키") : ("lizard", "렙토")
-        case .relic: id.isMultiple(of: 2) ? ("echo", "에코링") : ("owl", "부엉 교수")
+        case .miner: return .tinkerbot
+        case .hydrofarm: return .porong
+        case .cometTank: return id.isMultiple(of: 2) ? .pengla : .fros
+        case .sporeFarm: return id.isMultiple(of: 2) ? .murimuri : .kkumul
+        case .cargoDock: return id.isMultiple(of: 2) ? .octo : .lumiwhale
+        case .plasma: return id.isMultiple(of: 2) ? .sparky : .lepto
+        case .relic: return id.isMultiple(of: 2) ? .echoling : .owlprof
         }
     }
-    public var guestID: String { guest.id }
+    public var guestID: String { guest.rawValue }
     public var guestName: String { guest.name }
     public var hasPreferenceBonus: Bool {
         guard preferencesUnlocked == true else { return false }
         let preferred: Set<ItemChain>
-        switch guestID {
-        case "pengla": preferred = [.cometTank, .hydrofarm]
-        case "murimuri": preferred = [.sporeFarm, .hydrofarm]
-        case "kkumul": preferred = [.sporeFarm, .miner]
-        case "octo": preferred = [.cargoDock, .miner]
-        case "lumiwhale": preferred = [.cargoDock, .cometTank]
-        case "lizard": preferred = [.plasma, .miner]
-        case "owl": preferred = [.relic, .cargoDock]
+        switch guest {
+        case .pengla: preferred = [.cometTank, .hydrofarm]
+        case .murimuri: preferred = [.sporeFarm, .hydrofarm]
+        case .kkumul: preferred = [.sporeFarm, .miner]
+        case .octo: preferred = [.cargoDock, .miner]
+        case .lumiwhale: preferred = [.cargoDock, .cometTank]
+        case .lepto: preferred = [.plasma, .miner]
+        case .owlprof: preferred = [.relic, .cargoDock]
+        case .oldlumen: preferred = Set(ItemChain.allCases)
         default: preferred = [item.chain]
         }
         return items.allSatisfy { preferred.contains($0.chain) }
     }
 
-    public func reward(at now: Date) -> OrderReward {
-        let value = items.reduce(0) { $0 + (1 << ($1.level - 1)) }
+    /** 주문 아이템 가치 합. 가치 = 2^(단계-1) */
+    public var value: Int { items.reduce(0) { $0 + (1 << ($1.level - 1)) } }
+
+    /// resident: 손님 종족이 마을에 입주했으면 크레딧 +10%. 선호 보너스 +20%와 곱해서 적용한다.
+    public func reward(at now: Date, resident: Bool = false) -> OrderReward {
+        let value = value
         let factor = (isMixed || isExpress(at: now) ? 3 : 2) * (isDaily ? 2 : 1)
         let credits = value * 3 * factor / 2
-        return OrderReward(credits: hasPreferenceBonus ? credits * 6 / 5 : credits,
+        let preference = hasPreferenceBonus ? 6 : 5
+        let residency = resident ? 100 + Affinity.residentBonusPercent : 100
+        return OrderReward(credits: credits * preference * residency / 500,
                            cores: max(1, value / 5) * factor / 2,
                            experience: value * factor / 2,
                            darkMatter: isDaily ? 1 : 0)
@@ -109,6 +122,8 @@ public struct Delivery: Equatable, Sendable {
     public let newLevel: Int?
     public let credits: Int
     public let darkMatter: Int
+    /** 손님 라운지를 고친 뒤 납품하면 그 종족 호감도 변화 */
+    public let affinity: AffinityChange?
     public var cores: Int { reward.cores }
     public var leveledUp: Bool { newLevel != nil }
 }
@@ -117,6 +132,21 @@ public struct Delivery: Equatable, Sendable {
 public struct StationProgress: Codable, Equatable, Sendable {
     private var construction: Construction?
     var projects: Construction { construction ?? Construction() }
+    /** 이전 저장에는 없다 (모든 종족 0) */
+    private var guestAffinity: Affinity?
+    public var affinity: Affinity { guestAffinity ?? Affinity() }
+    /** 손님 라운지를 다 고치면 호감도가 쌓이기 시작한다 */
+    public var affinityUnlocked: Bool { projects.completed(Building.lounge) }
+    /** 나무 위 숙소를 다 고치면 하트 5개 종족이 입주한다 */
+    public var residencyUnlocked: Bool { projects.completed(Building.treehouse) }
+    public func isResident(_ species: GuestSpecies) -> Bool {
+        residencyUnlocked && affinity.isMaxed(species)
+    }
+    public var residents: [GuestSpecies] { GuestSpecies.allCases.filter(isResident) }
+    /** 입주 보너스를 반영한 보상. 화면과 납품이 같은 값을 쓴다 */
+    public func reward(for order: SupplyOrder, at now: Date) -> OrderReward {
+        order.reward(at: now, resident: isResident(order.guest))
+    }
     public var dailyLimit: Int {
         guard projects.completed(Building.controlRoom) else { return 0 }
         return projects.completed(Building.lightningRail) ? 4 : 3
@@ -274,6 +304,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         // 새 보드에서는 철광석, 금속판, 우주 상추 순으로 시작한다.
         let item = options[nextID < 3 ? 0 : nextID % options.count]
         let express = slot == 1 && projects.completed(Building.merchantGuild)
+        // 챕터 7에서는 올드 루멘과 노바가 체인과 상관없이 섞여 찾아온다.
+        let visitor: GuestSpecies? = chapter >= 7 ? [.oldlumen, .nova, nil][nextID % 3] : nil
         var requested = [item] + requirements(first: item, slot: slot, board: board, chapter: chapter,
                                               chains: chains, express: express)
         if board.isStuck {
@@ -290,7 +322,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
                                 isDaily: slot == 2 && dailyCompleted < dailyLimit,
                                 freeReplacementAt: now.addingTimeInterval(Self.freeWait),
                                 expressUntil: express ? now.addingTimeInterval(Self.expressWindow) : nil,
-                                preferencesUnlocked: projects.completed(Building.caravanCamp))
+                                preferencesUnlocked: projects.completed(Building.caravanCamp),
+                                visitor: visitor)
         if orders.indices.contains(slot) {
             orders[slot] = order
         } else {
@@ -421,8 +454,19 @@ public struct StationProgress: Codable, Equatable, Sendable {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return nil }
         let order = orders[slot]
         guard let positions = order.positions(on: board) else { return nil }
-        let reward = order.reward(at: now)
+        let reward = self.reward(for: order, at: now)
         for position in positions { board[position] = .empty }
+        var change: AffinityChange?
+        if affinityUnlocked {
+            let species = order.guest
+            var updated = affinity
+            let before = updated.hearts(species)
+            let wasResident = isResident(species)
+            updated.add(species)
+            guestAffinity = updated
+            change = AffinityChange(species: species, heartsBefore: before, heartsAfter: updated.hearts(species),
+                                    movedIn: !wasResident && isResident(species))
+        }
         if order.isDaily { dailyCompleted += 1 }
         deliveries += 1
         experience += reward.experience
@@ -437,7 +481,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
         let delivery = Delivery(positions: positions, order: order, reward: reward,
                                 newLevel: level == originalLevel ? nil : level,
-                                credits: earnedCredits, darkMatter: earnedMatter)
+                                credits: earnedCredits, darkMatter: earnedMatter, affinity: change)
         credits += earnedCredits
         cores += reward.cores
         darkMatter += earnedMatter
