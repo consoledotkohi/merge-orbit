@@ -254,33 +254,74 @@ struct ProgressionTests {
             #expect(game.storageExpansionPrice?.currency == .credits)
             #expect(game.storageExpansionCost == cost)
             #expect(game.canExpandStorage)
-            #expect(game.expandStorage() == true)
+            #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true)
         }
         #expect(game.station.credits == 0)
         #expect(game.station.darkMatter == 200)
         for _ in 0..<2 {
             #expect(game.storageExpansionPrice?.currency == .darkMatter)
             #expect(game.storageExpansionCost == 100)
-            #expect(game.expandStorage() == true)
+            #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true)
         }
         #expect(game.station.darkMatter == 0)
         #expect(game.storageCapacity == 10)
         #expect(game.storageExpansionPrice == nil)
         #expect(!game.canExpandStorage)
-        #expect(game.expandStorage() == false)
+        #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == false)
     }
 
     @Test func insufficientBalanceNeverUsesOtherCurrency() throws {
         var game = try funded(stockedGame(), credits: 999, dark: 2000)
-        #expect(game.expandStorage() == false)
+        #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == false)
         #expect(game.storageCapacity == 4)
         #expect(game.station.darkMatter == 2000)
         game = try funded(game, credits: 30000, dark: 99)
-        for _ in 0..<4 { #expect(game.expandStorage() == true) }
-        #expect(game.expandStorage() == false)
+        for _ in 0..<4 { #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true) }
+        #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == false)
         #expect(game.storageCapacity == 8)
         #expect(game.station.darkMatter == 99)
         #expect(game.station.credits == 11500)
+    }
+
+    @Test(arguments: [8, 9])
+    func darkMatterStorageExpansionRequiresTheQuotedCapacity(_ capacity: Int) throws {
+        var game = try funded(stockedGame(), credits: 20000, dark: 200)
+        for _ in 4..<capacity {
+            try #require(game.expandStorage(quotedCapacity: game.storageCapacity) == true)
+        }
+        try #require(game.store(from: first) == .success)
+        let items = game.storage
+        let credits = game.station.credits
+        game = try funded(game, credits: credits, dark: 200)
+
+        var insufficient = try funded(game, credits: credits, dark: 99)
+        #expect(insufficient.expandStorage(quotedCapacity: capacity) == false)
+        #expect(insufficient.station.darkMatter == 99)
+        #expect(insufficient.station.credits == credits)
+        #expect(insufficient.storageCapacity == capacity)
+        #expect(insufficient.storage == items)
+
+        var exact = try funded(game, credits: credits, dark: 100)
+        #expect(exact.expandStorage(quotedCapacity: capacity) == true)
+        #expect(exact.station.darkMatter == 0)
+        #expect(exact.storageCapacity == capacity + 1)
+
+        #expect(game.expandStorage(quotedCapacity: capacity) == true)
+        #expect(game.expandStorage(quotedCapacity: capacity) == false)
+        #expect(game.storageCapacity == capacity + 1)
+        #expect(game.station.darkMatter == 100)
+        #expect(game.station.credits == credits)
+        #expect(game.storage == items)
+
+        var restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+        #expect(restored.expandStorage(quotedCapacity: capacity) == false)
+        if restored.storageCapacity == MergeGame.maximumStorageCapacity {
+            #expect(restored.expandStorage(quotedCapacity: restored.storageCapacity) == false)
+        }
+        #expect(restored.storageCapacity == capacity + 1)
+        #expect(restored.station.darkMatter == 100)
+        #expect(restored.station.credits == credits)
+        #expect(restored.storage == items)
     }
 
     @Test func fourthDailyUnlocksEvenAfterThreeToday() throws {
@@ -309,7 +350,7 @@ struct ProgressionTests {
     @Test(arguments: [4, 7, 8, 9, 10])
     func branchAddsOneSlotOnce(at capacity: Int) throws {
         var game = try funded(stockedGame(), credits: 20000, cores: 1000, dark: 200, chapter: 4)
-        for _ in 4..<capacity { #expect(game.expandStorage() == true) }
+        for _ in 4..<capacity { #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true) }
         for site in 41...45 { try finish(site, in: &game) }
         let before = game.station
         // 지점의 마지막 단계는 즉시 5장으로 이동하므로 4장의 견적을 먼저 보관한다.

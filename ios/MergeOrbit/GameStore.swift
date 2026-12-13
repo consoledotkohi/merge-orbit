@@ -314,8 +314,8 @@ final class GameStore {
     }
 
     @discardableResult
-    func expandStorage() -> Bool {
-        guard game.expandStorage() else { return false }
+    func expandStorage(quotedCapacity: Int) -> Bool {
+        guard game.expandStorage(quotedCapacity: quotedCapacity) else { return false }
         storageBumpToken += 1
         save()
         return true

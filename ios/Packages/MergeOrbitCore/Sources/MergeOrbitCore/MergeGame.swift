@@ -373,8 +373,9 @@ public struct MergeGame: Codable, Sendable {
     public var storageExpansionCost: Int? { storageExpansionPrice?.amount }
     public var canExpandStorage: Bool { storageExpansionPrice.map(station.canPay) ?? false }
 
-    public mutating func expandStorage() -> Bool {
-        guard let price = storageExpansionPrice, station.pay(price) else { return false }
+    public mutating func expandStorage(quotedCapacity: Int) -> Bool {
+        guard quotedCapacity == storageCapacity,
+              let price = storageExpansionPrice, station.pay(price) else { return false }
         storageCapacity += 1
         return true
     }

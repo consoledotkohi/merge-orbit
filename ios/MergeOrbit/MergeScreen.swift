@@ -883,13 +883,21 @@ private struct StationHeader: View {
 
 struct StorageExpansion: View {
     let store: GameStore
+    @State private var pendingDarkMatterCapacity: Int?
+    @State private var confirmsDarkMatterExpansion = false
 
     var body: some View {
         if let price = store.game.storageExpansionPrice {
+            let capacity = store.game.storageCapacity
             let credits = price.currency == .credits
             let balance = credits ? store.game.station.credits : store.game.station.darkMatter
             Button {
-                store.expandStorage()
+                if credits {
+                    store.expandStorage(quotedCapacity: capacity)
+                } else if !confirmsDarkMatterExpansion {
+                    pendingDarkMatterCapacity = capacity
+                    confirmsDarkMatterExpansion = true
+                }
             } label: {
                 HStack {
                     Image(credits ? "topbar-credit" : "topbar-darkmatter").resizable().clipShape(Circle()).frame(width: 24, height: 24)
@@ -900,6 +908,14 @@ struct StorageExpansion: View {
             }
             .buttonStyle(.borderedProminent)
             .disabled(!store.game.canExpandStorage)
+            .alert(
+                "창고 확장", isPresented: $confirmsDarkMatterExpansion, presenting: pendingDarkMatterCapacity
+            ) { quotedCapacity in
+                Button("확장") { store.expandStorage(quotedCapacity: quotedCapacity) }
+                Button("취소", role: .cancel) {}
+            } message: { quotedCapacity in
+                Text("다크 매터 \(price.amount)으로 창고를 \(quotedCapacity + 1)칸으로 확장할까요?")
+            }
         } else {
             Text("최대 용량").font(.caption.bold())
         }
