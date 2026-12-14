@@ -1,23 +1,23 @@
 {
-  "images": [
+  "images" : [
     {
-      "filename": "base-relic.png",
-      "idiom": "universal",
-      "scale": "1x"
+      "filename" : "base-relic.png",
+      "idiom" : "universal",
+      "scale" : "1x"
     },
     {
-      "filename": "base-relic@2x.png",
-      "idiom": "universal",
-      "scale": "2x"
+      "filename" : "base-relic@2x.png",
+      "idiom" : "universal",
+      "scale" : "2x"
     },
     {
-      "filename": "base-relic@3x.png",
-      "idiom": "universal",
-      "scale": "3x"
+      "filename" : "base-relic@3x.png",
+      "idiom" : "universal",
+      "scale" : "3x"
     }
   ],
-  "info": {
-    "author": "xcode",
-    "version": 1
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
   }
 }

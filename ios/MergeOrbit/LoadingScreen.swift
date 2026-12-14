@@ -18,13 +18,11 @@ struct LoadingScreen: View {
                     .frame(width: width * 0.82, height: width * 0.52)
                     .accessibilityLabel("Merge Orbit")
                 Spacer()
-                Image("village-ch1-background")
+                Image("clay-loading-planet")
                     .resizable()
-                    .scaledToFill()
+                    .scaledToFit()
                     .frame(width: diameter, height: diameter)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Theme.selection.opacity(0.6), lineWidth: 2))
-                    .shadow(color: Theme.selection.opacity(0.3), radius: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: diameter * 0.22))
                     .accessibilityHidden(true)
                 Spacer()
                 loadingStatus
@@ -33,30 +31,23 @@ struct LoadingScreen: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background { StarField().ignoresSafeArea() }
+        .background { ClaySky() }
     }
 
     private var loadingStatus: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image("vivo-face-joy")
-                .resizable()
-                .scaledToFill()
-                .frame(width: 40, height: 40)
-                .background(Theme.panel)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(.mint, lineWidth: 2))
-                .accessibilityHidden(true)
+        HStack(spacing: 8) {
+            ClayIcon(kind: .timer, size: 36)
 
             VStack(spacing: 10) {
                 Capsule()
-                    .fill(.black.opacity(0.35))
+                    .fill(ToyPlanetPanels.lavender)
                     .overlay(alignment: .leading) {
                         Capsule()
-                            .fill(LinearGradient(colors: [.mint, Theme.selection],
+                            .fill(LinearGradient(colors: [ToyPlanetPanels.mint, ToyPlanetPanels.pink],
                                                  startPoint: .leading, endPoint: .trailing))
                             .scaleEffect(x: progress, anchor: .leading)
                     }
-                    .overlay(Capsule().stroke(Theme.panelEdge))
+                    .overlay(Capsule().strokeBorder(ToyPlanetSurface.edge))
                     .frame(height: 8)
                     .onAppear {
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) {
@@ -65,9 +56,12 @@ struct LoadingScreen: View {
                     }
                 Text("정류장에 접속하는 중…")
                     .font(.caption.bold())
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(ToyPlanetSurface.ink)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.top, 16)
         }
+        .padding(12)
+        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 16))
     }
 }

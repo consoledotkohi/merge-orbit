@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import MergeOrbitCore
 
 /** 상점, 프로필, 마을, 오버레이가 같이 쓰는 입체 v2 조각들 */
@@ -25,8 +26,8 @@ enum Currency {
 
     var icon: String {
         switch self {
-        case .credits: "topbar-credit"
-        case .darkMatter: "topbar-darkmatter"
+        case .credits: "toy-planet-hud-coin"
+        case .darkMatter: "toy-planet-hud-darkmatter"
         }
     }
 
@@ -44,7 +45,43 @@ struct CurrencyIcon: View {
 
     var body: some View {
         Image(currency.icon).resizable().scaledToFit().frame(width: size, height: size)
-            .clipShape(Circle()).accessibilityHidden(true)
+            .accessibilityHidden(true)
+    }
+}
+
+struct ClayIcon: View {
+    enum Kind: String {
+        case info, check, lock, timer, plus, settings
+        case merge, lantern, pot, flag, picnic, outfit, paint, gift
+        case yuriDefault = "yuri-default", vivoDefault = "vivo-default"
+
+        var asset: String { "clay-\(rawValue)" }
+    }
+
+    let kind: Kind
+    var size: CGFloat = 22
+
+    var body: some View {
+        Image(kind.asset).resizable().scaledToFit().frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+struct ClaySky: View {
+    var body: some View {
+        GeometryReader { proxy in
+            if UIImage(named: "clay-sky") != nil {
+                Image("clay-sky")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+            } else {
+                ToyPlanetPanels.sky
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 
@@ -58,11 +95,11 @@ struct BalanceChip: View {
             CurrencyIcon(currency: currency, size: 28)
             Text(value.formatted())
                 .font(.system(size: 15, weight: .heavy, design: .rounded)).monospacedDigit()
-                .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(ToyPlanetSurface.ink).lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(.leading, 2).padding(.trailing, 10)
         .frame(height: 34)
-        .background(.black.opacity(0.4), in: Capsule())
+        .background(ToyPlanetSurface.cream, in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(currency.name) \(value)")
     }
@@ -244,10 +281,19 @@ struct OverlayActionLabel: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .bold))
-                .frame(width: 24, height: 24)
-                .accessibilityHidden(true)
+            switch symbol {
+            case "checkmark":
+                ClayIcon(kind: .check, size: 24)
+            case "bolt.fill", "house.fill":
+                Image(symbol == "bolt.fill" ? "toy-planet-hud-bolt" : "toy-planet-village")
+                    .resizable().scaledToFit().frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
+            default:
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .bold))
+                    .frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
+            }
             Text(title)
         }
     }
