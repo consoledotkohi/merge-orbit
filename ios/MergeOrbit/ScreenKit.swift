@@ -68,6 +68,17 @@ struct BalanceChip: View {
     }
 }
 
+enum ToyPlanetPanels {
+    static let lavender = Color(red: 241.0 / 255, green: 232.0 / 255, blue: 251.0 / 255)
+    static let pink = Color(red: 1, green: 0.66, blue: 0.81)
+    static let mint = Color(red: 0.63, green: 0.90, blue: 0.76)
+    static let yellow = Color(red: 1, green: 0.86, blue: 0.48)
+    static let sky = LinearGradient(
+        colors: [Color(red: 0.68, green: 0.53, blue: 0.93), Color(red: 0.98, green: 0.72, blue: 0.88)],
+        startPoint: .top, endPoint: .bottom
+    )
+}
+
 /** 왼쪽 위의 큰 닫기 버튼 */
 struct CloseButton: View {
     var label = "닫기"
@@ -76,11 +87,12 @@ struct CloseButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 20, weight: .black))
-                .foregroundStyle(Color(red: 0.36, green: 0.40, blue: 0.56))
+                .font(.system(size: 18, weight: .black))
+                .foregroundStyle(ToyPlanetSurface.ink)
                 .frame(width: 44, height: 44)
-                .background(Palette.grey.opacity(0.9), in: Circle())
-                .overlay(Circle().stroke(.white.opacity(0.7), lineWidth: 2))
+                .background(ToyPlanetPanels.lavender, in: Circle())
+                .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -90,37 +102,53 @@ struct CloseButton: View {
 /** 분홍 캡슐이 선택을 표시하는 탭 줄 */
 struct TabPills<Tab: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var textSize
     let tabs: [(Tab, String)]
     @Binding var selection: Tab
-    @Namespace private var pill
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(tabs, id: \.0) { tab, title in
-                let selected = tab == selection
-                Button {
-                    withAnimation(reduced ? nil : .snappy(duration: 0.25)) { selection = tab }
-                } label: {
-                    Text(title)
-                        .font(.system(size: 14, weight: .heavy, design: .rounded))
-                        .foregroundStyle(selected ? .white : Color(red: 0.75, green: 0.79, blue: 0.95))
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background {
-                            if selected {
-                                Capsule().fill(LinearGradient(colors: [Palette.pink, Color(red: 0.93, green: 0.40, blue: 0.67)],
-                                                              startPoint: .top, endPoint: .bottom))
-                                    .matchedGeometryEffect(id: "pill", in: pill)
-                            }
-                        }
+        Group {
+            if textSize.isAccessibilitySize {
+                wrappedTabs
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) { buttons(singleLine: true) }
+                    wrappedTabs
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
             }
         }
-        .padding(3)
-        .background(.black.opacity(0.35), in: Capsule())
-        .overlay(Capsule().stroke(Theme.panelEdge.opacity(0.6)))
+        .padding(4)
+        .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(ToyPlanetSurface.edge))
+    }
+
+    private var wrappedTabs: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible())], spacing: 4) {
+            buttons(singleLine: false)
+        }
+    }
+
+    private func buttons(singleLine: Bool) -> some View {
+        ForEach(tabs, id: \.0) { tab, title in
+            let selected = tab == selection
+            Button {
+                withAnimation(reduced ? nil : .easeInOut(duration: 0.2)) { selection = tab }
+            } label: {
+                Text(title)
+                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .foregroundStyle(ToyPlanetSurface.ink)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: singleLine, vertical: true)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(selected ? ToyPlanetPanels.pink : .clear,
+                                in: RoundedRectangle(cornerRadius: 16))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
     }
 }
 
@@ -208,7 +236,7 @@ struct OverlayCard<Content: View>: View {
                 .lightCard(radius: 26)
                 .overlay(alignment: .topTrailing) {
                     if let dismiss {
-                        CloseButton(action: dismiss).scaleEffect(0.85).padding(6)
+                        CloseButton(action: dismiss).padding(6)
                     }
                 }
                 .padding(.horizontal, 20)
