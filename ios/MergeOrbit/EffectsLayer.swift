@@ -273,9 +273,12 @@ struct OrderBatchCelebration: View {
             .padding(.vertical, 5)
             .background(Theme.boardFrame, in: Capsule())
             .overlay { Capsule().strokeBorder(Theme.credit.opacity(0.8)) }
-            .background {
+            .overlay(alignment: .bottom) {
                 if !reduced {
-                    OrderBatchStars().frame(width: 210, height: 112)
+                    // Keep the burst below the capsule as Dynamic Type changes its height.
+                    OrderBatchStars()
+                        .frame(height: OrderBatchStars.height)
+                        .offset(y: OrderBatchStars.height)
                 }
             }
             .allowsHitTesting(false)
@@ -284,6 +287,7 @@ struct OrderBatchCelebration: View {
 }
 
 private struct OrderBatchStars: View {
+    static let height: CGFloat = 42
     @State private var started = Date.now
     private let duration = 0.55
 
@@ -294,13 +298,14 @@ private struct OrderBatchStars: View {
                 Canvas { context, size in
                     let progress = elapsed / duration
                     let travel = 1 - pow(1 - progress, 3)
+                    let spread = max(0, size.width / 2 - 10)
                     for index in 0..<16 {
-                        let angle = Double(index) * .pi / 8
-                        let radius = 36 + Double(index % 3) * 9
+                        let angle = Double(index) * .pi / 15
+                        let stagger = Double(index % 3) * 3
                         var star = context
                         star.opacity = 1 - progress * progress
-                        star.translateBy(x: size.width / 2 + cos(angle) * (22 + radius * travel),
-                                         y: size.height / 2 + sin(angle) * (7 + radius * travel * 0.65))
+                        star.translateBy(x: size.width / 2 + cos(angle) * spread * (0.25 + 0.75 * travel),
+                                         y: 8 + sin(angle) * (4 + 14 * travel) + stagger)
                         star.rotate(by: .radians(angle + progress))
                         let color = index.isMultiple(of: 3) ? Color.white : Theme.credit
                         let symbol = Text(Image(systemName: "star.fill"))
