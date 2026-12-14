@@ -58,6 +58,12 @@ struct VillageScreen: View {
                     }
                     villageHUD(level: game.station.level, credits: game.station.credits,
                                darkMatter: game.station.darkMatter, isRevisiting: isRevisiting)
+                    let mapHeader = VillageWarpHeader(name: Self.planets[viewedChapter - 1], done: done, total: total) {
+                        showsMap = true
+                    }
+                    if typeSize.isAccessibilitySize {
+                        mapHeader
+                    }
                     let restoration = RestorationVillageArt.chapter(viewedChapter)
                     GeometryReader { proxy in
                         let select: (Int) -> Void = { id in
@@ -87,22 +93,9 @@ struct VillageScreen: View {
                     }
                     .aspectRatio(restoration?.aspectRatio ?? 390.0 / 320, contentMode: .fit)
                     .overlay(alignment: .top) {
-                        Button { showsMap = true } label: {
-                            HStack {
-                                Label(Self.planets[viewedChapter - 1], systemImage: "sparkles")
-                                    .font(.title3.weight(.heavy))
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 8)
-                                Text("\(done)/\(total)").font(.caption.bold()).monospacedDigit()
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.heavy))
-                            }
-                            .padding(.horizontal, 20)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                        if !typeSize.isAccessibilitySize {
+                            mapHeader
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("워프 지도 열기, \(Self.planets[viewedChapter - 1]), 진행 \(done) / \(total)")
                     }
                     buildList(buildings, chapter: viewedChapter, isRevisiting: isRevisiting, compactCards: compactCards)
                         .padding(.horizontal, 12)
@@ -202,16 +195,26 @@ struct VillageScreen: View {
                         villageShopButton
                     }
                 }
+                VStack(spacing: 6) {
+                    HStack(spacing: 5) {
+                        hudBalance("toy-planet-hud-star", label: "레벨", value: level, fitWidth: true)
+                        hudBalance("toy-planet-hud-darkmatter", label: "다크 매터", value: darkMatter, fitWidth: true)
+                        villageShopButton
+                    }
+                    hudBalance("toy-planet-hud-coin", label: "금화", value: credits, fitWidth: true)
+                }
             }
             .padding(.horizontal, 12)
         }
     }
 
-    private func hudBalance(_ art: String, label: String, value: Int) -> some View {
+    private func hudBalance(_ art: String, label: String, value: Int, fitWidth: Bool = false) -> some View {
         HStack(spacing: 4) {
             Image(art).resizable().scaledToFit().frame(width: 25, height: 25).accessibilityHidden(true)
             Text(value.formatted()).font(.system(.subheadline, design: .rounded, weight: .heavy)).monospacedDigit()
-                .fixedSize(horizontal: true, vertical: false)
+                .lineLimit(1)
+                .minimumScaleFactor(fitWidth ? 0.36 : 1)
+                .fixedSize(horizontal: !fitWidth, vertical: false)
         }
         .padding(.horizontal, 8)
         .frame(minHeight: 34)
@@ -916,6 +919,49 @@ private struct VillageClayButtonBackground: View {
                     .overlay(shape.strokeBorder(.white.opacity(0.8), lineWidth: 1.5))
             }
             .shadow(color: edge.opacity(0.32), radius: 3, y: 2)
+    }
+}
+
+private struct VillageWarpHeader: View {
+    let name: String
+    let done: Int
+    let total: Int
+    let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button(action: action) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 22, weight: .bold))
+                        .accessibilityHidden(true)
+                    Text(name)
+                        .font(.title3.weight(.heavy))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 6) {
+                    Text("\(done)/\(total)")
+                        .font(.caption.bold())
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .heavy))
+                        .accessibilityHidden(true)
+                }
+                .fixedSize()
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("워프 지도 열기, \(name), 진행 \(done) / \(total)")
     }
 }
 

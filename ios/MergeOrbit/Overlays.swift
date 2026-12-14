@@ -522,104 +522,122 @@ struct WarpMap: View {
     var revisitHint = "마을의 워프 지도에서 이전 행성을 방문할 수 있어요"
     var onVisit: ((Int) -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
-    private let tints: [Color] = [Color(red: 0.62, green: 0.66, blue: 0.92), Color(red: 0.70, green: 0.90, blue: 1.0),
-                                  Color(red: 0.45, green: 0.85, blue: 0.55), Color(red: 0.85, green: 0.70, blue: 0.95),
-                                  Color(red: 1.0, green: 0.86, blue: 0.40), Color(red: 0.62, green: 0.55, blue: 0.95),
-                                  Color(red: 1.0, green: 0.72, blue: 0.45)]
-    // 아래에서 위로 굽이치는 항로 (화면 비율 좌표)
-    private let spots: [CGPoint] = [CGPoint(x: 0.27, y: 0.88), CGPoint(x: 0.75, y: 0.74), CGPoint(x: 0.30, y: 0.60),
-                                    CGPoint(x: 0.68, y: 0.47), CGPoint(x: 0.27, y: 0.36), CGPoint(x: 0.68, y: 0.25),
-                                    CGPoint(x: 0.36, y: 0.13)]
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 CloseButton(label: "워프 지도 닫기") { dismiss() }
                 Text("워프 지도")
                     .font(.system(.title3, design: .rounded, weight: .heavy))
-                    .foregroundStyle(ToyPlanetSurface.ink)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 12))
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Spacer()
+                Spacer(minLength: 0)
             }
-            GeometryReader { proxy in
-                let size = proxy.size
-                let points = spots.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
-                ZStack {
-                    Path { path in
-                        path.addLines(points)
-                    }
-                    .stroke(Theme.panelEdge, style: StrokeStyle(lineWidth: 2, dash: [5, 6]))
-                    Path { path in
-                        path.addLines(Array(points.prefix(chapter)))
-                    }
-                    .stroke(Theme.credit, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
-                    ForEach(planets.indices, id: \.self) { index in
-                        let destination = index + 1
-                        if let onVisit, visitableChapters.contains(destination) {
-                            Button { onVisit(destination) } label: { planet(index).contentShape(Rectangle()) }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("\(planets[index]), 방문하기")
-                                .position(points[index])
-                        } else {
-                            planet(index).position(points[index])
+            .padding(.horizontal, 16)
+
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(spacing: 12) {
+                        ForEach(planets.indices.reversed(), id: \.self) { index in
+                            destination(index + 1, name: planets[index])
+                                .id(index + 1)
                         }
+                        Text(revisitHint)
+                            .font(.footnote.bold())
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(12)
+                            .frame(maxWidth: .infinity)
+                            .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 16))
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
                 }
+                .onAppear { scroll.scrollTo(chapter, anchor: .center) }
             }
-            Text(revisitHint).font(.footnote.bold()).multilineTextAlignment(.center)
-                .foregroundStyle(ToyPlanetSurface.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 16))
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 12)
-        .background(StarField().ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .background {
+            GeometryReader { proxy in
+                Image("clay-sky")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+            }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+        }
+        .preferredColorScheme(.light)
     }
 
-    private func planet(_ index: Int) -> some View {
-        let current = index + 1 == chapter
-        let cleared = index + 1 < chapter
-        let size: CGFloat = current ? 86 : cleared ? 70 : 48
-        return VStack(spacing: 4) {
-            ZStack {
-                if index + 1 <= chapter {
-                    Circle().fill(RadialGradient(colors: [.white, tints[index], tints[index].opacity(0.6)],
-                                                 center: .topLeading, startRadius: 2, endRadius: size))
-                        .shadow(color: tints[index].opacity(current ? 0.9 : 0.4), radius: current ? 18 : 6)
-                    if cleared {
-                        VillageClayIcon("clay-check", symbol: "checkmark.circle.fill")
-                            .foregroundStyle(Theme.energy)
-                            .frame(width: 22, height: 22)
-                            .offset(x: size * 0.36, y: -size * 0.36)
-                    }
-                } else {
-                    Circle().fill(Theme.panel).overlay(Circle().stroke(Theme.panelEdge, lineWidth: 2))
-                    VillageClayIcon("clay-lock", symbol: "lock.fill")
-                        .foregroundStyle(.white.opacity(0.8))
-                        .frame(width: 20, height: 20)
-                }
+    @ViewBuilder
+    private func destination(_ number: Int, name: String) -> some View {
+        if let onVisit, visitableChapters.contains(number) {
+            Button { onVisit(number) } label: {
+                planet(number, name: name)
+                    .contentShape(RoundedRectangle(cornerRadius: 22))
             }
-            .frame(width: size, height: size)
-            Text(planets[index]).font(.system(size: 12, weight: .heavy, design: .rounded))
-                .foregroundStyle(ToyPlanetSurface.ink)
-                .padding(.horizontal, 10).padding(.vertical, 3)
-                .background(index + 1 <= chapter ? ToyPlanetSurface.cream : ToyPlanetPanels.lavender, in: Capsule())
-                .overlay(alignment: .top) {
-                    if current {
-                        Text("지금 여기").font(.system(size: 10, weight: .heavy, design: .rounded))
-                            .foregroundStyle(ToyPlanetSurface.ink)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(ToyPlanetPanels.mint, in: Capsule()).offset(y: -size - 24)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(name), 방문하기")
+        } else {
+            planet(number, name: name)
+        }
+    }
+
+    private func planet(_ number: Int, name: String) -> some View {
+        let current = number == chapter
+        let cleared = number < chapter
+        let status = current ? "지금 여기" : cleared ? "클리어" : "잠김"
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        let frame = RoundedRectangle(cornerRadius: 22)
+
+        return layout {
+            if let art = RestorationVillageArt.chapter(number) {
+                art.image(cleared)
+                    .resizable()
+                    .aspectRatio(art.aspectRatio, contentMode: .fit)
+                    .frame(width: typeSize.isAccessibilitySize ? 124 : 110)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.85), lineWidth: 2))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(name)
+                    .font(.system(.headline, design: .rounded, weight: .heavy))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 5) {
+                    if !current {
+                        VillageClayIcon(cleared ? "clay-check" : "clay-lock",
+                                        symbol: cleared ? "checkmark.circle.fill" : "lock.fill")
+                            .frame(width: 20, height: 20)
                     }
+                    Text(status)
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(current ? ToyPlanetPanels.mint : ToyPlanetPanels.lavender, in: Capsule())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background {
+            frame.fill(ToyPlanetSurface.edge)
+                .offset(y: 3)
+                .overlay {
+                    frame.fill(ToyPlanetSurface.cream)
+                        .overlay(frame.strokeBorder(current ? ToyPlanetPanels.mint : .white, lineWidth: 2))
+                }
+                .shadow(color: ToyPlanetSurface.ink.opacity(0.14), radius: 5, y: 3)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(planets[index]), \(current ? "지금 여기" : cleared ? "클리어" : "잠김")")
+        .accessibilityLabel("\(name), \(status)")
     }
 }
