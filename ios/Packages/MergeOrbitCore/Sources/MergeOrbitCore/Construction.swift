@@ -10,7 +10,7 @@ public struct StoragePrice: Hashable, Sendable {
     static func next(after capacity: Int) -> Self? {
         switch capacity {
         case 4...7: Self(currency: .credits, amount: [1000, 2500, 5000, 10000][capacity - 4])
-        case 8...9: Self(currency: .darkMatter, amount: 100)
+        case 8...9: Self(currency: .credits, amount: 10_000)
         default: nil
         }
     }

@@ -345,80 +345,67 @@ struct OrderTests {
 }
 
 struct ProgressionTests {
-    @Test func expansionChargesOnlyTheNextCurrency() throws {
-        var game = try funded(stockedGame(), credits: 18500, dark: 200)
-        for cost in [1000, 2500, 5000, 10000] {
+    @Test func expansionChargesGoldForOneSlotAtEachPrice() throws {
+        var game = try funded(stockedGame(), credits: 38_500, dark: 200)
+        for (offset, cost) in [1_000, 2_500, 5_000, 10_000, 10_000, 10_000].enumerated() {
+            let capacity = 4 + offset
+            let credits = game.station.credits
+            #expect(game.storageCapacity == capacity)
             #expect(game.storageExpansionPrice?.currency == .credits)
             #expect(game.storageExpansionCost == cost)
             #expect(game.canExpandStorage)
-            #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true)
+            #expect(game.expandStorage(quotedCapacity: capacity) == true)
+            #expect(game.storageCapacity == capacity + 1)
+            #expect(game.station.credits == credits - cost)
+            #expect(game.station.darkMatter == 200)
         }
         #expect(game.station.credits == 0)
-        #expect(game.station.darkMatter == 200)
-        for _ in 0..<2 {
-            #expect(game.storageExpansionPrice?.currency == .darkMatter)
-            #expect(game.storageExpansionCost == 100)
-            #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true)
-        }
-        #expect(game.station.darkMatter == 0)
         #expect(game.storageCapacity == 10)
         #expect(game.storageExpansionPrice == nil)
         #expect(!game.canExpandStorage)
         #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == false)
     }
 
-    @Test func insufficientBalanceNeverUsesOtherCurrency() throws {
-        var game = try funded(stockedGame(), credits: 999, dark: 2000)
-        #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == false)
-        #expect(game.storageCapacity == 4)
-        #expect(game.station.darkMatter == 2000)
-        game = try funded(game, credits: 30000, dark: 99)
-        for _ in 0..<4 { #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true) }
-        #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == false)
-        #expect(game.storageCapacity == 8)
-        #expect(game.station.darkMatter == 99)
-        #expect(game.station.credits == 11500)
-    }
-
-    @Test(arguments: [8, 9])
-    func darkMatterStorageExpansionRequiresTheQuotedCapacity(_ capacity: Int) throws {
-        var game = try funded(stockedGame(), credits: 20000, dark: 200)
+    @Test(arguments: [4, 5, 6, 7, 8, 9])
+    func expansionRequiresEnoughGoldAndRejectsStaleQuotes(_ capacity: Int) throws {
+        var original = try funded(stockedGame(), credits: 38_500, dark: 2_000)
         for _ in 4..<capacity {
-            try #require(game.expandStorage(quotedCapacity: game.storageCapacity) == true)
+            try #require(original.expandStorage(quotedCapacity: original.storageCapacity) == true)
         }
-        try #require(game.store(from: first) == .success)
-        let items = game.storage
-        let credits = game.station.credits
-        game = try funded(game, credits: credits, dark: 200)
+        try #require(original.store(from: first) == .success)
 
-        var insufficient = try funded(game, credits: credits, dark: 99)
+        // Open a pre-existing save with items and previously unlocked slots.
+        let cost = try #require(original.storageExpansionCost)
+        var insufficient = try funded(original, credits: cost - 1, dark: 2_000)
+        #expect(!insufficient.canExpandStorage)
         #expect(insufficient.expandStorage(quotedCapacity: capacity) == false)
-        #expect(insufficient.station.darkMatter == 99)
-        #expect(insufficient.station.credits == credits)
+        #expect(insufficient.station.credits == cost - 1)
+        #expect(insufficient.station.darkMatter == 2_000)
         #expect(insufficient.storageCapacity == capacity)
-        #expect(insufficient.storage == items)
+        #expect(insufficient.storage == original.storage)
 
-        var exact = try funded(game, credits: credits, dark: 100)
+        var exact = try funded(original, credits: cost, dark: 0)
+        #expect(exact.canExpandStorage)
         #expect(exact.expandStorage(quotedCapacity: capacity) == true)
-        #expect(exact.station.darkMatter == 0)
+        #expect(exact.station.credits == 0)
         #expect(exact.storageCapacity == capacity + 1)
 
+        // Retain enough gold for a second purchase to exercise the stale-quote guard.
+        var game = try funded(original, credits: cost + 10_000, dark: 2_000)
         #expect(game.expandStorage(quotedCapacity: capacity) == true)
         #expect(game.expandStorage(quotedCapacity: capacity) == false)
         #expect(game.storageCapacity == capacity + 1)
-        #expect(game.station.darkMatter == 100)
-        #expect(game.station.credits == credits)
-        #expect(game.storage == items)
+        #expect(game.station.credits == 10_000)
+        #expect(game.station.darkMatter == 2_000)
+        #expect(game.storage == original.storage)
 
         var restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
         #expect(restored.expandStorage(quotedCapacity: capacity) == false)
-        if restored.storageCapacity == MergeGame.maximumStorageCapacity {
-            #expect(restored.expandStorage(quotedCapacity: restored.storageCapacity) == false)
-        }
         #expect(restored.storageCapacity == capacity + 1)
-        #expect(restored.station.darkMatter == 100)
-        #expect(restored.station.credits == credits)
-        #expect(restored.storage == items)
+        #expect(restored.station == game.station)
+        #expect(restored.storage == original.storage)
+        #expect(restored.retrieve(slot: 0, to: first) == .success)
+        #expect(restored.board[first] == .item(original.storage[0]))
     }
 
     @Test func fourthDailyUnlocksEvenAfterThreeToday() throws {
@@ -447,7 +434,7 @@ struct ProgressionTests {
 
     @Test(arguments: [4, 7, 8, 9, 10])
     func branchAddsOneSlotOnce(at capacity: Int) throws {
-        var game = try funded(stockedGame(), credits: 32_000, dark: 200, chapter: 4)
+        var game = try funded(stockedGame(), credits: 52_000, dark: 200, chapter: 4)
         for _ in 4..<capacity { #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true) }
         for site in 41...45 { try finish(site, in: &game) }
         let before = game.station
