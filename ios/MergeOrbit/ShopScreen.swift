@@ -19,32 +19,35 @@ struct ShopScreen: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        VStack(spacing: 12) {
-            shopHeader
-            shopTabs
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if textSize.isAccessibilitySize {
-                        ViewThatFits(in: .horizontal) {
-                            balances(horizontal: true)
-                            balances(horizontal: false)
+        GeometryReader { viewport in
+            let columns = !textSize.isAccessibilitySize && viewport.size.width >= ShopProductRows.minimumTwoColumnWidth ? 2 : 1
+            VStack(spacing: 12) {
+                shopHeader
+                shopTabs
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if textSize.isAccessibilitySize {
+                            ViewThatFits(in: .horizontal) {
+                                balances(horizontal: true)
+                                balances(horizontal: false)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
 
-                    switch tab {
-                    case .cosmetic: cosmetics
-                    case .season: SeasonPassTab(store: store)
-                    case .convenience: convenienceTab
-                    case .darkMatter: darkMatter
+                        switch tab {
+                        case .cosmetic: cosmetics(columns: columns)
+                        case .season: SeasonPassTab(store: store)
+                        case .convenience: convenienceTab
+                        case .darkMatter: darkMatter(columns: columns)
+                        }
                     }
+                    .padding(.bottom, 20)
                 }
-                .padding(.bottom, 20)
+                // A tab change gets a new viewport; updates to its contents keep the current one.
+                .id(tab)
+                .transition(.identity)
+                .scrollIndicators(textSize.isAccessibilitySize ? .automatic : .hidden)
             }
-            // A tab change gets a new viewport; updates to its contents keep the current one.
-            .id(tab)
-            .transition(.identity)
-            .scrollIndicators(textSize.isAccessibilitySize ? .automatic : .hidden)
         }
         .foregroundStyle(ToyPlanetSurface.ink)
         .padding(.horizontal, 16)
@@ -148,22 +151,8 @@ struct ShopScreen: View {
         .accessibilityLabel("\(currency.name) \(value)")
     }
 
-    @ViewBuilder
     private func productGrid<Product, Card: View>(
-        _ products: [Product], @ViewBuilder card: @escaping (Product, Product?) -> Card
-    ) -> some View {
-        if textSize.isAccessibilitySize {
-            productRows(products, columns: 1, card: card)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                productRows(products, columns: 2, card: card)
-                productRows(products, columns: 1, card: card)
-            }
-        }
-    }
-
-    private func productRows<Product, Card: View>(
-        _ products: [Product], columns: Int, card: @escaping (Product, Product?) -> Card
+        _ products: [Product], columns: Int, @ViewBuilder card: @escaping (Product, Product?) -> Card
     ) -> some View {
         ShopProductRows(columns: columns) {
             ForEach(products.indices, id: \.self) { index in
@@ -175,13 +164,13 @@ struct ShopScreen: View {
 
     // MARK: 꾸미기
 
-    private var cosmetics: some View {
+    private func cosmetics(columns: Int) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(CosmeticKind.allCases, id: \.self) { kind in
                 Text(kind.title)
                     .font(.system(.headline, design: .rounded, weight: .heavy))
                     .accessibilityAddTraits(.isHeader)
-                productGrid(CosmeticCatalog.all.filter { $0.kind == kind }) { item, neighbor in
+                productGrid(CosmeticCatalog.all.filter { $0.kind == kind }, columns: columns) { item, neighbor in
                     CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 },
                                  shopStyle: true, shopRowNeighbor: neighbor)
                 }
@@ -237,8 +226,8 @@ struct ShopScreen: View {
 
     private static let packs: [(amount: Int, price: Int)] = [(60, 1_200), (320, 5_900), (680, 12_000), (2_000, 33_000), (4_200, 65_000)]
 
-    private var darkMatter: some View {
-        productGrid(Array(Self.packs.enumerated())) { product, neighbor in
+    private func darkMatter(columns: Int) -> some View {
+        productGrid(Array(Self.packs.enumerated()), columns: columns) { product, neighbor in
             let pack = product.element
             ShopProductCard {
                 VStack(spacing: 8) {
@@ -283,16 +272,16 @@ private let unbrokenDarkMatter = "다크\u{00A0}매터"
 
 private struct ShopProductRows: Layout {
     let columns: Int
-    private let spacing: CGFloat = 12
-    private let minimumColumnWidth: CGFloat = 148
+    private static let spacing: CGFloat = 12
+    private static let minimumColumnWidth: CGFloat = 148
+    static var minimumTwoColumnWidth: CGFloat { 2 * minimumColumnWidth + spacing }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        // ViewThatFits uses the two-column ideal width to decide when to fall back to one column.
-        let idealWidth = CGFloat(columns) * minimumColumnWidth + CGFloat(columns - 1) * spacing
+        let idealWidth = CGFloat(columns) * Self.minimumColumnWidth + CGFloat(columns - 1) * Self.spacing
         let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? idealWidth
         let column = columnWidth(in: width)
         let heights = rows(in: subviews).map { rowHeight($0, columnWidth: column) }
-        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * spacing)
+        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * Self.spacing)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -301,15 +290,15 @@ private struct ShopProductRows: Layout {
         for row in rows(in: subviews) {
             let height = rowHeight(row, columnWidth: column)
             for (index, card) in row.enumerated() {
-                let x = bounds.minX + CGFloat(index) * (column + spacing)
+                let x = bounds.minX + CGFloat(index) * (column + Self.spacing)
                 card.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: .init(width: column, height: height))
             }
-            y += height + spacing
+            y += height + Self.spacing
         }
     }
 
     private func columnWidth(in width: CGFloat) -> CGFloat {
-        max(0, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+        max(0, (width - CGFloat(columns - 1) * Self.spacing) / CGFloat(columns))
     }
 
     private func rows(in subviews: Subviews) -> [Subviews] {
@@ -648,13 +637,6 @@ struct CosmeticTile: View {
     var shopRowNeighbor: CosmeticItem?
 
     var body: some View {
-        tile
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(item.kind.title) \(item.name)")
-    }
-
-    @ViewBuilder
-    private var tile: some View {
         if shopStyle {
             ShopProductCard {
                 details
@@ -671,6 +653,8 @@ struct CosmeticTile: View {
                 action(for: item)
             }
             .padding(6).lightCard(radius: 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(item.kind.title) \(item.name)")
         }
     }
 
@@ -725,6 +709,7 @@ struct CosmeticTile: View {
         if owned && item.kind.isEquippable {
             if shopStyle && equipped {
                 ShopStatusLabel(title: "착용 중", symbol: "checkmark.circle.fill", fill: ToyPlanetPanels.mint, fillsRow: true)
+                    .accessibilityLabel("\(item.name), 착용 중")
             } else {
                 Button(equipped ? "착용 중" : "착용") { store.equipCosmetic(item.id) }
                     .cosmeticAction(shopStyle: shopStyle, tone: .action, legacy: equipped ? .grey : .sky)
@@ -734,6 +719,7 @@ struct CosmeticTile: View {
         } else if owned {
             if shopStyle {
                 ShopStatusLabel(title: "보유 중", symbol: nil, fill: ToyPlanetPanels.lavender, fillsRow: true)
+                    .accessibilityLabel("\(item.name), 보유 중")
             } else {
                 label("보유 중")
             }
@@ -755,6 +741,7 @@ struct CosmeticTile: View {
         } else if shopStyle {
             ShopStatusLabel(title: item.note.isEmpty ? "잠김" : item.note, symbol: "lock.fill",
                             fill: ToyPlanetPanels.lavender, fillsRow: true)
+                .accessibilityLabel("\(item.name), 잠김\(item.note.isEmpty ? "" : ", \(item.note)")")
         } else {
             label(item.note)
         }
