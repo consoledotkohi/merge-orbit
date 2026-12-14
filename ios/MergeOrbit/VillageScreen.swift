@@ -525,7 +525,8 @@ private struct LayeredVillageScene: View {
         2: ["ice-dock", "comet-mine", "aurora-spa", "ice-cave", "boiler-room", "penguin-market"],
         3: ["mushroom-pad", "spore-farm", "caravan-camp", "grandma-hut", "treehouse", "glow-garden"],
         4: ["cloud-pier", "cargo-bay", "whale-mooring", "merchant-guild", "turbine-tower", "hyperlink-branch"],
-        5: ["rod-pad", "plasma-plant", "lizard-workshop", "lightning-rail", "storm-observatory", "ancient-archive"]
+        5: ["rod-pad", "plasma-plant", "lizard-workshop", "lightning-rail", "storm-observatory", "ancient-archive"],
+        6: ["echo-valley-gate", "dig-site", "owl-library", "sealed-door", "resonance-tower", "echo-plaza"]
     ]
 
     let store: GameStore
@@ -785,6 +786,7 @@ struct VillageSite {
         case 3: "verdan"
         case 4: "nebula"
         case 5: "voltara"
+        case 6: "echo"
         default: nil
         }
     }
