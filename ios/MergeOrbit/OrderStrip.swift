@@ -24,25 +24,23 @@ private struct OrderCounterLayout {
     static let spacing: CGFloat = 8
     static let touch: CGFloat = 44
     static let itemGap: CGFloat = 4
-    static let gridSide = touch * 2 + itemGap
-
-    // Two 44pt recipe rows, two 44pt action bands and a 4pt inset at each edge.
-    static let stackedHeight: CGFloat = gridSide + touch * 2 + 8
-    static let gridHeight: CGFloat = gridSide + 8
+    static let compactArtwork: CGFloat = 30
+    static let compactGap: CGFloat = 1
+    static let ticketHeight: CGFloat = 38
+    static let preferredHeight: CGFloat = touch * 2 + 4
 
     let width: CGFloat
     let height: CGFloat
 
-    var stacksActions: Bool { height >= Self.stackedHeight }
-    var wrapsItems: Bool { height >= Self.gridHeight }
+    var stacksActions: Bool { height >= Self.preferredHeight }
 
     var ticketWidth: CGFloat {
-        if stacksActions {
-            return max(Self.gridSide + 8, (width - 2 * (Self.margin + Self.spacing)) / 3)
-        }
-        let items = wrapsItems ? Self.gridSide : Self.touch * 4 + Self.itemGap * 3
-        return Self.touch * 2 + items + 8
+        let minimum = Self.touch * 2 + Self.itemGap
+        guard stacksActions else { return Self.touch * 2 + minimum }
+        return max(minimum, (width - 2 * (Self.margin + Self.spacing)) / 3)
     }
+
+    var recipeWidth: CGFloat { stacksActions ? ticketWidth : ticketWidth - Self.touch * 2 }
 }
 
 private enum OrderCounterColor {
@@ -55,6 +53,8 @@ private enum OrderCounterColor {
 }
 
 struct OrderStrip: View {
+    static let preferredHeight = OrderCounterLayout.preferredHeight
+
     let store: GameStore
     let height: CGFloat
     let delivered: (Delivery, CGPoint) -> Void
@@ -62,6 +62,7 @@ struct OrderStrip: View {
     @State private var replacement: SupplyOrder?
     @State private var recipeRequest: RecipeRequest?
     @State private var recipeOrigin: RecipeRequest?
+    @State private var recipeGroups: [Requirement] = []
     @AccessibilityFocusState private var focusedRequirement: RecipeRequest?
     /** 화면에 그리는 카드 순서. 떠나는 카드는 스냅샷을 들고 빈자리를 지킨다. */
     @State private var slots: [Slot]
@@ -83,7 +84,7 @@ struct OrderStrip: View {
 
     private struct RecipeRequest: Identifiable, Hashable {
         let orderID: Int
-        let item: Item
+        let item: Item?
         var id: Self { self }
     }
 
@@ -142,14 +143,21 @@ struct OrderStrip: View {
         .fullScreenCover(item: $recipeRequest, onDismiss: {
             focusedRequirement = recipeOrigin
             recipeOrigin = nil
+            recipeGroups = []
         }) { request in
-            OrderRecipePopup(
-                root: request.item,
-                generatorChains: store.game.board.generatorChains,
-                close: { recipeRequest = nil }
-            )
-            .presentationBackground(.clear)
-            .interactiveDismissDisabled()
+            let groups = recipeGroups
+            if let root = request.item ?? groups.first?.item {
+                OrderRecipePopup(
+                    root: root,
+                    generatorChains: store.game.board.generatorChains,
+                    close: { recipeRequest = nil },
+                    choices: request.item == nil ? groups.map { group in
+                        OrderRecipePopup.Choice(item: group.item, detail: requirementStatus(group))
+                    } : []
+                )
+                .presentationBackground(.clear)
+                .interactiveDismissDisabled()
+            }
         }
     }
 
@@ -323,58 +331,110 @@ struct OrderStrip: View {
         withTransaction(transaction) { slots = orders.map { Slot(id: $0.id) } }
     }
 
+    private func openRecipe(_ request: RecipeRequest, origin: RecipeRequest, groups: [Requirement] = []) {
+        guard !hasModal else { return }
+        recipeOrigin = origin
+        recipeGroups = groups
+        recipeRequest = request
+    }
+
+    private func requirementStatus(_ group: Requirement, departing: Bool = false) -> String {
+        let owned = departing ? group.quantity : store.game.board.count(of: group.item)
+        let availability = owned >= group.quantity ? ", 준비 완료" : ""
+        let discovery = store.game.discovered.contains(group.item) ? "" : ", 미발견"
+        return "필요 \(group.quantity)개, 보유 \(owned)개" + availability + discovery
+    }
+
+    private func requirementArtwork(_ group: Requirement, size: CGFloat, departing: Bool) -> some View {
+        let owned = departing ? group.quantity : store.game.board.count(of: group.item)
+        return ItemArt(name: group.item.assetName)
+            .frame(width: size, height: size)
+            .shadow(color: OrderCounterColor.ink.opacity(0.5), radius: 0.7, y: 1)
+            .overlay(alignment: .bottomTrailing) {
+                if owned >= group.quantity {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8, weight: .black))
+                        .frame(width: 13, height: 13)
+                        .foregroundStyle(.white)
+                        .background(OrderCounterColor.green, in: Circle())
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if !store.game.discovered.contains(group.item) {
+                    Image(systemName: "questionmark")
+                        .font(.system(size: 8, weight: .black))
+                        .frame(width: 12, height: 12)
+                        .foregroundStyle(.white)
+                        .background(OrderCounterColor.ink, in: Circle())
+                }
+            }
+            .overlay(alignment: .top) {
+                if group.quantity > 1 {
+                    Text("×\(group.quantity)")
+                        .font(.system(size: min(badgeSize, 15), weight: .heavy, design: .rounded))
+                        .fixedSize()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3)
+                        .background(OrderCounterColor.ink, in: Capsule())
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
     private func requirementButton(_ group: Requirement, orderID: Int, departing: Bool) -> some View {
-        let item = group.item
-        let owned = departing ? group.quantity : store.game.board.count(of: item)
-        let fulfilled = owned >= group.quantity
-        let discovered = store.game.discovered.contains(item)
-        let request = RecipeRequest(orderID: orderID, item: item)
+        let request = RecipeRequest(orderID: orderID, item: group.item)
         return Button {
-            guard !hasModal, !departing else { return }
-            recipeOrigin = request
-            recipeRequest = request
+            guard !departing else { return }
+            openRecipe(request, origin: request)
         } label: {
-            ItemArt(name: item.assetName)
-                .frame(width: 38, height: 38)
-                .shadow(color: OrderCounterColor.ink.opacity(0.5), radius: 0.7, y: 1)
+            requirementArtwork(group, size: 36, departing: departing)
                 .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
-                .overlay(alignment: .bottomTrailing) {
-                    if fulfilled {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 8, weight: .black))
-                            .frame(width: 14, height: 14)
-                            .foregroundStyle(.white)
-                            .background(OrderCounterColor.green, in: Circle())
-                    }
-                }
-                .overlay(alignment: .topLeading) {
-                    if !discovered {
-                        Image(systemName: "questionmark")
-                            .font(.system(size: 8, weight: .black))
-                            .frame(width: 12, height: 12)
-                            .foregroundStyle(.white)
-                            .background(OrderCounterColor.ink, in: Circle())
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if group.quantity > 1 {
-                        Text("×\(group.quantity)")
-                            .font(.system(size: min(badgeSize, 15), weight: .heavy, design: .rounded))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3)
-                            .background(OrderCounterColor.ink, in: Capsule())
-                    }
-                }
                 .contentShape(Rectangle())
-                .accessibilityHidden(true)
         }
-        .accessibilityLabel(item.name)
-        .accessibilityValue("필요 \(group.quantity)개, 보유 \(owned)개"
-                            + (fulfilled ? ", 준비 완료" : "") + (discovered ? "" : ", 미발견"))
+        .accessibilityLabel(group.item.name)
+        .accessibilityValue(requirementStatus(group, departing: departing))
         .accessibilityHint("만드는 방법 보기")
         .accessibilityFocused($focusedRequirement, equals: request)
+    }
+
+    private func recipePickerButton(_ groups: [Requirement], orderID: Int, departing: Bool) -> some View {
+        let picker = RecipeRequest(orderID: orderID, item: nil)
+        let visible = groups.count > 3 ? groups.prefix(2) : groups.prefix(3)
+        let more = groups.count - visible.count
+        return Button {
+            guard !departing else { return }
+            openRecipe(picker, origin: picker, groups: groups)
+        } label: {
+            HStack(spacing: OrderCounterLayout.compactGap) {
+                ForEach(visible) { group in
+                    requirementArtwork(group, size: OrderCounterLayout.compactArtwork, departing: departing)
+                }
+                if more > 0 {
+                    Text("+\(more)")
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(OrderCounterColor.ink)
+                        .frame(width: OrderCounterLayout.compactArtwork)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: OrderCounterLayout.touch)
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+        }
+        .accessibilityLabel("주문 품목 제작법")
+        .accessibilityValue(groups.map { "\($0.item.name), \(requirementStatus($0, departing: departing))" }
+            .joined(separator: ". "))
+        .accessibilityHint("품목 선택")
+        .accessibilityActions {
+            ForEach(groups) { group in
+                Button("\(group.item.name) 제작법") {
+                    guard !departing else { return }
+                    let request = RecipeRequest(orderID: orderID, item: group.item)
+                    openRecipe(request, origin: picker)
+                }
+            }
+        }
+        .accessibilityFocused($focusedRequirement, equals: picker)
     }
 
     private func guestButton(_ order: SupplyOrder, ready: Bool) -> some View {
@@ -421,13 +481,13 @@ struct OrderStrip: View {
     }
 
     @ViewBuilder
-    private func deliveryButton(_ order: SupplyOrder, ready: Bool, stacksActions: Bool, action: @escaping () -> Void) -> some View {
+    private func deliveryButton(_ order: SupplyOrder, ready: Bool, action: @escaping () -> Void) -> some View {
         if ready {
             Button(action: action) {
                 Image(systemName: "checkmark")
                     .font(.system(size: 16, weight: .black))
                     .foregroundStyle(.white)
-                    .frame(width: stacksActions ? 56 : 38, height: 36)
+                    .frame(width: 38, height: 36)
                     .background(
                         LinearGradient(colors: [Color(red: 0.16, green: 0.58, blue: 0.31), OrderCounterColor.green],
                                        startPoint: .top, endPoint: .bottom),
@@ -435,7 +495,7 @@ struct OrderStrip: View {
                     )
                     .overlay(Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 1.5))
                     .shadow(color: OrderCounterColor.ink.opacity(0.28), radius: 2, y: 2)
-                    .frame(width: stacksActions ? 56 : OrderCounterLayout.touch, height: OrderCounterLayout.touch)
+                    .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                     .contentShape(Rectangle())
                     .accessibilityHidden(true)
             }
@@ -443,7 +503,7 @@ struct OrderStrip: View {
             .accessibilityIdentifier("deliver-\(order.id)")
         } else {
             Color.clear
-                .frame(width: stacksActions ? 56 : OrderCounterLayout.touch, height: OrderCounterLayout.touch)
+                .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -453,13 +513,16 @@ struct OrderStrip: View {
                       layout: OrderCounterLayout, deliver: @escaping () -> Void) -> some View {
         let guest = guestButton(order, ready: ready)
         let ticket = ticket(order, groups: groups, ready: ready, departing: departing, layout: layout)
-        let check = deliveryButton(order, ready: ready, stacksActions: layout.stacksActions, action: deliver)
+        let check = deliveryButton(order, ready: ready, action: deliver)
         return Group {
             if layout.stacksActions {
                 VStack(spacing: 0) {
-                    guest
+                    HStack(spacing: 0) {
+                        guest
+                        Spacer(minLength: OrderCounterLayout.itemGap)
+                        check
+                    }
                     ticket
-                    check
                 }
             } else {
                 HStack(spacing: 0) {
@@ -475,33 +538,32 @@ struct OrderStrip: View {
 
     private func ticket(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
                         layout: OrderCounterLayout) -> some View {
-        let splitsRows = layout.wrapsItems && groups.count > 2
+        let directWidth = CGFloat(groups.count) * (OrderCounterLayout.touch + OrderCounterLayout.itemGap)
+            - OrderCounterLayout.itemGap
         let shape = OrderSpeechBubble(pointsUp: layout.stacksActions)
-        return VStack(spacing: OrderCounterLayout.itemGap) {
-            requirementRow(groups.prefix(splitsRows ? 2 : groups.count), order: order, departing: departing)
-            if splitsRows {
-                requirementRow(groups.dropFirst(2), order: order, departing: departing)
+        return Group {
+            if groups.count <= 3, directWidth <= layout.recipeWidth {
+                HStack(spacing: OrderCounterLayout.itemGap) {
+                    ForEach(groups) { group in
+                        requirementButton(group, orderID: order.id, departing: departing)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                recipePickerButton(groups, orderID: order.id, departing: departing)
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: layout.wrapsItems ? OrderCounterLayout.gridSide : OrderCounterLayout.touch)
+        .frame(width: layout.recipeWidth, height: OrderCounterLayout.touch)
         .background {
             shape.fill(
                 LinearGradient(colors: [.white, OrderCounterColor.cream, OrderCounterColor.rose],
                                startPoint: .top, endPoint: .bottom)
             )
             .overlay(shape.stroke(ready ? OrderCounterColor.gold : OrderCounterColor.edge,
-                                        lineWidth: ready ? 2 : 1))
-            .shadow(color: OrderCounterColor.ink.opacity(0.27), radius: 2, y: 2)
+                                  lineWidth: ready ? 2 : 1))
+            .frame(height: OrderCounterLayout.ticketHeight)
+            .shadow(color: OrderCounterColor.ink.opacity(0.27), radius: 1, y: 1)
             .allowsHitTesting(false)
-        }
-    }
-
-    private func requirementRow(_ groups: ArraySlice<Requirement>, order: SupplyOrder, departing: Bool) -> some View {
-        HStack(spacing: OrderCounterLayout.itemGap) {
-            ForEach(groups) { group in
-                requirementButton(group, orderID: order.id, departing: departing)
-            }
         }
     }
 }
@@ -510,15 +572,15 @@ private struct OrderSpeechBubble: Shape {
     let pointsUp: Bool
 
     func path(in rect: CGRect) -> Path {
-        // The tail reaches into the portrait band. Its fill never enlarges a hit target.
+        // The upper tail points toward the guest without enlarging the recipe hit target.
         let body = rect.insetBy(dx: 1, dy: 1)
         let radius: CGFloat = 15
         var path = Path()
         path.move(to: CGPoint(x: body.minX + radius, y: body.minY))
         if pointsUp {
-            path.addLine(to: CGPoint(x: body.midX - 5, y: body.minY))
-            path.addQuadCurve(to: CGPoint(x: body.midX + 5, y: body.minY),
-                              control: CGPoint(x: body.midX, y: body.minY - 12))
+            path.addLine(to: CGPoint(x: body.minX + 16, y: body.minY))
+            path.addQuadCurve(to: CGPoint(x: body.minX + 26, y: body.minY),
+                              control: CGPoint(x: body.minX + 21, y: body.minY - 8))
         }
         path.addLine(to: CGPoint(x: body.maxX - radius, y: body.minY))
         path.addQuadCurve(to: CGPoint(x: body.maxX, y: body.minY + radius),
@@ -526,11 +588,6 @@ private struct OrderSpeechBubble: Shape {
         path.addLine(to: CGPoint(x: body.maxX, y: body.maxY - radius))
         path.addQuadCurve(to: CGPoint(x: body.maxX - radius, y: body.maxY),
                           control: CGPoint(x: body.maxX, y: body.maxY))
-        if pointsUp {
-            path.addLine(to: CGPoint(x: body.midX + 5, y: body.maxY))
-            path.addQuadCurve(to: CGPoint(x: body.midX - 5, y: body.maxY),
-                              control: CGPoint(x: body.midX, y: body.maxY + 12))
-        }
         path.addLine(to: CGPoint(x: body.minX + radius, y: body.maxY))
         path.addQuadCurve(to: CGPoint(x: body.minX, y: body.maxY - radius),
                           control: CGPoint(x: body.minX, y: body.maxY))
@@ -562,12 +619,20 @@ struct OrderRecipePopup: View {
     let generatorChains: Set<ItemChain>
     let close: () -> Void
     var recipe: (Item) -> OrderRecipe = { _ in .catalog }
+    var choices: [Choice] = []
+
+    struct Choice: Identifiable {
+        let item: Item
+        let detail: String
+        var id: Item { item }
+    }
 
     @AccessibilityFocusState private var titleFocused: Bool
     @State private var path: [Item] = []
     @State private var bodyHeight: CGFloat = 430
 
     private var item: Item { path.last ?? root }
+    private var choosing: Bool { !choices.isEmpty && path.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -581,20 +646,26 @@ struct OrderRecipePopup: View {
 
             ScrollView {
                 VStack(spacing: 12) {
-                    Text(itemTitle(item)).font(.title3.bold())
+                    Text(choosing ? "제작법을 볼 품목" : itemTitle(item)).font(.title3.bold())
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($titleFocused)
 
-                    switch recipe(item) {
-                    case .catalog:
-                        source(for: item.chain)
-                        stages(for: item)
-                    case .processing(let machine, let inputs, let duration):
-                        recipePanel(title: machine, result: item) {
-                            Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
-                            ForEach(inputs.indices, id: \.self) { index in
-                                let input = inputs[index]
-                                itemButton(input.item, detail: "필요 \(input.quantity)개")
+                    if choosing {
+                        ForEach(choices) { choice in
+                            itemButton(choice.item, detail: choice.detail)
+                        }
+                    } else {
+                        switch recipe(item) {
+                        case .catalog:
+                            source(for: item.chain)
+                            stages(for: item)
+                        case .processing(let machine, let inputs, let duration):
+                            recipePanel(title: machine, result: item) {
+                                Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
+                                ForEach(inputs.indices, id: \.self) { index in
+                                    let input = inputs[index]
+                                    itemButton(input.item, detail: "필요 \(input.quantity)개")
+                                }
                             }
                         }
                     }
@@ -605,7 +676,7 @@ struct OrderRecipePopup: View {
                     bodyHeight = min($0, 430)
                 }
             }
-            .id(item)
+            .id(path)
             .frame(maxHeight: bodyHeight)
         }
         .foregroundStyle(.white)
@@ -629,7 +700,7 @@ struct OrderRecipePopup: View {
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
         .onAppear { titleFocused = true }
-        .onChange(of: item) { titleFocused = true }
+        .onChange(of: path) { titleFocused = true }
     }
 
     @ViewBuilder private var backButton: some View {
@@ -685,7 +756,7 @@ struct OrderRecipePopup: View {
         return LazyVGrid(columns: columns, spacing: 8) {
             ForEach(item.chain.itemNames.indices, id: \.self) { index in
                 let stage = Item(chain: item.chain, level: index + 1)
-                let required = stage == root
+                let required = stage == (choices.isEmpty ? root : path.first ?? root)
                 Color.clear.aspectRatio(1, contentMode: .fit)
                     .overlay { art(stage.assetName) }
                     .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 12))
