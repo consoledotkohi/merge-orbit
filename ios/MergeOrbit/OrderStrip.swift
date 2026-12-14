@@ -76,9 +76,8 @@ struct OrderStrip: View {
     let delivered: (Delivery, CGPoint) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var replacement: SupplyOrder?
-    @State private var recipeRequest: RecipeRequest?
+    @State private var recipePresentation: RecipePresentation?
     @State private var recipeOrigin: RecipeRequest?
-    @State private var recipeGroups: [Requirement] = []
     @AccessibilityFocusState private var focusedRequirement: RecipeRequest?
     /** 화면에 그리는 카드 순서. 떠나는 카드는 스냅샷을 들고 빈자리를 지킨다. */
     @State private var slots: [Slot]
@@ -98,13 +97,18 @@ struct OrderStrip: View {
         var leaving: SupplyOrder?
     }
 
-    private struct RecipeRequest: Identifiable, Hashable {
+    private struct RecipeRequest: Hashable {
         let orderID: Int
         let item: Item?
-        var id: Self { self }
     }
 
-    private var hasModal: Bool { recipeRequest != nil || replacement != nil }
+    private struct RecipePresentation: Identifiable {
+        let id: RecipeRequest
+        let root: Item
+        let groups: [Requirement]
+    }
+
+    private var hasModal: Bool { recipePresentation != nil || replacement != nil }
 
     private var orders: [SupplyOrder] { store.game.station.displayOrders }
 
@@ -156,24 +160,20 @@ struct OrderStrip: View {
         .onAppear { settleImmediately() }
         .onDisappear { settleImmediately() }
         .sheet(item: $replacement) { replacementSheet($0) }
-        .fullScreenCover(item: $recipeRequest, onDismiss: {
+        .fullScreenCover(item: $recipePresentation, onDismiss: {
             focusedRequirement = recipeOrigin
             recipeOrigin = nil
-            recipeGroups = []
-        }) { request in
-            let groups = recipeGroups
-            if let root = request.item ?? groups.first?.item {
-                OrderRecipePopup(
-                    root: root,
-                    generatorChains: store.game.board.generatorChains,
-                    close: { recipeRequest = nil },
-                    choices: request.item == nil ? groups.map { group in
-                        OrderRecipePopup.Choice(item: group.item, detail: requirementStatus(group))
-                    } : []
-                )
-                .presentationBackground(.clear)
-                .interactiveDismissDisabled()
-            }
+        }) { presentation in
+            OrderRecipePopup(
+                root: presentation.root,
+                generatorChains: store.game.board.generatorChains,
+                close: { recipePresentation = nil },
+                choices: presentation.groups.map { group in
+                    OrderRecipePopup.Choice(item: group.item, detail: requirementStatus(group))
+                }
+            )
+            .presentationBackground(.clear)
+            .interactiveDismissDisabled()
         }
     }
 
@@ -348,10 +348,9 @@ struct OrderStrip: View {
     }
 
     private func openRecipe(_ request: RecipeRequest, origin: RecipeRequest, groups: [Requirement] = []) {
-        guard !hasModal else { return }
+        guard !hasModal, let root = request.item ?? groups.first?.item else { return }
         recipeOrigin = origin
-        recipeGroups = groups
-        recipeRequest = request
+        recipePresentation = RecipePresentation(id: request, root: root, groups: groups)
     }
 
     private func requirementStatus(_ group: Requirement, departing: Bool = false) -> String {
