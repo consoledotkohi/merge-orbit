@@ -19,6 +19,41 @@ private enum DeliveryTiming {
     static let rewardRise: CGFloat = 84
 }
 
+private struct OrderCounterLayout {
+    static let margin: CGFloat = 6
+    static let spacing: CGFloat = 8
+    static let touch: CGFloat = 44
+    static let itemGap: CGFloat = 4
+    static let gridSide = touch * 2 + itemGap
+
+    // Two 44pt recipe rows, two 44pt action bands and a 4pt inset at each edge.
+    static let stackedHeight: CGFloat = gridSide + touch * 2 + 8
+    static let gridHeight: CGFloat = gridSide + 8
+
+    let width: CGFloat
+    let height: CGFloat
+
+    var stacksActions: Bool { height >= Self.stackedHeight }
+    var wrapsItems: Bool { height >= Self.gridHeight }
+
+    var ticketWidth: CGFloat {
+        if stacksActions {
+            return max(Self.gridSide + 8, (width - 2 * (Self.margin + Self.spacing)) / 3)
+        }
+        let items = wrapsItems ? Self.gridSide : Self.touch * 4 + Self.itemGap * 3
+        return Self.touch * 2 + items + 8
+    }
+}
+
+private enum OrderCounterColor {
+    static let ink = Color(red: 0.28, green: 0.16, blue: 0.40)
+    static let edge = Color(red: 0.74, green: 0.54, blue: 0.77)
+    static let cream = Color(red: 1, green: 0.97, blue: 0.90)
+    static let rose = Color(red: 0.93, green: 0.79, blue: 0.89)
+    static let gold = Color(red: 0.94, green: 0.62, blue: 0.16)
+    static let green = Color(red: 0.08, green: 0.42, blue: 0.23)
+}
+
 struct OrderStrip: View {
     let store: GameStore
     let height: CGFloat
@@ -32,7 +67,6 @@ struct OrderStrip: View {
     @State private var slots: [Slot]
     @State private var windingUp: Set<Int> = []
     @State private var launched: Set<Int> = []
-    @State private var fresh: Set<Int> = []
     @State private var tasks: [Int: Task<Void, Never>] = [:]
 
     init(store: GameStore, height: CGFloat, delivered: @escaping (Delivery, CGPoint) -> Void) {
@@ -80,26 +114,25 @@ struct OrderStrip: View {
 
     var body: some View {
         GeometryReader { proxy in
-            ScrollViewReader { scroll in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(slots) { slot in
-                            if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
-                                cell(order, departing: slot.leaving != nil, width: proxy.size.width)
-                            }
+            let layout = OrderCounterLayout(width: proxy.size.width, height: height)
+            ScrollView(.horizontal) {
+                HStack(spacing: OrderCounterLayout.spacing) {
+                    ForEach(slots) { slot in
+                        if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
+                            cell(order, departing: slot.leaving != nil, layout: layout)
                         }
                     }
                 }
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize)
-                // 위로 날아가는 카드가 줄 밖으로 보이도록 세로로만 잘라내지 않는다
-                .scrollClipDisabled()
-                .clipShape(HorizontalClip())
-                .onChange(of: store.game.station.orderBatch.number) {
-                    guard let first = orders.first else { return }
-                    scroll.scrollTo(first.id, anchor: .leading)
-                }
+                .scrollTargetLayout()
+                .frame(minWidth: max(0, layout.width - 2 * OrderCounterLayout.margin))
             }
+            .contentMargins(.horizontal, OrderCounterLayout.margin, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollClipDisabled()
+            .clipShape(HorizontalClip())
+            .id(store.game.station.orderBatch.number)
         }
         .frame(height: height)
         .onChange(of: orders.map(\.id)) { flushArrivals() }
@@ -194,31 +227,19 @@ struct OrderStrip: View {
         return status.joined(separator: ", ")
     }
 
-    private func cell(_ order: SupplyOrder, departing: Bool, width: CGFloat) -> some View {
+    private func cell(_ order: SupplyOrder, departing: Bool, layout: OrderCounterLayout) -> some View {
         let groups = requirements(order)
         let ready = departing || order.isReady(on: store.game.board)
-        let controls: CGFloat = ready ? 2 : 1
-        let room = width - 14 - controls * 44 - (controls + CGFloat(groups.count) - 1) * 6
-        let icon = min(68, height - 16, max(48, room / CGFloat(max(groups.count, 1))))
         let winding = windingUp.contains(order.id)
         let gone = launched.contains(order.id)
-        let isFresh = fresh.contains(order.id)
         let motion = !reduced
-        let cardWidth = 14 + controls * 44 + CGFloat(groups.count) * icon
-            + (controls + CGFloat(groups.count) - 1) * 6
         return GeometryReader { proxy in
-            card(order, groups: groups, icon: icon, ready: ready, departing: departing) {
+            card(order, groups: groups, ready: ready, departing: departing, layout: layout) {
                 deliver(order, frame: proxy.frame(in: .named("station")))
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
-            .frame(width: cardWidth, height: height)
-            .overlay {
-                RoundedRectangle(cornerRadius: 14)
-                    .strokeBorder(Theme.energy, lineWidth: 3)
-                    .shadow(color: Theme.energy, radius: 8)
-                    .opacity(isFresh ? 1 : 0)
-                    .allowsHitTesting(false)
-            }
+            .frame(width: layout.ticketWidth, height: height)
             .contentShape(Rectangle())
             .scaleEffect(motion ? (gone ? 0.82 : winding ? 1.07 : 1) : 1, anchor: .bottom)
             .rotationEffect(.degrees(motion ? (gone ? -10 : winding ? -3 : 0) : 0), anchor: .bottom)
@@ -245,6 +266,8 @@ struct OrderStrip: View {
         if result.completedOrderBatch != nil {
             clearDepartures()
             flushArrivals(newBatch: true)
+        } else if reduced {
+            flushArrivals()
         } else {
             slots[index].leaving = order
             tasks[order.id] = Task { await depart(order.id, leveledUp: result.leveledUp) }
@@ -278,22 +301,11 @@ struct OrderStrip: View {
         guard tasks.isEmpty else { return }
         let next = orders.map { Slot(id: $0.id) }
         guard next != slots else { return }
-        let added = next.map(\.id).filter { id in !slots.contains { $0.id == id } }
-        let animation: Animation? = newBatch
-            ? (reduced ? nil : .easeOut(duration: 0.22))
-            : (reduced ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.38))
+        let animation: Animation? = reduced ? nil
+            : newBatch ? .easeOut(duration: 0.22) : .spring(duration: 0.5, bounce: 0.38)
+        let hasNewOrders = next.contains { new in !slots.contains { $0.id == new.id } }
         withAnimation(animation) { slots = next }
-        highlight(added)
-    }
-
-    private func highlight(_ ids: [Int]) {
-        guard !ids.isEmpty else { return }
-        fresh.formUnion(ids)
-        if !reduced { Haptics.land() }
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            withAnimation(.easeOut(duration: 0.5)) { fresh.subtract(ids) }
-        }
+        if hasNewOrders, !reduced { Haptics.land() }
     }
 
     private func clearDepartures() {
@@ -301,7 +313,6 @@ struct OrderStrip: View {
         tasks = [:]
         windingUp = []
         launched = []
-        fresh = []
     }
 
     /** 화면을 떠나거나 돌아오면 남은 연출을 버리고 모델 상태로 맞춘다. */
@@ -312,7 +323,7 @@ struct OrderStrip: View {
         withTransaction(transaction) { slots = orders.map { Slot(id: $0.id) } }
     }
 
-    private func requirementButton(_ group: Requirement, orderID: Int, icon: CGFloat, departing: Bool) -> some View {
+    private func requirementButton(_ group: Requirement, orderID: Int, departing: Bool) -> some View {
         let item = group.item
         let owned = departing ? group.quantity : store.game.board.count(of: item)
         let fulfilled = owned >= group.quantity
@@ -324,36 +335,36 @@ struct OrderStrip: View {
             recipeRequest = request
         } label: {
             ItemArt(name: item.assetName)
-                .frame(width: icon, height: icon)
-                .background(
-                    RadialGradient(colors: [item.chain.tint.opacity(0.28), Theme.boardFrame],
-                                   center: .center, startRadius: 2, endRadius: icon / 1.5),
-                    in: RoundedRectangle(cornerRadius: 11)
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.16), lineWidth: 1)
-                }
-                .overlay(alignment: .topTrailing) {
+                .frame(width: 38, height: 38)
+                .shadow(color: OrderCounterColor.ink.opacity(0.5), radius: 0.7, y: 1)
+                .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
+                .overlay(alignment: .bottomTrailing) {
                     if fulfilled {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Theme.boardFrame, Theme.energy)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8, weight: .black))
+                            .frame(width: 14, height: 14)
+                            .foregroundStyle(.white)
+                            .background(OrderCounterColor.green, in: Circle())
                     }
                 }
                 .overlay(alignment: .topLeading) {
                     if !discovered {
-                        Image(systemName: "questionmark.circle.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white, Theme.boardFrame)
+                        Image(systemName: "questionmark")
+                            .font(.system(size: 8, weight: .black))
+                            .frame(width: 12, height: 12)
+                            .foregroundStyle(.white)
+                            .background(OrderCounterColor.ink, in: Circle())
                     }
                 }
-                .overlay(alignment: .bottomTrailing) {
+                .overlay(alignment: .topTrailing) {
                     if group.quantity > 1 {
                         Text("×\(group.quantity)")
-                            .font(.system(size: min(badgeSize, 19), weight: .heavy, design: .rounded))
+                            .font(.system(size: min(badgeSize, 15), weight: .heavy, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .background(Theme.boardFrame, in: Capsule())
+                            .padding(.horizontal, 3)
+                            .background(OrderCounterColor.ink, in: Capsule())
                     }
                 }
                 .contentShape(Rectangle())
@@ -369,29 +380,38 @@ struct OrderStrip: View {
     private func guestButton(_ order: SupplyOrder, ready: Bool) -> some View {
         let portrait = GuestPortrait(name: order.guestName)
         let express = order.isExpress(at: store.now)
+        let remaining = order.expressUntil?.timeIntervalSince(store.now) ?? 0
+        let fraction = CGFloat(min(1, max(0, remaining / StationProgress.expressWindow)))
+        let badge = express ? "timer" : order.isDaily ? "calendar" : "arrow.clockwise"
         let station = store.game.station
         return Button {
             if !hasModal { replacement = order }
         } label: {
             portrait
                 .frame(width: 36, height: 36)
-                .background(Theme.boardFrame, in: Circle())
-                .frame(width: 44, height: 44)
-                .overlay(alignment: .bottomTrailing) {
-                    if express || order.isDaily {
-                        Image(systemName: express ? "timer" : "calendar")
-                            .font(.system(size: 10, weight: .black))
-                            .foregroundStyle(Theme.boardFrame)
-                            .frame(width: 16, height: 16)
-                            .background(Theme.credit, in: Circle())
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 16, height: 16)
-                            .background(Theme.boardFrame, in: Circle())
+                .background(
+                    LinearGradient(colors: [.white, OrderCounterColor.rose],
+                                   startPoint: .top, endPoint: .bottom),
+                    in: Circle()
+                )
+                .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 2))
+                .overlay {
+                    if express {
+                        Circle().trim(from: 0, to: fraction)
+                            .stroke(OrderCounterColor.gold, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .padding(2)
                     }
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: badge)
+                        .font(.system(size: 8, weight: .black))
+                        .foregroundStyle(OrderCounterColor.ink)
+                        .frame(width: 14, height: 14)
+                        .background(express || order.isDaily ? OrderCounterColor.gold : OrderCounterColor.cream,
+                                    in: Circle())
+                }
+                .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
         }
@@ -400,46 +420,130 @@ struct OrderStrip: View {
                             + (station.affinityUnlocked ? ", 호감도 \(station.affinity.hearts(order.guest))단계" : ""))
     }
 
-    private func card(_ order: SupplyOrder, groups: [Requirement], icon: CGFloat, ready: Bool, departing: Bool, deliver: @escaping () -> Void) -> some View {
-        let edge = ready ? Theme.credit : Theme.panelEdge
-        let shell = RoundedRectangle(cornerRadius: 14)
-        return HStack(spacing: 6) {
-            guestButton(order, ready: ready)
-            ForEach(groups) { group in
-                requirementButton(group, orderID: order.id, icon: icon, departing: departing)
+    @ViewBuilder
+    private func deliveryButton(_ order: SupplyOrder, ready: Bool, stacksActions: Bool, action: @escaping () -> Void) -> some View {
+        if ready {
+            Button(action: action) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 16, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(width: stacksActions ? 56 : 38, height: 36)
+                    .background(
+                        LinearGradient(colors: [Color(red: 0.16, green: 0.58, blue: 0.31), OrderCounterColor.green],
+                                       startPoint: .top, endPoint: .bottom),
+                        in: Capsule()
+                    )
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 1.5))
+                    .shadow(color: OrderCounterColor.ink.opacity(0.28), radius: 2, y: 2)
+                    .frame(width: stacksActions ? 56 : OrderCounterLayout.touch, height: OrderCounterLayout.touch)
+                    .contentShape(Rectangle())
+                    .accessibilityHidden(true)
             }
-            if ready {
-                Button(action: deliver) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 17, weight: .black))
-                        .foregroundStyle(Theme.boardFrame)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            LinearGradient(colors: [.white, Theme.credit], startPoint: .top, endPoint: .bottom),
-                            in: Circle()
-                        )
-                        .shadow(color: .black.opacity(0.5), radius: 2, y: 2)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                        .accessibilityHidden(true)
+            .accessibilityLabel("\(GuestPortrait(name: order.guestName).displayName)에게 납품")
+            .accessibilityIdentifier("deliver-\(order.id)")
+        } else {
+            Color.clear
+                .frame(width: stacksActions ? 56 : OrderCounterLayout.touch, height: OrderCounterLayout.touch)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func card(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
+                      layout: OrderCounterLayout, deliver: @escaping () -> Void) -> some View {
+        let guest = guestButton(order, ready: ready)
+        let ticket = ticket(order, groups: groups, ready: ready, departing: departing, layout: layout)
+        let check = deliveryButton(order, ready: ready, stacksActions: layout.stacksActions, action: deliver)
+        return Group {
+            if layout.stacksActions {
+                VStack(spacing: 0) {
+                    guest
+                    ticket
+                    check
                 }
-                .accessibilityLabel("\(GuestPortrait(name: order.guestName).displayName)에게 납품")
-                .accessibilityIdentifier("deliver-\(order.id)")
+            } else {
+                HStack(spacing: 0) {
+                    guest
+                    ticket
+                    check
+                }
             }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 7)
-        .frame(height: height)
-        .background(
-            LinearGradient(colors: [edge.opacity(0.65), Theme.panel, Theme.boardFrame],
-                           startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: shell
-        )
-        .overlay {
-            shell.strokeBorder(edge, lineWidth: ready ? 2 : 1)
-                .allowsHitTesting(false)
-        }
         .accessibilityElement(children: .contain)
+    }
+
+    private func ticket(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
+                        layout: OrderCounterLayout) -> some View {
+        let splitsRows = layout.wrapsItems && groups.count > 2
+        let shape = OrderSpeechBubble(pointsUp: layout.stacksActions)
+        return VStack(spacing: OrderCounterLayout.itemGap) {
+            requirementRow(groups.prefix(splitsRows ? 2 : groups.count), order: order, departing: departing)
+            if splitsRows {
+                requirementRow(groups.dropFirst(2), order: order, departing: departing)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: layout.wrapsItems ? OrderCounterLayout.gridSide : OrderCounterLayout.touch)
+        .background {
+            shape.fill(
+                LinearGradient(colors: [.white, OrderCounterColor.cream, OrderCounterColor.rose],
+                               startPoint: .top, endPoint: .bottom)
+            )
+            .overlay(shape.stroke(ready ? OrderCounterColor.gold : OrderCounterColor.edge,
+                                        lineWidth: ready ? 2 : 1))
+            .shadow(color: OrderCounterColor.ink.opacity(0.27), radius: 2, y: 2)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func requirementRow(_ groups: ArraySlice<Requirement>, order: SupplyOrder, departing: Bool) -> some View {
+        HStack(spacing: OrderCounterLayout.itemGap) {
+            ForEach(groups) { group in
+                requirementButton(group, orderID: order.id, departing: departing)
+            }
+        }
+    }
+}
+
+private struct OrderSpeechBubble: Shape {
+    let pointsUp: Bool
+
+    func path(in rect: CGRect) -> Path {
+        // The tail reaches into the portrait band. Its fill never enlarges a hit target.
+        let body = rect.insetBy(dx: 1, dy: 1)
+        let radius: CGFloat = 15
+        var path = Path()
+        path.move(to: CGPoint(x: body.minX + radius, y: body.minY))
+        if pointsUp {
+            path.addLine(to: CGPoint(x: body.midX - 5, y: body.minY))
+            path.addQuadCurve(to: CGPoint(x: body.midX + 5, y: body.minY),
+                              control: CGPoint(x: body.midX, y: body.minY - 12))
+        }
+        path.addLine(to: CGPoint(x: body.maxX - radius, y: body.minY))
+        path.addQuadCurve(to: CGPoint(x: body.maxX, y: body.minY + radius),
+                          control: CGPoint(x: body.maxX, y: body.minY))
+        path.addLine(to: CGPoint(x: body.maxX, y: body.maxY - radius))
+        path.addQuadCurve(to: CGPoint(x: body.maxX - radius, y: body.maxY),
+                          control: CGPoint(x: body.maxX, y: body.maxY))
+        if pointsUp {
+            path.addLine(to: CGPoint(x: body.midX + 5, y: body.maxY))
+            path.addQuadCurve(to: CGPoint(x: body.midX - 5, y: body.maxY),
+                              control: CGPoint(x: body.midX, y: body.maxY + 12))
+        }
+        path.addLine(to: CGPoint(x: body.minX + radius, y: body.maxY))
+        path.addQuadCurve(to: CGPoint(x: body.minX, y: body.maxY - radius),
+                          control: CGPoint(x: body.minX, y: body.maxY))
+        if !pointsUp {
+            path.addLine(to: CGPoint(x: body.minX, y: body.midY + 5))
+            path.addQuadCurve(to: CGPoint(x: body.minX, y: body.midY - 5),
+                              control: CGPoint(x: body.minX - 12, y: body.midY))
+        }
+        path.addLine(to: CGPoint(x: body.minX, y: body.minY + radius))
+        path.addQuadCurve(to: CGPoint(x: body.minX + radius, y: body.minY),
+                          control: CGPoint(x: body.minX, y: body.minY))
+        path.closeSubpath()
+        return path
     }
 }
 
@@ -689,14 +793,13 @@ struct Receipt: Identifiable {
     var id: Int { delivery.order.id }
 }
 
-/// 새 카드가 맨 뒤에서 미끄러져 들어오며 통 튄다.
+/// 새 카드가 오른쪽에서 미끄러져 들어온다.
 private struct Arrival: ViewModifier {
     let progress: CGFloat
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(0.55 + 0.45 * progress, anchor: .bottom)
-            .offset(x: 46 * (1 - progress), y: 10 * (1 - progress))
+            .offset(x: 46 * (1 - progress))
             .opacity(Double(progress))
     }
 }
