@@ -17,6 +17,10 @@ struct VillageScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let horizontalInset: CGFloat = 16
+    private static let cream = Color(red: 1, green: 246 / 255, blue: 232 / 255)
+    private static let purple = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
+    private static let lavender = Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)
+    private static let lavenderLight = Color(red: 245 / 255, green: 232 / 255, blue: 252 / 255)
     private static let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
 
     var body: some View {
@@ -34,7 +38,7 @@ struct VillageScreen: View {
         let done = buildings.reduce(0) { $0 + $1.stage }
         let total = buildings.reduce(0) { $0 + $1.maxStage }
         return ScrollView {
-            VStack(spacing: 8) {
+            VStack(spacing: 20) {
                 if isRevisiting {
                     Button { visitingChapter = nil } label: {
                         Label("현재 마을로", systemImage: "chevron.left")
@@ -42,8 +46,7 @@ struct VillageScreen: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .frame(minWidth: 44, minHeight: 44)
-                            .background(.black.opacity(0.45), in: Capsule())
-                            .overlay(Capsule().strokeBorder(.white.opacity(0.55)))
+                            .background(Self.cream, in: Capsule())
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -59,7 +62,7 @@ struct VillageScreen: View {
                                 .font(.headline)
                             HStack(spacing: 6) {
                                 ProgressView(value: Double(done), total: Double(max(total, 1)))
-                                    .tint(Theme.credit)
+                                    .tint(Self.purple)
                                     .frame(width: 40)
                                 Text("\(done)/\(total)").font(.caption.bold()).monospacedDigit()
                             }
@@ -67,7 +70,7 @@ struct VillageScreen: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .frame(minHeight: 44)
-                        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
+                        .background(Self.lavenderLight, in: RoundedRectangle(cornerRadius: 16))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -79,7 +82,7 @@ struct VillageScreen: View {
                             Text(game.station.credits.formatted()).font(.subheadline.bold()).monospacedDigit()
                         }
                         .padding(8)
-                        .background(.black.opacity(0.5), in: Capsule())
+                        .background(Self.lavenderLight, in: Capsule())
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("금화 \(game.station.credits.formatted())")
                         Button { showsShop = true } label: {
@@ -92,6 +95,8 @@ struct VillageScreen: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(Self.cream, in: RoundedRectangle(cornerRadius: 24))
                 GeometryReader { proxy in
                     if viewedChapter == 1, !isRevisiting {
                         Orbit7Scene(store: store, width: proxy.size.width, buildings: buildings) { id in
@@ -108,7 +113,8 @@ struct VillageScreen: View {
                 buildList(buildings, chapter: viewedChapter, isRevisiting: isRevisiting)
             }
             .padding(.horizontal, Self.horizontalInset)
-            .padding(.bottom, 8)
+            // 하단 인셋이 머지 버튼과 안전영역을 예약하고 목록 끝에 패널 간격을 남긴다.
+            .padding(.bottom, 20)
         }
         .id(viewedChapter)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -143,7 +149,7 @@ struct VillageScreen: View {
             .padding(.top, 24)
             .padding(.bottom, 6)
             .background {
-                let shade = Color(red: 0.10, green: 0.11, blue: 0.27).opacity(0.78)
+                let shade = Self.lavenderLight
                 VStack(spacing: 0) {
                     LinearGradient(colors: [shade.opacity(0), shade], startPoint: .top, endPoint: .bottom)
                         .frame(height: 24)
@@ -152,9 +158,14 @@ struct VillageScreen: View {
                 .allowsHitTesting(false)
             }
         }
-        .foregroundStyle(.white)
-        .background(StarField().ignoresSafeArea())
+        .foregroundStyle(Self.purple)
+        .background {
+            LinearGradient(colors: [Self.lavender, Self.lavenderLight], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
         .preferredColorScheme(.dark)
+        .allowsHitTesting(notice == nil)
+        .accessibilityHidden(notice != nil)
         .overlay {
             if let notice {
                 BuildCompleteOverlay(notice: notice) {
@@ -203,15 +214,14 @@ struct VillageScreen: View {
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 if !isRevisiting {
                     Text("지금 고칠 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.credits }.count)")
-                        .font(.caption.bold()).foregroundStyle(.white.opacity(0.75))
+                        .font(.caption.bold())
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 if !isRevisiting, store.game.station.dailyLimit > 0 {
                     Text("일일 주문 \(store.game.station.dailyCompleted)/\(store.game.station.dailyLimit)")
-                        .font(.caption.bold()).foregroundStyle(Theme.credit)
+                        .font(.caption.bold())
                 }
             }
-            .foregroundStyle(.white)
             if !isRevisiting, chapter > 2 {
                 Button { showsPenguinMarket = true } label: {
                     HStack {
@@ -233,9 +243,8 @@ struct VillageScreen: View {
                     .id(building.id)
             }
         }
-        .padding(8)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge, lineWidth: 1.4))
+        .padding(10)
+        .background(Self.cream, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private func rank(_ building: Building) -> Int {
@@ -254,15 +263,14 @@ struct VillageScreen: View {
         return layout {
             Group {
                 if let site {
-                    let previewStage = min(building.stage + 1, building.maxStage)
-                    let prefix = chapter == 1 && !isRevisiting ? "orbit7" : "village-ch\(chapter)"
-                    Image("\(prefix)-\(site.key)-\(previewStage)").resizable().scaledToFit()
+                    Image(site.art(chapter: chapter, stage: building.stage, isRevisiting: isRevisiting))
+                        .resizable().scaledToFit()
                 } else {
                     Image(systemName: "building.2")
                 }
             }
-            .frame(width: 48, height: 48)
-            .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 10))
+            .frame(width: 56, height: 56)
+            .background(Self.lavenderLight, in: RoundedRectangle(cornerRadius: 12))
             .accessibilityHidden(true)
             if !isRevisiting, building.id == penguinMarketID {
                 Button { showsPenguinMarket = true } label: {
@@ -297,12 +305,12 @@ struct VillageScreen: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                     .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : nil, minHeight: 44)
-                    .frame(minWidth: 44)
+                    .frame(minWidth: 56)
                     .background {
                         if affordable {
                             Capsule().fill(Palette.green)
                         } else {
-                            Capsule().fill(Color.white.opacity(0.7))
+                            Capsule().fill(Self.lavenderLight)
                         }
                     }
                     .contentShape(Rectangle())
@@ -312,8 +320,9 @@ struct VillageScreen: View {
                 .accessibilityLabel(affordable ? "짓기, 금화 \(cost)" : "짓기, 금화 \(cost), 금화 \(shortfall) 부족")
             }
         }
-        .padding(7)
-        .lightCard(radius: 12)
+        .padding(8)
+        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+        .background(.white, in: RoundedRectangle(cornerRadius: 16))
         .accessibilityElement(children: .contain)
     }
 
@@ -340,9 +349,10 @@ struct VillageScreen: View {
     }
 
     private func build(_ building: Building) {
+        let chapter = store.game.chapter
         guard store.build(building) else { return }
         let finishes = building.stage + 1 == building.maxStage
-        notice = BuildNotice(chapter: store.game.chapter, buildingID: building.id, name: building.name,
+        notice = BuildNotice(chapter: chapter, buildingID: building.id, name: building.name,
                              stage: building.stage + 1, unlock: finishes ? VillageSite.unlock(for: building.name) : nil)
     }
 }
@@ -749,6 +759,11 @@ struct VillageSite {
 
     static func site(for name: String) -> VillageSite? {
         sites[name].map { VillageSite(key: $0.0, slot: $0.1) }
+    }
+
+    func art(chapter: Int, stage: Int, isRevisiting: Bool = false) -> String {
+        let prefix = chapter == 1 && !isRevisiting ? "orbit7" : "village-ch\(chapter)"
+        return "\(prefix)-\(key)-\(stage)"
     }
 
     static func unlock(for name: String) -> String { sites[name]?.2 ?? "" }

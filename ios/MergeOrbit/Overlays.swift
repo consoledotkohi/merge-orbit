@@ -200,70 +200,91 @@ struct LevelUpNotice: Identifiable, Equatable {
 struct BuildCompleteOverlay: View {
     let notice: BuildNotice
     let close: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var fixed = false
+    @ScaledMetric(relativeTo: .title2) private var titleSize = 22.0
+
+    private let purple = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
+    private let cream = Color(red: 1, green: 246 / 255, blue: 232 / 255)
+    private let lavender = Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)
+    private let mint = Color(red: 175 / 255, green: 235 / 255, blue: 209 / 255)
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea().accessibilityHidden(true)
-            VStack(spacing: 14) {
-                ZStack {
-                    if let art = notice.art(stage: notice.stage - 1) {
-                        Image(art).resizable().scaledToFit().opacity(fixed ? 0 : 1)
-                    }
-                    if let art = notice.art(stage: notice.stage) {
-                        Image(art).resizable().scaledToFit().opacity(fixed ? 1 : 0)
-                            .scaleEffect(fixed || reduced ? 1 : 0.9)
-                    }
-                }
-                .frame(width: 220, height: 220)
-                .shadow(color: Theme.credit.opacity(fixed ? 0.6 : 0), radius: 30)
+            purple.opacity(0.4)
+                .ignoresSafeArea()
                 .accessibilityHidden(true)
-                HStack(spacing: 12) {
-                    Text("\(notice.stage - 1)")
-                    Image(systemName: "arrow.right")
-                    Text("\(notice.stage)")
+            VStack(spacing: 16) {
+                ViewThatFits(in: .vertical) {
+                    celebration.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { celebration }
                 }
-                .font(.system(size: 30, weight: .black, design: .rounded))
-                .padding(.horizontal, 26).padding(.vertical, 4)
-                .background(.black.opacity(0.4), in: Capsule())
-                .overlay(Capsule().stroke(Theme.panelEdge))
-                .accessibilityLabel("\(notice.stage)단계")
-                Text("\(notice.name) \(notice.stage)단계 완성!")
-                    .font(.system(size: 22, weight: .black, design: .rounded))
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(Palette.green, in: RoundedRectangle(cornerRadius: 14))
-                if notice.buildingID == 11 && notice.stage == 1 {
-                    Label("비보: 받은 금화로 도킹 게이트에 불을 켰어요.", systemImage: "lightbulb.fill")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(Theme.credit)
+                Button(action: close) {
+                    Text("확인")
+                        .font(.headline)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(mint, in: RoundedRectangle(cornerRadius: 18))
+                        .contentShape(Rectangle())
                 }
-                if let unlock = notice.unlock {
-                    HStack(spacing: 10) {
-                        Image(systemName: "lock.open.fill").foregroundStyle(Theme.energy)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("해금").font(.caption.bold()).foregroundStyle(Color(red: 0.2, green: 0.6, blue: 0.35))
-                            Text(unlock).font(.subheadline.bold())
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(12).lightCard()
-                    .accessibilityElement(children: .combine)
-                }
-                Button("확인", action: close).buttonStyle(ChunkyButtonStyle(tone: .green, height: 50))
-                    .padding(.horizontal, 40)
+                .buttonStyle(.plain)
             }
-            .foregroundStyle(.white)
+            .padding(20)
+            .frame(maxWidth: 330)
+            .background(cream, in: RoundedRectangle(cornerRadius: 24))
+            .foregroundStyle(purple)
             .padding(.horizontal, 20)
+            .padding(.vertical, 12)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape, close)
         }
         .task {
             Haptics.build()
-            try? await Task.sleep(for: .milliseconds(reduced ? 0 : 350))
-            withAnimation(reduced ? .easeOut(duration: 0.15) : .spring(response: 0.5, dampingFraction: 0.65)) { fixed = true }
             AccessibilityNotification.Announcement("\(notice.name) \(notice.stage)단계 완성").post()
         }
+    }
+
+    private var celebration: some View {
+        VStack(spacing: 12) {
+            if let art = notice.art(stage: notice.stage) {
+                Image(art).resizable().scaledToFit()
+                    .frame(width: 120, height: 120)
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 10) {
+                Text("\(notice.stage - 1)")
+                Image(systemName: "arrow.right")
+                Text("\(notice.stage)")
+            }
+            .font(.title3.bold().monospacedDigit())
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .background(lavender, in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(notice.stage - 1)단계에서 \(notice.stage)단계")
+            Text("\(notice.name) \(notice.stage)단계 완성!")
+                .font(.system(size: titleSize, weight: .black, design: .rounded))
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            if notice.buildingID == 11 && notice.stage == 1 {
+                Label("비보: 받은 금화로 도킹 게이트에 불을 켰어요.", systemImage: "lightbulb.fill")
+                    .font(.subheadline.bold())
+            }
+            if let unlock = notice.unlock {
+                HStack(spacing: 10) {
+                    Image(systemName: "lock.open.fill")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("해금").font(.caption.bold())
+                        Text(unlock).font(.subheadline.bold())
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .background(lavender, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -276,7 +297,7 @@ struct BuildNotice: Identifiable, Equatable {
     let unlock: String?
 
     func art(stage: Int) -> String? {
-        VillageSite.site(for: name).map { "village-ch\(chapter)-\($0.key)-\(stage)" }
+        VillageSite.site(for: name)?.art(chapter: chapter, stage: stage)
     }
 }
 
