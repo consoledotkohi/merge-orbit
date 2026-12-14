@@ -80,20 +80,26 @@ struct OrderStrip: View {
 
     var body: some View {
         GeometryReader { proxy in
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(slots) { slot in
-                        if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
-                            cell(order, departing: slot.leaving != nil, width: proxy.size.width)
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(slots) { slot in
+                            if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
+                                cell(order, departing: slot.leaving != nil, width: proxy.size.width)
+                            }
                         }
                     }
                 }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                // 위로 날아가는 카드가 줄 밖으로 보이도록 세로로만 잘라내지 않는다
+                .scrollClipDisabled()
+                .clipShape(HorizontalClip())
+                .onChange(of: store.game.station.orderBatch.number) {
+                    guard let first = orders.first else { return }
+                    scroll.scrollTo(first.id, anchor: .leading)
+                }
             }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
-            // 위로 날아가는 카드가 줄 밖으로 보이도록 세로로만 잘라내지 않는다
-            .scrollClipDisabled()
-            .clipShape(HorizontalClip())
         }
         .frame(height: height)
         .onChange(of: orders.map(\.id)) { flushArrivals() }
@@ -235,11 +241,14 @@ struct OrderStrip: View {
         guard !hasModal, tasks[order.id] == nil,
               let index = slots.firstIndex(where: { $0.id == order.id && $0.leaving == nil }),
               let result = store.deliver(orderID: order.id) else { return }
-        slots[index].leaving = order
-        // 보상은 카드 한가운데로 날아와 줄 위로 떠오른다
         delivered(result, CGPoint(x: frame.midX, y: frame.midY))
-        let leveledUp = result.leveledUp
-        tasks[order.id] = Task { await depart(order.id, leveledUp: leveledUp) }
+        if result.completedOrderBatch != nil {
+            clearDepartures()
+            flushArrivals(newBatch: true)
+        } else {
+            slots[index].leaving = order
+            tasks[order.id] = Task { await depart(order.id, leveledUp: result.leveledUp) }
+        }
     }
 
     private func depart(_ id: Int, leveledUp: Bool) async {
@@ -265,15 +274,15 @@ struct OrderStrip: View {
         flushArrivals()
     }
 
-    /** 모든 빈자리가 정리된 뒤에만 새 카드를 맨 뒤에서 등장시킨다. */
-    private func flushArrivals() {
+    private func flushArrivals(newBatch: Bool = false) {
         guard tasks.isEmpty else { return }
         let next = orders.map { Slot(id: $0.id) }
         guard next != slots else { return }
         let added = next.map(\.id).filter { id in !slots.contains { $0.id == id } }
-        withAnimation(reduced ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.38)) {
-            slots = next
-        }
+        let animation: Animation? = newBatch
+            ? (reduced ? nil : .easeOut(duration: 0.22))
+            : (reduced ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.38))
+        withAnimation(animation) { slots = next }
         highlight(added)
     }
 
@@ -287,13 +296,17 @@ struct OrderStrip: View {
         }
     }
 
-    /** 화면을 떠나거나 돌아오면 남은 연출을 버리고 모델 상태로 맞춘다. */
-    private func settleImmediately() {
+    private func clearDepartures() {
         tasks.values.forEach { $0.cancel() }
         tasks = [:]
         windingUp = []
         launched = []
         fresh = []
+    }
+
+    /** 화면을 떠나거나 돌아오면 남은 연출을 버리고 모델 상태로 맞춘다. */
+    private func settleImmediately() {
+        clearDepartures()
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { slots = orders.map { Slot(id: $0.id) } }
@@ -732,6 +745,7 @@ struct RewardFlight: View {
 
     var body: some View {
         let result = receipt.delivery
+        let credits = result.credits - (result.completedOrderBatch?.bonusCredits ?? 0)
         ZStack {
             if !reduced && !arrived {
                 ItemArt(name: result.order.item.assetName).frame(width: 44, height: 44)
@@ -749,7 +763,7 @@ struct RewardFlight: View {
             if arrived {
                 VStack {
                     if result.leveledUp { Text("레벨업!") }
-                    Text("+\(result.credits) 금화")
+                    Text("+\(credits) 금화")
                     if result.darkMatter > 0 { Text("+\(result.darkMatter) 다크 매터") }
                 }
                 .font(.caption.bold()).foregroundStyle(Theme.credit)

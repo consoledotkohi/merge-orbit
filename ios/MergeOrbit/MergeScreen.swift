@@ -7,6 +7,8 @@ struct MergeScreen: View {
     @State private var store = GameStore()
     @State private var boardFrame = CGRect.zero
     @State private var receipts: [Receipt] = []
+    @State private var batchBonus: OrderBatchCompletion?
+    @ScaledMetric(relativeTo: .caption) private var batchGaugeHeight: CGFloat = 24
     @State private var page: StationPage?
     @State private var storageFrame: CGRect = .zero
     @State private var drawerFrame: CGRect = .zero
@@ -16,9 +18,10 @@ struct MergeScreen: View {
     var body: some View {
         GeometryReader { proxy in
             let hasOrders = !store.game.station.orders.isEmpty
-            let base = StationLayout(size: proxy.size, hasOrders: hasOrders)
+            let base = StationLayout(size: proxy.size, hasOrders: hasOrders, batchGaugeHeight: batchGaugeHeight)
             let layout = bottomBarHeight > base.controls
-                ? StationLayout(size: proxy.size, hasOrders: hasOrders, bottomBarHeight: bottomBarHeight)
+                ? StationLayout(size: proxy.size, hasOrders: hasOrders, batchGaugeHeight: batchGaugeHeight,
+                                bottomBarHeight: bottomBarHeight)
                 : base
             station(layout, bottomBarWidth: base.width)
                 .frame(width: layout.width)
@@ -36,9 +39,18 @@ struct MergeScreen: View {
             if store.game.station.orders.isEmpty {
                 StationHeader(store: store)
             } else {
-                OrderStrip(store: store, height: layout.header) { delivery, target in
-                    let start = BoardView.center(of: delivery.position, in: boardFrame)
-                    receipts.append(Receipt(delivery: delivery, start: start, target: target))
+                VStack(spacing: 0) {
+                    OrderBatchGauge(progress: store.game.station.orderBatch)
+                        .frame(height: batchGaugeHeight)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    OrderStrip(store: store, height: layout.header) { delivery, target in
+                        let start = BoardView.center(of: delivery.position, in: boardFrame)
+                        receipts.append(Receipt(delivery: delivery, start: start, target: target))
+                        if let bonus = delivery.completedOrderBatch {
+                            batchBonus = bonus
+                            AccessibilityNotification.Announcement("주문 묶음 완료, 보너스 금화 \(bonus.bonusCredits)개").post()
+                        }
+                    }
                 }
             }
             BoardView(
@@ -50,6 +62,19 @@ struct MergeScreen: View {
                 onDragMove: { dragLocation = $0 }
             )
             .frame(height: layout.boardHeight)
+            .overlay(alignment: .top) {
+                if let batchBonus {
+                    OrderBatchCelebration(bonus: batchBonus.bonusCredits)
+                        .id(batchBonus.number)
+                        .padding(.top, 8)
+                }
+            }
+            .task(id: batchBonus?.number) {
+                guard batchBonus != nil else { return }
+                try? await Task.sleep(for: .milliseconds(1_200))
+                guard !Task.isCancelled else { return }
+                batchBonus = nil
+            }
             BottomBar(page: $page, store: store, size: layout.controls,
                       isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
                 .frame(width: bottomBarWidth)
@@ -202,7 +227,7 @@ private struct StationLayout {
     let header: CGFloat
     let boardHeight: CGFloat
 
-    init(size: CGSize, hasOrders: Bool, bottomBarHeight: CGFloat = 0) {
+    init(size: CGSize, hasOrders: Bool, batchGaugeHeight: CGFloat, bottomBarHeight: CGFloat = 0) {
         let columns = CGFloat(BoardLayout.columns)
         let rows = CGFloat(BoardLayout.rows)
         // BoardView adds a 4pt rim on both sides and 2.5pt between cells.
@@ -211,10 +236,38 @@ private struct StationLayout {
         let spare = size.height - fullHeight - 36
         gap = min(5, max(3, spare / 45))
         controls = min(70, max(52, spare * 0.32))
-        let available = size.height - 36 - max(controls, bottomBarHeight) - gap * 3
+        let gaugeHeight = hasOrders ? batchGaugeHeight : 0
+        let available = size.height - 36 - max(controls, bottomBarHeight) - gap * 3 - gaugeHeight
         header = hasOrders ? min(132, max(80, available - fullHeight)) : 56
         boardHeight = min(fullHeight, available - header)
         width = (boardHeight - inset) * columns / rows + inset
+    }
+}
+
+private struct OrderBatchGauge: View {
+    let progress: OrderBatchProgress
+
+    var body: some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                ForEach(0..<progress.total, id: \.self) { index in
+                    let filled = index < progress.completed
+                    Image(systemName: filled ? "star.fill" : "star")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(filled ? Theme.credit : .white.opacity(0.62))
+                }
+            }
+            Text("\(progress.completed)/\(progress.total)")
+                .font(.caption.bold().monospacedDigit())
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
+        .background(Theme.boardFrame, in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("주문 묶음 진행")
+        .accessibilityValue("\(progress.total)건 중 \(progress.completed)건 완료")
+        .accessibilityIdentifier("order-batch-progress")
     }
 }
 

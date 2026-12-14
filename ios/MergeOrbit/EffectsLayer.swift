@@ -260,3 +260,57 @@ private final class Random {
         return Double(state % 10_000) / 10_000
     }
 }
+
+struct OrderBatchCelebration: View {
+    let bonus: Int
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        Label("묶음 보너스 +\(bonus) 금화", systemImage: "star.fill")
+            .font(.caption.bold().monospacedDigit())
+            .foregroundStyle(Theme.credit)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(Theme.boardFrame, in: Capsule())
+            .overlay { Capsule().strokeBorder(Theme.credit.opacity(0.8)) }
+            .background {
+                if !reduced {
+                    OrderBatchStars().frame(width: 210, height: 112)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("order-batch-bonus")
+    }
+}
+
+private struct OrderBatchStars: View {
+    @State private var started = Date.now
+    private let duration = 0.55
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let elapsed = max(0, timeline.date.timeIntervalSince(started))
+            if elapsed < duration {
+                Canvas { context, size in
+                    let progress = elapsed / duration
+                    let travel = 1 - pow(1 - progress, 3)
+                    for index in 0..<16 {
+                        let angle = Double(index) * .pi / 8
+                        let radius = 36 + Double(index % 3) * 9
+                        var star = context
+                        star.opacity = 1 - progress * progress
+                        star.translateBy(x: size.width / 2 + cos(angle) * (22 + radius * travel),
+                                         y: size.height / 2 + sin(angle) * (7 + radius * travel * 0.65))
+                        star.rotate(by: .radians(angle + progress))
+                        let color = index.isMultiple(of: 3) ? Color.white : Theme.credit
+                        let symbol = Text(Image(systemName: "star.fill"))
+                            .font(.system(size: index.isMultiple(of: 3) ? 10 : 7))
+                            .foregroundColor(color)
+                        star.draw(symbol, at: .zero)
+                    }
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
