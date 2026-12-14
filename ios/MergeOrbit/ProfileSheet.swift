@@ -309,7 +309,7 @@ private struct GuestStorySheet: View {
         OverlayCard(dismiss: close) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 64, height: 64)
+                    GuestFullBody(guest: guest).frame(width: 78, height: 100)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(guest.name).font(.system(size: 19, weight: .heavy, design: .rounded))
