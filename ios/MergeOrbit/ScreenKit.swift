@@ -123,7 +123,7 @@ struct TabPills<Tab: Hashable>: View {
     }
 
     private var wrappedTabs: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible())], spacing: 4) {
+        EqualTabGrid {
             buttons(singleLine: false)
         }
     }
@@ -141,7 +141,8 @@ struct TabPills<Tab: Hashable>: View {
                     .fixedSize(horizontal: singleLine, vertical: true)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .frame(maxWidth: .infinity, minHeight: 52,
+                           maxHeight: singleLine ? nil : .infinity)
                     .background(selected ? ToyPlanetPanels.pink : .clear,
                                 in: RoundedRectangle(cornerRadius: 16))
                     .contentShape(Rectangle())
@@ -149,6 +150,40 @@ struct TabPills<Tab: Hashable>: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
+    }
+}
+
+private struct EqualTabGrid: Layout {
+    private let spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width: CGFloat
+        if let proposedWidth = proposal.width, proposedWidth.isFinite {
+            width = proposedWidth
+        } else {
+            let idealColumnWidth = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+            width = 2 * idealColumnWidth + spacing
+        }
+        let column = columnWidth(in: width)
+        let height = subviews.map { $0.sizeThatFits(.init(width: column, height: nil)).height }.max() ?? 0
+        let rows = (subviews.count + 1) / 2
+        return CGSize(width: width, height: CGFloat(rows) * height + CGFloat(max(0, rows - 1)) * spacing)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = (subviews.count + 1) / 2
+        guard rows > 0 else { return }
+        let column = columnWidth(in: bounds.width)
+        let height = (bounds.height - CGFloat(rows - 1) * spacing) / CGFloat(rows)
+        for index in subviews.indices {
+            let point = CGPoint(x: bounds.minX + CGFloat(index % 2) * (column + spacing),
+                                y: bounds.minY + CGFloat(index / 2) * (height + spacing))
+            subviews[index].place(at: point, anchor: .topLeading, proposal: .init(width: column, height: height))
+        }
+    }
+
+    private func columnWidth(in width: CGFloat) -> CGFloat {
+        max(0, (width - spacing) / 2)
     }
 }
 

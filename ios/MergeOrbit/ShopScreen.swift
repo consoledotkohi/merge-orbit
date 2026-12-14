@@ -6,17 +6,62 @@ import MergeOrbitCore
 struct ShopScreen: View {
     enum Tab: Hashable { case cosmetic, season, convenience, darkMatter }
 
+    private static let tabs: [(Tab, String)] = [
+        (.cosmetic, "꾸미기"), (.season, "시즌 패스"), (.convenience, "편의"), (.darkMatter, "다크 매터")
+    ]
+
     let store: GameStore
     @State var tab: Tab
     @State private var notice: String?
     @State private var preview: CosmeticItem?
     @State private var buying: CosmeticItem?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         VStack(spacing: 12) {
+            shopHeader
+            shopTabs
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if textSize.isAccessibilitySize {
+                        ViewThatFits(in: .horizontal) {
+                            balances(horizontal: true)
+                            balances(horizontal: false)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    switch tab {
+                    case .cosmetic: cosmetics
+                    case .season: SeasonPassTab(store: store)
+                    case .convenience: convenienceTab
+                    case .darkMatter: darkMatter
+                    }
+                }
+                .padding(.bottom, 20)
+            }
+            // A tab change gets a new viewport; updates to its contents keep the current one.
+            .id(tab)
+            .transition(.identity)
+            .scrollIndicators(textSize.isAccessibilitySize ? .automatic : .hidden)
+        }
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+        .background(ToyPlanetPanels.sky.ignoresSafeArea())
+        .purchaseNotice($notice)
+        .sheet(item: $preview) { CosmeticPreview(item: $0, store: store) }
+        .cosmeticPurchase($buying, store: store)
+    }
+
+    @ViewBuilder
+    private var shopHeader: some View {
+        if textSize.isAccessibilitySize {
+            heading.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
                     heading
@@ -28,31 +73,43 @@ struct ShopScreen: View {
                     balances(horizontal: false)
                 }
             }
-            TabPills(tabs: [(.cosmetic, "꾸미기"), (.season, "시즌 패스"), (.convenience, "편의"), (.darkMatter, "다크 매터")],
-                     selection: $tab)
-            ScrollView {
-                Group {
-                    switch tab {
-                    case .cosmetic: cosmetics
-                    case .season: SeasonPassTab(store: store)
-                    case .convenience: convenienceTab
-                    case .darkMatter: darkMatter
+        }
+    }
+
+    @ViewBuilder
+    private var shopTabs: some View {
+        if textSize >= .accessibility4 {
+            let selectedTitle = Self.tabs.first { $0.0 == tab }?.1 ?? ""
+            Menu {
+                Picker("상점 탭", selection: $tab) {
+                    ForEach(Self.tabs, id: \.0) { destination, title in
+                        Text(title).tag(destination)
                     }
                 }
-                .padding(.bottom, 20)
-                .transition(reduced ? .opacity : .opacity.combined(with: .offset(y: 8)))
+            } label: {
+                HStack(spacing: 8) {
+                    Text(selectedTitle)
+                        .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 16, weight: .bold))
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(ToyPlanetSurface.ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 20))
+                .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(ToyPlanetSurface.edge))
+                .contentShape(Rectangle())
             }
-            .scrollIndicators(.hidden)
+            .accessibilityLabel("상점 탭")
+            .accessibilityValue(selectedTitle)
+        } else {
+            TabPills(tabs: Self.tabs, selection: $tab)
         }
-        .foregroundStyle(ToyPlanetSurface.ink)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: 480)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 6)
-        .background(ToyPlanetPanels.sky.ignoresSafeArea())
-        .purchaseNotice($notice)
-        .sheet(item: $preview) { CosmeticPreview(item: $0, store: store) }
-        .cosmeticPurchase($buying, store: store)
     }
 
     private var heading: some View {
@@ -149,8 +206,8 @@ struct ShopScreen: View {
                     .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
-            Button(won(price)) { notice = title }
-                .buttonStyle(ShopActionStyle(tone: .price))
+            Button("가격 \(won(price))") { notice = title }
+                .buttonStyle(ShopActionStyle(tone: .cashPrice))
                 .accessibilityLabel("\(title) \(price)원")
         }
         .shopCard()
@@ -174,15 +231,18 @@ struct ShopScreen: View {
                     .padding(8)
                     .frame(maxWidth: .infinity)
                     .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 12))
-                    Text(pack.amount.formatted())
-                        .font(.system(.title3, design: .rounded, weight: .heavy))
+                    Text("받는 양")
+                        .font(.footnote.bold())
+                    Text("다크 매터 \(pack.amount.formatted())개")
+                        .font(.system(.headline, design: .rounded, weight: .heavy))
                         .monospacedDigit()
-                    Button(won(pack.price)) { notice = "다크 매터 \(pack.amount)개" }
-                        .buttonStyle(ShopActionStyle(tone: .price))
+                        .multilineTextAlignment(.center)
+                    Button("가격 \(won(pack.price))") { notice = "다크 매터 \(pack.amount)개" }
+                        .buttonStyle(ShopActionStyle(tone: .cashPrice))
                 }
                 .shopCard()
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("다크 매터 \(pack.amount)개, \(pack.price)원, 첫 구매 2배")
+                .accessibilityLabel("받는 양 다크 매터 \(pack.amount.formatted())개, 가격 \(pack.price.formatted())원, 첫 구매 2배")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { notice = "다크 매터 \(pack.amount)개" }
             }
@@ -212,7 +272,7 @@ private struct ShopCurrencyArt: View {
 }
 
 private struct ShopActionStyle: ButtonStyle {
-    enum Tone { case action, price }
+    enum Tone { case action, currencyPrice, cashPrice }
     let tone: Tone
     @Environment(\.isEnabled) private var enabled
 
@@ -220,7 +280,8 @@ private struct ShopActionStyle: ButtonStyle {
         let fill: Color = if !enabled { ToyPlanetPanels.lavender } else {
             switch tone {
             case .action: ToyPlanetPanels.mint
-            case .price: ToyPlanetPanels.yellow
+            case .currencyPrice: ToyPlanetPanels.pink
+            case .cashPrice: ToyPlanetPanels.yellow
             }
         }
         configuration.label
@@ -235,6 +296,35 @@ private struct ShopActionStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ToyPlanetSurface.edge))
             .brightness(configuration.isPressed ? -0.05 : 0)
             .contentShape(Rectangle())
+    }
+}
+
+private struct ShopPriceLabel: View {
+    let price: StoragePrice
+    var title = "가격"
+
+    var body: some View {
+        VStack(spacing: 4) {
+            ShopCurrencyArt(currency: price.currencyKind, size: 24)
+            Text("\(title) · \(price.label)")
+        }
+    }
+}
+
+private struct ShopStatusLabel: View {
+    let title: String
+    let symbol: String
+    let fill: Color
+
+    var body: some View {
+        Label(title, systemImage: symbol)
+            .font(.footnote.bold())
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(fill, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -271,9 +361,9 @@ private struct ShopStorageCard: View {
                         confirmsDarkMatterExpansion = true
                     }
                 } label: {
-                    Text("한 칸 확장 · \(price.label)")
+                    ShopPriceLabel(price: price, title: "한 칸 확장")
                 }
-                .buttonStyle(ShopActionStyle(tone: .price))
+                .buttonStyle(ShopActionStyle(tone: .currencyPrice))
                 .disabled(!canExpand)
                 .alert("창고 확장", isPresented: $confirmsDarkMatterExpansion, presenting: pendingCapacity) { quotedCapacity in
                     Button("확장") { store.expandStorage(quotedCapacity: quotedCapacity) }
@@ -417,11 +507,13 @@ struct CosmeticTile: View {
                     .fill(shopStyle ? ToyPlanetPanels.lavender : Color(red: 0.16, green: 0.19, blue: 0.40))
                     .aspectRatio(shopStyle ? 1.4 : 1.15, contentMode: .fit)
                     .frame(minHeight: shopStyle ? 44 : nil, maxHeight: shopStyle ? 112 : nil)
-                    .overlay { item.icon.padding(6) }
+                    .overlay { thumbnail.padding(6) }
                     .overlay(alignment: .topTrailing) {
                         if wardrobe.isEquipped(item.id) {
                             Image(systemName: "checkmark.circle.fill").font(.system(size: 18))
-                                .foregroundStyle(.white, Palette.green).padding(4)
+                                .foregroundStyle(shopStyle ? ToyPlanetSurface.ink : .white,
+                                                 shopStyle ? AnyShapeStyle(ToyPlanetPanels.mint) : AnyShapeStyle(Palette.green))
+                                .padding(4)
                         }
                     }
             }
@@ -444,6 +536,18 @@ struct CosmeticTile: View {
     }
 
     @ViewBuilder
+    private var thumbnail: some View {
+        if shopStyle, item.art == nil, let symbol = item.symbol {
+            Image(systemName: symbol).resizable().scaledToFit().padding(14)
+                .foregroundStyle(ToyPlanetSurface.ink)
+        } else if shopStyle {
+            item.icon.clipShape(RoundedRectangle(cornerRadius: 10))
+        } else {
+            item.icon
+        }
+    }
+
+    @ViewBuilder
     private func tileCard<Content: View>(_ content: Content) -> some View {
         if shopStyle {
             content.shopCard()
@@ -455,17 +559,21 @@ struct CosmeticTile: View {
     @ViewBuilder
     private func action(owned: Bool, equipped: Bool) -> some View {
         if owned && item.kind.isEquippable {
-            Button(equipped ? "착용 중" : "착용") { store.equipCosmetic(item.id) }
-                .cosmeticAction(shopStyle: shopStyle, tone: .action, legacy: equipped ? .grey : .sky)
-                .disabled(equipped)
-                .accessibilityLabel(equipped ? "\(item.name), 착용 중" : "\(item.name) 착용")
+            if shopStyle && equipped {
+                ShopStatusLabel(title: "착용 중", symbol: "checkmark.circle.fill", fill: ToyPlanetPanels.mint)
+            } else {
+                Button(equipped ? "착용 중" : "착용") { store.equipCosmetic(item.id) }
+                    .cosmeticAction(shopStyle: shopStyle, tone: .action, legacy: equipped ? .grey : .sky)
+                    .disabled(equipped)
+                    .accessibilityLabel(equipped ? "\(item.name), 착용 중" : "\(item.name) 착용")
+            }
         } else if owned {
             label("보유 중")
         } else if let price = item.price {
             let affordable = store.game.station.canBuy(item)
             Button { buy?(item) } label: {
                 if shopStyle {
-                    Text(price.label)
+                    ShopPriceLabel(price: price)
                 } else {
                     HStack(spacing: 3) {
                         CurrencyIcon(currency: price.currencyKind, size: 16)
@@ -473,9 +581,12 @@ struct CosmeticTile: View {
                     }
                 }
             }
-            .cosmeticAction(shopStyle: shopStyle, tone: .price, legacy: affordable ? .green : .grey)
+            .cosmeticAction(shopStyle: shopStyle, tone: .currencyPrice, legacy: affordable ? .green : .grey)
             .disabled(!affordable)
             .accessibilityLabel("\(item.name) 사기, \(price.label)\(affordable ? "" : ", 잔액 부족")")
+        } else if shopStyle {
+            ShopStatusLabel(title: item.note.isEmpty ? "잠김" : item.note, symbol: "lock.fill",
+                            fill: ToyPlanetPanels.lavender)
         } else {
             label(item.note)
         }
@@ -555,17 +666,25 @@ private struct CosmeticPreview: View {
                             .accessibilityLabel("\(item.kind.title) \(item.name) 미리보기")
                     }
                     if wardrobe.owns(item.id) {
-                        Button(wardrobe.isEquipped(item.id) ? "착용 중" : "착용") { store.equipCosmetic(item.id) }
-                            .buttonStyle(ShopActionStyle(tone: .action))
-                            .disabled(wardrobe.isEquipped(item.id))
+                        if wardrobe.isEquipped(item.id) {
+                            ShopStatusLabel(title: "착용 중", symbol: "checkmark.circle.fill", fill: ToyPlanetPanels.mint)
+                        } else {
+                            Button("착용") { store.equipCosmetic(item.id) }
+                                .buttonStyle(ShopActionStyle(tone: .action))
+                        }
                     } else if let price = item.price {
                         let affordable = store.game.station.canBuy(item)
-                        Button(price.label) { buying = item }
-                            .buttonStyle(ShopActionStyle(tone: .price))
-                            .disabled(!affordable)
-                            .accessibilityLabel("사기, \(price.label)\(affordable ? "" : ", 잔액 부족")")
+                        Button {
+                            buying = item
+                        } label: {
+                            ShopPriceLabel(price: price)
+                        }
+                        .buttonStyle(ShopActionStyle(tone: .currencyPrice))
+                        .disabled(!affordable)
+                        .accessibilityLabel("사기, \(price.label)\(affordable ? "" : ", 잔액 부족")")
                     } else {
-                        Text(item.note).font(.footnote)
+                        ShopStatusLabel(title: item.note.isEmpty ? "잠김" : item.note, symbol: "lock.fill",
+                                        fill: ToyPlanetPanels.lavender)
                     }
                 }
                 .shopCard()
@@ -735,7 +854,7 @@ private struct SeasonPassTab: View {
 
     private func seasonTime(_ pass: SeasonPass, now: Date) -> some View {
         let days = Int(ceil(pass.remaining(at: now) / 86_400))
-        return Text(pass.isActive(at: now) ? "시즌 \(pass.season) · \(days)일 남음" : "시즌 \(pass.season) 종료")
+        return Text(pass.isActive(at: now) ? "시즌 \(pass.season) · \(days)\u{2060}일 남음" : "시즌 \(pass.season) 종료")
             .font(.subheadline.bold())
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -780,7 +899,7 @@ private struct SeasonPassTab: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("\(tier)단계")
-                .font(.caption.bold()).monospacedDigit()
+                .font(.subheadline.bold()).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
                 .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 12))
