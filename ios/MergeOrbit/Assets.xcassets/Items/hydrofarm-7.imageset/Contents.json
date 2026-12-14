@@ -3,6 +3,16 @@
     {
       "filename": "hydrofarm-7.png",
       "idiom": "universal",
+      "scale": "1x"
+    },
+    {
+      "filename": "hydrofarm-7@2x.png",
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "filename": "hydrofarm-7@3x.png",
+      "idiom": "universal",
       "scale": "3x"
     }
   ],

@@ -3,6 +3,16 @@
     {
       "filename": "cargo-dock-8.png",
       "idiom": "universal",
+      "scale": "1x"
+    },
+    {
+      "filename": "cargo-dock-8@2x.png",
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "filename": "cargo-dock-8@3x.png",
+      "idiom": "universal",
       "scale": "3x"
     }
   ],

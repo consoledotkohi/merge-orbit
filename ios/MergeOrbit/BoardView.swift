@@ -38,20 +38,24 @@ struct BoardView: View {
                 height: side * CGFloat(BoardLayout.rows) + spacing * CGFloat(BoardLayout.rows - 1)
             )
             let hovered = dragState.flatMap { cellPosition(at: $0.location, side: side) }
+            let usesBasicBoard = Appearance.shared.board == "board-basic"
+            let hintCell = dragState == nil ? selectedItemCell : nil
 
             ZStack(alignment: .topLeading) {
                 ForEach(BoardLayout.allPositions, id: \.self) { position in
                     let isDragSource = dragState?.from == position
+                    let cell = store.game.board[position]
+                    let isSelected = store.selected == position
                     CellView(
-                        cell: store.game.board[position],
+                        cell: cell,
                         position: position,
-                        isSelected: store.selected == position,
+                        usesBasicBoard: usesBasicBoard,
+                        isSelected: isSelected,
+                        isHint: usesBasicBoard && !isSelected && cell == hintCell,
                         isMergeTarget: isMergeTarget(position, hovered: hovered),
                         hidesContent: isDragSource
                     )
                     .frame(width: side, height: side)
-
-
                     .contentShape(Rectangle())
                     .gesture(dragGesture(from: position, side: side))
                     .position(center(of: position, side: side))
@@ -68,9 +72,8 @@ struct BoardView: View {
                         .allowsHitTesting(false)
                 }
 
-                let hintCell = selectedItemCell
                 ForEach(store.pieceList) { piece in
-                    pieceView(piece, side: side, hovered: hovered, hintCell: hintCell)
+                    pieceView(piece, side: side, hovered: hovered, hintCell: usesBasicBoard ? nil : hintCell)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -90,8 +93,15 @@ struct BoardView: View {
             }
             .rattle(reduced ? 0 : store.boardShakeToken)
             .padding(4)
-            .background(LinearGradient(colors: [Theme.panelEdge, Theme.boardFrame], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.selection.opacity(0.35)))
+            .background {
+                let tray = RoundedRectangle(cornerRadius: 14)
+                if usesBasicBoard {
+                    tray.fill(Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255))
+                } else {
+                    tray.fill(LinearGradient(colors: [Theme.panelEdge, Theme.boardFrame], startPoint: .top, endPoint: .bottom))
+                        .overlay(tray.stroke(Theme.selection.opacity(0.35)))
+                }
+            }
             .shadow(color: .black.opacity(0.42), radius: 6, y: 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -230,36 +240,73 @@ struct BoardView: View {
 private struct CellView: View {
     let cell: Cell
     let position: BoardPosition
+    let usesBasicBoard: Bool
     let isSelected: Bool
+    let isHint: Bool
     let isMergeTarget: Bool
     let hidesContent: Bool
+    private let shape = RoundedRectangle(cornerRadius: 6)
+    private let gold = Color(red: 255 / 255, green: 201 / 255, blue: 77 / 255)
+    private let mint = Color(red: 91 / 255, green: 211 / 255, blue: 170 / 255)
+
     var body: some View {
         ZStack {
-            Image(cell == .scrap ? "cell-scrap" : "cell-empty")
-                .resizable()
-                // Scrap is baked into a 50-unit tile. The metal spans x=9...42.
-                .scaleEffect(cell == .scrap ? 45.0 / 33 : 1)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .accessibilityHidden(true)
+            if usesBasicBoard && cell != .scrap {
+                shape.fill(Color(red: 241 / 255, green: 232 / 255, blue: 251 / 255))
+                    .overlay {
+                        shape.strokeBorder(
+                            LinearGradient(colors: [.white.opacity(0.9), .white.opacity(0.35), .purple.opacity(0.14)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 2
+                        )
+                    }
+                    .accessibilityHidden(true)
+            } else {
+                Image(cell == .scrap ? "cell-scrap" : "cell-empty")
+                    .resizable()
+                    // Scrap is baked into a 50-unit tile. The metal spans x=9...42.
+                    .scaleEffect(cell == .scrap ? 45.0 / 33 : 1)
+                    .clipShape(shape)
+                    .accessibilityHidden(true)
+            }
 
             // 보드 테마: 빈칸 그림 위에 테마 색을 엷게 겹친다
             if cell != .scrap, let tint = BoardTheme.tint(at: position) {
-                RoundedRectangle(cornerRadius: 6).fill(tint.opacity(0.42))
+                shape.fill(tint.opacity(0.42))
                     .blendMode(.overlay)
                     .accessibilityHidden(true)
             }
 
             if isMergeTarget {
-                RoundedRectangle(cornerRadius: 6)
+                shape
                     .stroke(Theme.energy, lineWidth: 3)
                     .shadow(color: Theme.energy, radius: 6)
             } else if isSelected && !hidesContent {
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Theme.selection, lineWidth: 2.5)
+                if usesBasicBoard {
+                    shape.strokeBorder(gold, lineWidth: 3)
+                        .overlay(alignment: .topLeading) { ringSymbol("sparkle", color: gold) }
+                        .overlay(alignment: .topTrailing) { ringSymbol("sparkle", color: gold) }
+                        .overlay(alignment: .bottomLeading) { ringSymbol("sparkle", color: gold) }
+                        .overlay(alignment: .bottomTrailing) { ringSymbol("sparkle", color: gold) }
+                } else {
+                    shape.stroke(Theme.selection, lineWidth: 2.5)
+                }
+            } else if isHint {
+                shape.strokeBorder(mint, lineWidth: 2)
+                    .overlay(alignment: .topTrailing) { ringSymbol("star.fill", color: mint) }
             }
         }
         .contentShape(Rectangle())
 
+    }
+
+    private func ringSymbol(_ name: String, color: Color) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(color)
+            .shadow(color: .white, radius: 1)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
     }
 }
 

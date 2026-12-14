@@ -3,6 +3,16 @@
     {
       "filename": "base-spore-farm.png",
       "idiom": "universal",
+      "scale": "1x"
+    },
+    {
+      "filename": "base-spore-farm@2x.png",
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "filename": "base-spore-farm@3x.png",
+      "idiom": "universal",
       "scale": "3x"
     }
   ],

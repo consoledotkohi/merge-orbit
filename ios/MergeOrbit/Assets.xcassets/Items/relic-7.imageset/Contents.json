@@ -3,6 +3,16 @@
     {
       "filename": "relic-7.png",
       "idiom": "universal",
+      "scale": "1x"
+    },
+    {
+      "filename": "relic-7@2x.png",
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "filename": "relic-7@3x.png",
+      "idiom": "universal",
       "scale": "3x"
     }
   ],
