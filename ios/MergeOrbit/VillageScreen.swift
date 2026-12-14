@@ -98,8 +98,13 @@ struct VillageScreen: View {
                 .padding(8)
                 .background(Self.cream, in: RoundedRectangle(cornerRadius: 24))
                 GeometryReader { proxy in
-                    if viewedChapter == 1, !isRevisiting {
-                        Orbit7Scene(store: store, width: proxy.size.width, buildings: buildings) { id in
+                    if let prefix = VillageSite.layeredPrefix(chapter: viewedChapter, isRevisiting: isRevisiting) {
+                        LayeredVillageScene(store: store, width: proxy.size.width, chapter: viewedChapter,
+                                            prefix: prefix, buildings: buildings, isRevisiting: isRevisiting) { id in
+                            if id == penguinMarketID {
+                                showsPenguinMarket = true
+                                return
+                            }
                             withAnimation(reduced ? nil : .easeInOut(duration: 0.25)) {
                                 scroll.scrollTo(id, anchor: .top)
                             }
@@ -371,7 +376,7 @@ private struct PenguinMarketSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if store.game.generatorPurchaseQuote(for: .miner) != .failure(.marketLocked) {
                         HStack {
-                            Image("village-ch2-penguin-market-3")
+                            Image("frostia-penguin-market-3")
                                 .resizable().scaledToFit()
                                 .frame(width: 86, height: 70)
                                 .accessibilityHidden(true)
@@ -492,36 +497,39 @@ private struct PenguinMarketSheet: View {
 
 // MARK: - 행성 전경과 주민
 
-private struct Orbit7Scene: View {
-    private struct Site {
-        let key: String
+private struct LayeredVillageScene: View {
+    private struct Placement {
         let contact: CGPoint
         let touch: CGPoint
+        var size = CGSize(width: 120, height: 120)
+        var contactOffset = CGPoint(x: 60, y: 98)
 
-        var size: CGSize {
-            key == "gate" ? CGSize(width: 142, height: 180) : CGSize(width: 120, height: 120)
-        }
-
-        var center: CGPoint {
-            let offsetY: CGFloat = key == "gate" ? 154.8 : 98
-            return CGPoint(x: contact.x, y: contact.y - offsetY + size.height / 2)
+        func center(scale: CGFloat) -> CGPoint {
+            CGPoint(x: (contact.x - contactOffset.x + size.width / 2) * scale,
+                    y: (contact.y - contactOffset.y + size.height / 2) * scale)
         }
     }
 
-    // CSV의 z 오름차순. 저장 단계는 건설 배열 순서와 관계없이 건물 키로 찾는다.
-    private static let sites = [
-        Site(key: "gate", contact: CGPoint(x: 198, y: 184), touch: CGPoint(x: 198, y: 150)),
-        Site(key: "greenhouse", contact: CGPoint(x: 96, y: 204), touch: CGPoint(x: 96, y: 172)),
-        Site(key: "storage", contact: CGPoint(x: 302, y: 208), touch: CGPoint(x: 302, y: 180)),
-        Site(key: "attic", contact: CGPoint(x: 94, y: 252), touch: CGPoint(x: 94, y: 230)),
-        Site(key: "lounge", contact: CGPoint(x: 166, y: 258), touch: CGPoint(x: 166, y: 234)),
-        Site(key: "control", contact: CGPoint(x: 262, y: 260), touch: CGPoint(x: 262, y: 236))
+    // 두 행성의 배치 규격은 동일하다. CSV의 z 오름차순으로 좌표와 건물 키를 연결한다.
+    private static let placements = [
+        Placement(contact: CGPoint(x: 198, y: 184), touch: CGPoint(x: 198, y: 150),
+                  size: CGSize(width: 142, height: 180), contactOffset: CGPoint(x: 71, y: 154.8)),
+        Placement(contact: CGPoint(x: 96, y: 204), touch: CGPoint(x: 96, y: 172)),
+        Placement(contact: CGPoint(x: 302, y: 208), touch: CGPoint(x: 302, y: 180)),
+        Placement(contact: CGPoint(x: 94, y: 252), touch: CGPoint(x: 94, y: 230)),
+        Placement(contact: CGPoint(x: 166, y: 258), touch: CGPoint(x: 166, y: 234)),
+        Placement(contact: CGPoint(x: 262, y: 260), touch: CGPoint(x: 262, y: 236))
     ]
+    private static let orbit7Keys = ["gate", "greenhouse", "storage", "attic", "lounge", "control"]
+    private static let frostiaKeys = ["ice-dock", "comet-mine", "aurora-spa", "ice-cave", "boiler-room", "penguin-market"]
 
     let store: GameStore
     let width: CGFloat
+    let chapter: Int
+    let prefix: String
     let buildings: [Building]
-    let showRepairRow: (Int) -> Void
+    let isRevisiting: Bool
+    let selectBuilding: (Int) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
@@ -529,45 +537,44 @@ private struct Orbit7Scene: View {
         let byKey = Dictionary(uniqueKeysWithValues: buildings.compactMap { building in
             VillageSite.site(for: building.name).map { ($0.key, building) }
         })
+        let keys = chapter == 1 ? Self.orbit7Keys : Self.frostiaKeys
+        let sites = Array(zip(keys, Self.placements))
         let touchWidth = max(44, 56 * scale)
-        // 창고와 관제실 중심의 세로 차이는 56이다. 램프와 겹치는 위치에 4.5pt 여유를 둔다.
+        // 가장 가까운 터치 중심의 세로 차이는 56이다.
         let touchHeight = max(44, min(52 * scale, 56 * scale - 4.5))
         ZStack(alignment: .topLeading) {
-            Image("orbit7-background")
+            Image("\(prefix)-background")
                 .resizable()
                 .frame(width: width, height: 320 * scale)
                 .accessibilityHidden(true)
-            ForEach(Self.sites, id: \.key) { site in
-                if let building = byKey[site.key] {
-                    Image("orbit7-\(site.key)-\(building.stage)")
+            ForEach(sites, id: \.0) { key, placement in
+                if let building = byKey[key] {
+                    Image("\(prefix)-\(key)-\(building.stage)")
                         .resizable()
-                        .frame(width: site.size.width * scale, height: site.size.height * scale)
-                        .position(x: site.center.x * scale, y: site.center.y * scale)
-                        .accessibilityHidden(true)
+                        .frame(width: placement.size.width * scale, height: placement.size.height * scale)
+                        .accessibilityLabel("\(building.name), \(building.stage)단계, 완성")
+                        .accessibilityHidden(!isRevisiting)
+                        .position(placement.center(scale: scale))
                 }
             }
             Decorations(items: store.game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale)
-            Residents(guests: residents, scale: scale, reduced: reduced)
-            ForEach(Self.sites, id: \.key) { site in
-                if let building = byKey[site.key] {
-                    Button { showRepairRow(building.id) } label: {
+            Residents(guests: villageResidents(game: store.game, chapter: chapter), scale: scale, reduced: reduced)
+            ForEach(sites, id: \.0) { key, placement in
+                if !isRevisiting, let building = byKey[key] {
+                    Button { selectBuilding(building.id) } label: {
                         Color.clear
                             .frame(width: touchWidth, height: touchHeight)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(building.name), \(building.stage) / \(building.maxStage)단계")
-                    .accessibilityHint("수리 목록에서 이 건물 보기")
-                    .position(x: site.touch.x * scale, y: site.touch.y * scale)
+                    .accessibilityHint(building.id == penguinMarketID ? "펭귄 마켓 상세 열기" : "수리 목록에서 이 건물 보기")
+                    .position(x: placement.touch.x * scale, y: placement.touch.y * scale)
                 }
             }
         }
         .frame(width: width, height: 320 * scale)
         .clipShape(RoundedRectangle(cornerRadius: 16))
-    }
-
-    private var residents: [Guest] {
-        store.game.station.residents.filter { $0.chapter == 1 }.prefix(6).map(Guest.init(species:))
     }
 }
 
@@ -640,7 +647,7 @@ private struct VillageScene: View {
                 }
             }
             Decorations(items: store.game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale)
-            Residents(guests: residents, scale: scale, reduced: reduced)
+            Residents(guests: villageResidents(game: store.game, chapter: chapter), scale: scale, reduced: reduced)
         }
         .frame(width: width, height: 320 * scale)
         .clipShape(RoundedRectangle(cornerRadius: 16))
@@ -649,14 +656,14 @@ private struct VillageScene: View {
     private func slot(_ building: Building) -> CGPoint {
         VillageSite.site(for: building.name).map { CGPoint(x: $0.slot.x, y: $0.slot.y) } ?? .zero
     }
+}
 
-    /// 방문한 행성에서는 그곳의 입주민을 보여 준다. 현재 마을에는 앞선 행성의 입주민도 들른다.
-    private var residents: [Guest] {
-        let movedIn = store.game.station.residents.filter { $0.chapter <= chapter }
-        let local = movedIn.filter { $0.chapter == chapter }
-        let ordered = chapter == store.game.chapter ? local + movedIn.filter { $0.chapter < chapter }.reversed() : local
-        return ordered.prefix(6).map(Guest.init(species:))
-    }
+/// 방문한 행성에서는 그곳의 입주민을 보여 준다. 현재 마을에는 앞선 행성의 입주민도 들른다.
+private func villageResidents(game: MergeGame, chapter: Int) -> [Guest] {
+    let movedIn = game.station.residents.filter { $0.chapter <= chapter }
+    let local = movedIn.filter { $0.chapter == chapter }
+    let ordered = chapter == game.chapter ? local + movedIn.filter { $0.chapter < chapter }.reversed() : local
+    return ordered.prefix(6).map(Guest.init(species:))
 }
 
 /** 산 마을 장식을 산책로 둘레에 놓는다 (390×320 기준) */
@@ -762,8 +769,16 @@ struct VillageSite {
     }
 
     func art(chapter: Int, stage: Int, isRevisiting: Bool = false) -> String {
-        let prefix = chapter == 1 && !isRevisiting ? "orbit7" : "village-ch\(chapter)"
+        let prefix = Self.layeredPrefix(chapter: chapter, isRevisiting: isRevisiting) ?? "village-ch\(chapter)"
         return "\(prefix)-\(key)-\(stage)"
+    }
+
+    static func layeredPrefix(chapter: Int, isRevisiting: Bool) -> String? {
+        switch chapter {
+        case 1 where !isRevisiting: "orbit7"
+        case 2: "frostia"
+        default: nil
+        }
     }
 
     static func unlock(for name: String) -> String { sites[name]?.2 ?? "" }
