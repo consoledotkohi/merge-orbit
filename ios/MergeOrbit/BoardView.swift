@@ -96,13 +96,27 @@ struct BoardView: View {
             .background {
                 let tray = RoundedRectangle(cornerRadius: 14)
                 if usesBasicBoard {
-                    tray.fill(Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255))
+                    tray.fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255),
+                                Color(red: 251 / 255, green: 234 / 255, blue: 216 / 255),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .shadow(color: Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255).opacity(0.18),
+                            radius: 12, y: 6)
+                    .overlay {
+                        tray.strokeBorder(Color(red: 233 / 255, green: 216 / 255, blue: 242 / 255), lineWidth: 2)
+                    }
                 } else {
                     tray.fill(LinearGradient(colors: [Theme.panelEdge, Theme.boardFrame], startPoint: .top, endPoint: .bottom))
                         .overlay(tray.stroke(Theme.selection.opacity(0.35)))
                 }
             }
-            .shadow(color: .black.opacity(0.42), radius: 6, y: 5)
+            .shadow(color: usesBasicBoard ? .clear : .black.opacity(0.42), radius: 6, y: 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
