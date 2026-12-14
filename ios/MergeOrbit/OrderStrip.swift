@@ -187,9 +187,9 @@ struct OrderStrip: View {
         let name = GuestPortrait(name: order.guestName).displayName
         let managedOrder = orders.contains { $0.id == order.id }
 
-        return ScrollView {
+        return OrderPopup(close: { replacement = nil }) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(name).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Text(orderStatus(order, ready: order.isReady(on: store.game.board)))
                 if station.affinityUnlocked {
                     GuestAffinity(name: order.guestName,
@@ -212,32 +212,23 @@ struct OrderStrip: View {
                             .accessibilityLabel("무료 교체까지 \(left)초")
                         if !store.game.board.isStuck {
                             Text("보유 금화 \(station.credits)")
-                            Button {
+                            OrderPopupAction(title: "금화 \(paid)개로 바로 교체", fill: OrderCounterColor.gold) {
                                 if store.replaceOrder(id: order.id, maxCost: paid) { replacement = nil }
-                            } label: {
-                                Text("금화 \(paid)개로 바로 교체").frame(minWidth: 44, minHeight: 44)
                             }
-                            .buttonStyle(.borderedProminent)
                             .disabled(paid > station.credits)
                         }
                     } else {
-                        Button {
+                        OrderPopupAction(title: "무료 교체", fill: OrderPopupStyle.mint) {
                             if store.replaceOrder(id: order.id, maxCost: 0) { replacement = nil }
-                        } label: {
-                            Text("무료 교체").frame(minWidth: 44, minHeight: 44)
                         }
-                        .buttonStyle(.borderedProminent)
                     }
                 }
-                Button {
-                    replacement = nil
-                } label: {
-                    Text("닫기").frame(minWidth: 44, minHeight: 44)
-                }
             }
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(24)
         }
+        .background { Color.black.opacity(0.42).ignoresSafeArea() }
+        .presentationBackground(.clear)
         .presentationDetents([.large])
     }
 
@@ -632,6 +623,98 @@ enum OrderRecipe {
     }
 }
 
+private enum OrderPopupStyle {
+    static let ink = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
+    static let cream = Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255)
+    static let edge = Color(red: 228 / 255, green: 211 / 255, blue: 243 / 255)
+    static let tile = Color(red: 241 / 255, green: 232 / 255, blue: 251 / 255)
+    static let mint = Color(red: 170 / 255, green: 231 / 255, blue: 202 / 255)
+}
+
+private struct OrderPopup<Content: View>: View {
+    var scrollID: [Item] = []
+    var back: (() -> Void)?
+    let close: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var contentHeight: CGFloat?
+
+    var body: some View {
+        let panel = RoundedRectangle(cornerRadius: 28)
+        VStack(spacing: 0) {
+            HStack {
+                if let back {
+                    control("뒤로", symbol: "chevron.backward", fill: OrderPopupStyle.tile, action: back)
+                }
+                Spacer(minLength: 8)
+                control("닫기", symbol: "xmark", fill: OrderCounterColor.rose, action: close)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .fixedSize(horizontal: false, vertical: true)
+
+            ScrollView {
+                content()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        contentHeight = $0
+                    }
+            }
+            .id(scrollID)
+            .frame(maxHeight: contentHeight ?? .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .font(.body)
+        .foregroundStyle(OrderPopupStyle.ink)
+        .background(OrderPopupStyle.cream, in: panel)
+        .overlay(panel.strokeBorder(OrderPopupStyle.edge, lineWidth: 2).allowsHitTesting(false))
+        .frame(maxWidth: 330)
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { close() }
+    }
+
+    private func control(_ title: String, symbol: String, fill: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .bold))
+                .frame(width: 44, height: 44)
+                .background(fill, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+}
+
+private struct OrderPopupAction: View {
+    let title: String
+    let fill: Color
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.body.bold())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(fill, in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(RoundedRectangle(cornerRadius: 16))
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.55)
+    }
+}
+
 struct OrderRecipePopup: View {
     let root: Item
     let generatorChains: Set<ItemChain>
@@ -647,66 +730,39 @@ struct OrderRecipePopup: View {
 
     @AccessibilityFocusState private var titleFocused: Bool
     @State private var path: [Item] = []
-    @State private var bodyHeight: CGFloat = 430
 
     private var item: Item { path.last ?? root }
     private var choosing: Bool { !choices.isEmpty && path.isEmpty }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack { backButton; Spacer(minLength: 12); closeButton }
-                VStack(spacing: 4) { backButton; closeButton }
-                    .frame(maxWidth: .infinity)
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
+        OrderPopup(scrollID: path, back: path.isEmpty ? nil : { path.removeLast() }, close: close) {
+            VStack(spacing: 12) {
+                Text(choosing ? "제작법을 볼 품목" : itemTitle(item)).font(.title3.bold())
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($titleFocused)
 
-            ScrollView {
-                VStack(spacing: 12) {
-                    Text(choosing ? "제작법을 볼 품목" : itemTitle(item)).font(.title3.bold())
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityFocused($titleFocused)
-
-                    if choosing {
-                        ForEach(choices) { choice in
-                            itemButton(choice.item, detail: choice.detail)
-                        }
-                    } else {
-                        switch recipe(item) {
-                        case .catalog:
-                            source(for: item.chain)
-                            stages(for: item)
-                        case .processing(let machine, let inputs, let duration):
-                            recipePanel(title: machine, result: item) {
-                                Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
-                                ForEach(inputs.indices, id: \.self) { index in
-                                    let input = inputs[index]
-                                    itemButton(input.item, detail: "필요 \(input.quantity)개")
-                                }
+                if choosing {
+                    ForEach(choices) { choice in
+                        itemButton(choice.item, detail: choice.detail)
+                    }
+                } else {
+                    switch recipe(item) {
+                    case .catalog:
+                        source(for: item.chain)
+                        stages(for: item)
+                    case .processing(let machine, let inputs, let duration):
+                        recipePanel(title: machine, result: item) {
+                            Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
+                            ForEach(inputs.indices, id: \.self) { index in
+                                let input = inputs[index]
+                                itemButton(input.item, detail: "필요 \(input.quantity)개")
                             }
                         }
                     }
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                    bodyHeight = min($0, 430)
-                }
             }
-            .id(path)
-            .frame(maxHeight: bodyHeight)
         }
-        .foregroundStyle(.white)
-        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20)
-                .strokeBorder(Theme.panelEdge, lineWidth: 2)
-                .allowsHitTesting(false)
-        }
-        .frame(maxWidth: 480)
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             Color.black.opacity(0.72).ignoresSafeArea()
                 .contentShape(Rectangle())
@@ -714,33 +770,8 @@ struct OrderRecipePopup: View {
                 .onTapGesture { close() }
                 .accessibilityHidden(true)
         }
-        .preferredColorScheme(.dark)
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { close() }
         .onAppear { titleFocused = true }
         .onChange(of: path) { titleFocused = true }
-    }
-
-    @ViewBuilder private var backButton: some View {
-        if !path.isEmpty {
-            Button { path.removeLast() } label: {
-                Label("뒤로", systemImage: "chevron.left")
-                    .frame(minHeight: 44)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .tint(Theme.selection)
-        }
-    }
-
-    private var closeButton: some View {
-        Button(action: close) {
-            Image(systemName: "xmark")
-                .font(.system(size: 18, weight: .heavy))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("닫기")
-        .tint(Theme.selection)
     }
 
     private func recipePanel<Inputs: View>(
@@ -750,7 +781,7 @@ struct OrderRecipePopup: View {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             inputs()
             Image(systemName: "arrow.down")
-                .foregroundStyle(Theme.selection)
+                .foregroundStyle(OrderPopupStyle.ink)
                 .accessibilityHidden(true)
             itemRow(result, detail: "결과", symbol: nil)
         }
@@ -774,14 +805,14 @@ struct OrderRecipePopup: View {
         return LazyVGrid(columns: columns, spacing: 8) {
             ForEach(item.chain.itemNames.indices, id: \.self) { index in
                 let stage = Item(chain: item.chain, level: index + 1)
-                let required = stage == (choices.isEmpty ? root : path.first ?? root)
+                let required = stage == item
                 Color.clear.aspectRatio(1, contentMode: .fit)
                     .overlay { art(stage.assetName) }
-                    .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 12))
+                    .background(OrderPopupStyle.tile, in: RoundedRectangle(cornerRadius: 14))
                     .overlay {
                         if required {
-                            RoundedRectangle(cornerRadius: 12)
-                                .strokeBorder(Theme.selection, lineWidth: 2)
+                            RoundedRectangle(cornerRadius: 14)
+                                .strokeBorder(OrderCounterColor.gold, lineWidth: 3)
                         }
                     }
                     .accessibilityElement(children: .ignore)
@@ -789,6 +820,7 @@ struct OrderRecipePopup: View {
                     .accessibilityAddTraits(required ? .isSelected : [])
             }
         }
+        .frame(maxWidth: 4 * 64 + 3 * 8)
     }
 
     private func itemButton(_ item: Item, detail: String? = nil) -> some View {
@@ -803,19 +835,20 @@ struct OrderRecipePopup: View {
         HStack(spacing: 8) {
             art(item.assetName)
             VStack(alignment: .leading, spacing: 2) {
-                if let detail { Text(detail).font(.subheadline) }
-                Text(itemTitle(item)).font(.subheadline.bold())
+                if let detail { Text(detail) }
+                Text(itemTitle(item)).bold()
             }
+            .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let symbol {
                 Image(systemName: symbol)
                     .font(.caption.bold())
-                    .foregroundStyle(Theme.selection)
+                    .foregroundStyle(OrderPopupStyle.ink)
                     .accessibilityHidden(true)
             }
         }
         .padding(6)
-        .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 12))
+        .background(OrderPopupStyle.tile, in: RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
