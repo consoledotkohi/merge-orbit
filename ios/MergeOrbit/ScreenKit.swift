@@ -206,31 +206,50 @@ extension View {
     }
 }
 
-/** 초록, 금색, 회색 입체 버튼 */
+/** 공통 액션 버튼 */
 struct ChunkyButtonStyle: ButtonStyle {
     enum Tone { case green, gold, sky, grey }
     var tone: Tone = .green
-    var height: CGFloat = 40
+    var height: CGFloat = 44
+    @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let fill: LinearGradient = switch tone {
-        case .green: Palette.green
-        case .gold: Palette.gold
-        case .sky: Palette.sky
-        case .grey: Palette.grey
+        let fill: Color = if enabled {
+            switch tone {
+            case .green: ToyPlanetPanels.mint
+            case .gold: ToyPlanetPanels.yellow
+            case .sky, .grey: ToyPlanetPanels.lavender
+            }
+        } else {
+            ToyPlanetPanels.lavender
         }
         configuration.label
-            .font(.system(size: 15, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.25), radius: 0, y: 1)
-            .lineLimit(1).minimumScaleFactor(0.7)
+            .font(.system(.subheadline, design: .rounded, weight: .heavy))
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .background(fill, in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.5), lineWidth: 1.5).padding(1))
-            .background(Capsule().fill(.black.opacity(0.25)).offset(y: 3))
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
+            .padding(.vertical, 8)
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: max(44, height))
+            .background(fill, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ToyPlanetSurface.edge))
+            .brightness(configuration.isPressed ? -0.06 : 0)
+            .contentShape(Rectangle())
+    }
+}
+
+struct OverlayActionLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .bold))
+                .frame(width: 24, height: 24)
+                .accessibilityHidden(true)
+            Text(title)
+        }
     }
 }
 
@@ -255,27 +274,39 @@ extension View {
     func purchaseNotice(_ product: Binding<String?>) -> some View { modifier(PurchaseNotice(product: product)) }
 }
 
-/** 오버레이 공용: 어두운 바탕 + 가운데 카드 */
-struct OverlayCard<Content: View>: View {
+/** 오버레이 공용 카드. 큰 본문은 액션 사이에서 스크롤한다. */
+struct OverlayCard<Content: View, Actions: View>: View {
     var dismiss: (() -> Void)?
     @ViewBuilder let content: Content
+    @ViewBuilder let actions: Actions
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.55).ignoresSafeArea()
+            ToyPlanetSurface.ink.opacity(0.55).ignoresSafeArea()
                 .onTapGesture { dismiss?() }
                 .accessibilityHidden(true)
-            content
-                .padding(18)
-                .frame(maxWidth: 340)
-                .lightCard(radius: 26)
-                .overlay(alignment: .topTrailing) {
-                    if let dismiss {
-                        CloseButton(action: dismiss).padding(6)
-                    }
+            VStack(spacing: 12) {
+                if let dismiss {
+                    CloseButton(action: dismiss)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .padding(.horizontal, 20)
-                .accessibilityAddTraits(.isModal)
+                ViewThatFits(in: .vertical) {
+                    content.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { content.frame(maxWidth: .infinity) }
+                        .scrollBounceBehavior(.basedOnSize)
+                }
+                actions
+            }
+            .multilineTextAlignment(.center)
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .padding(16)
+            .frame(maxWidth: 340)
+            .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(ToyPlanetSurface.edge))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
         }
     }
 }
