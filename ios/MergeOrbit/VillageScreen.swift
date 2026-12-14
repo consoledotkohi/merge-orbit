@@ -508,6 +508,11 @@ private struct LayeredVillageScene: View {
             CGPoint(x: (contact.x - contactOffset.x + size.width / 2) * scale,
                     y: (contact.y - contactOffset.y + size.height / 2) * scale)
         }
+
+        func touchBounds(scale: CGFloat, size: CGSize) -> CGRect {
+            CGRect(x: touch.x * scale - size.width / 2, y: touch.y * scale - size.height / 2,
+                   width: size.width, height: size.height)
+        }
     }
 
     // 레이어 전경은 같은 배치 규격을 쓴다. CSV의 z 오름차순으로 좌표와 건물 키를 연결한다.
@@ -546,9 +551,8 @@ private struct LayeredVillageScene: View {
         })
         let keys = Self.keysByChapter[chapter, default: []]
         let sites = Array(zip(keys, Self.placements))
-        let touchWidth = max(44, 56 * scale)
         // 가장 가까운 터치 중심의 세로 차이는 56이다.
-        let touchHeight = max(44, min(52 * scale, 56 * scale - 4.5))
+        let touchSize = CGSize(width: max(44, 56 * scale), height: max(44, min(52 * scale, 56 * scale - 4.5)))
         ZStack(alignment: .topLeading) {
             Image("\(prefix)-background")
                 .resizable()
@@ -568,19 +572,37 @@ private struct LayeredVillageScene: View {
             Residents(guests: villageResidents(game: store.game, chapter: chapter), scale: scale, reduced: reduced)
             ForEach(sites, id: \.0) { key, placement in
                 if !isRevisiting, let building = byKey[key] {
+                    let bounds = placement.touchBounds(scale: scale, size: touchSize)
                     Button { selectBuilding(building.id) } label: {
                         Color.clear
-                            .frame(width: touchWidth, height: touchHeight)
+                            .frame(width: bounds.width, height: bounds.height)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(building.name), \(building.stage) / \(building.maxStage)단계")
                     .accessibilityHint(building.id == penguinMarketID ? "펭귄 마켓 상세 열기" : "수리 목록에서 이 건물 보기")
-                    .position(x: placement.touch.x * scale, y: placement.touch.y * scale)
+                    .position(x: bounds.midX, y: bounds.midY)
                 }
             }
         }
         .frame(width: width, height: 320 * scale)
+        .overlay {
+            if !isRevisiting {
+                // 직접 탭 좌표를 검사해 건물 사이에서 인접 버튼이 선택되는 것을 막는다.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(coordinateSpace: .local) { point in
+                        for (key, placement) in sites {
+                            if placement.touchBounds(scale: scale, size: touchSize).contains(point),
+                               let building = byKey[key] {
+                                selectBuilding(building.id)
+                                break
+                            }
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 16))
     }
 }
