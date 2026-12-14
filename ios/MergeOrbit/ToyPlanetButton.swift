@@ -64,7 +64,7 @@ struct ToyPlanetButton: View {
                     .frame(height: ceil(pointSize * 1.25))
             }
             .foregroundStyle(ToyPlanetSurface.ink)
-            .padding(.top, 2.5)
+            .padding(.top, !compact && pointSize == 20 ? 3.5 : 2.5)
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .background {
                 let shape = RoundedRectangle(cornerRadius: compact ? 17 : 20)

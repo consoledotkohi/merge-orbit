@@ -33,7 +33,7 @@ struct MergeScreen: View {
 
     private func station(_ layout: StationLayout) -> some View {
         VStack(spacing: StationLayout.gap) {
-            TopBar(page: $page, store: store, narrow: layout.width < 390)
+            TopBar(page: $page, store: store, width: layout.width)
                 .frame(height: StationLayout.hudHeight)
             VStack(spacing: 0) {
                 if store.game.station.orders.isEmpty {
@@ -304,10 +304,20 @@ private struct TopBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Binding var page: StationPage?
     let store: GameStore
-    let narrow: Bool
+    let width: CGFloat
+
+    private var narrow: Bool { width < 390 }
+    private var spacing: CGFloat { narrow ? 2 : 5 }
+    private let levelWidth: CGFloat = 72
+    private var energyWidth: CGFloat { narrow ? 59 : 72 }
+    private var hasMultiplier: Bool { store.game.availableMultipliers.count > 1 }
+    private var currencyWidth: CGFloat {
+        let reserved = levelWidth + energyWidth + 44 + (hasMultiplier ? 44 : 0) + 4 * spacing
+        return max(44, (width - reserved) / 2)
+    }
 
     var body: some View {
-        HStack(spacing: narrow ? 2 : 5) {
+        HStack(spacing: spacing) {
             Button { page = .profile } label: {
                 Chip(narrow: narrow, icon: "toy-planet-hud-star", value: store.game.station.level)
                     .overlay(alignment: .bottom) {
@@ -318,7 +328,7 @@ private struct TopBar: View {
                             .allowsHitTesting(false)
                     }
             }
-            .frame(width: narrow ? 52 : 64)
+            .frame(width: levelWidth)
             .accessibilityLabel("레벨 \(store.game.station.level)")
 
             // M2 에너지 칸 + M2a 배수 토글
@@ -333,10 +343,10 @@ private struct TopBar: View {
                     )
                     .pulse(reduced ? 0 : store.energyBumpToken)
                 }
-                .frame(minWidth: narrow ? 61 : 70)
+                .frame(width: energyWidth)
                 .accessibilityLabel("에너지 \(store.game.energy.current), 최대 \(Energy.capacity)")
                 .accessibilityHint("에너지 충전 열기")
-                if store.game.availableMultipliers.count > 1 {
+                if hasMultiplier {
                     Button { store.cycleMultiplier() } label: {
                         Text("x\(store.game.multiplier.rawValue)")
                             .font(.system(size: 13, weight: .heavy, design: .rounded))
@@ -351,10 +361,12 @@ private struct TopBar: View {
 
             Chip(narrow: narrow, icon: "toy-planet-hud-coin", value: store.game.station.credits)
                 .accessibilityElement(children: .ignore)
+                .frame(width: currencyWidth)
                 .accessibilityLabel("금화 \(store.game.station.credits)")
             Button { page = .matter } label: {
                 Chip(narrow: narrow, icon: "toy-planet-hud-darkmatter", value: store.game.station.darkMatter)
             }
+            .frame(width: currencyWidth)
             .accessibilityLabel("다크 매터 \(store.game.station.darkMatter)")
             Button { page = .shop } label: {
                 Image(decorative: "toy-planet-hud-shop-bag").resizable()
@@ -378,27 +390,48 @@ private struct Chip: View {
     var dimmed = false
     var next: TimeInterval?
 
+    private static let numberSize: CGFloat = 15
+    private static let minimumNumberScale: CGFloat = 0.7
+
     private var displayValue: String {
+        if value >= 10_000_000_000_000_000 { return "\(value / 10_000_000_000_000_000)경" }
+        if value >= 1_000_000_000_000 { return "\(value / 1_000_000_000_000)조" }
         if value >= 100_000_000 { return "\(value / 100_000_000)억" }
         if value >= 10_000 { return "\(value / 10_000)만" }
         return String(value)
     }
 
+    // Keep full values in the controls' accessibility labels. The short fallback
+    // keeps a leading digit and its magnitude when even the compact value is too wide.
+    private var shortestValue: String {
+        let digits = String(value.magnitude)
+        let sign = value < 0 ? "-" : ""
+        return "\(sign)\(digits.prefix(1))e\(digits.count - 1)"
+    }
+
+    private func number(_ value: String, size: CGFloat) -> some View {
+        Text(value)
+            .font(.system(size: size, weight: .heavy, design: .rounded))
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+    }
+
     var body: some View {
         HStack(spacing: narrow ? 1 : 3) {
             Image(icon).resizable()
-                .frame(width: 32, height: 32)
+                .frame(width: 28, height: 28)
                 .opacity(dimmed ? 0.4 : 1)
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
-                Text(displayValue)
-                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                    .foregroundStyle(ToyPlanetSurface.ink)
-                    .monospacedDigit()
-                    .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
-                    .animation(reduced ? nil : .smooth(duration: 0.26), value: value)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                ViewThatFits(in: .horizontal) {
+                    number(displayValue, size: Self.numberSize)
+                    number(displayValue, size: Self.numberSize * Self.minimumNumberScale)
+                    number(shortestValue, size: Self.numberSize * Self.minimumNumberScale)
+                }
+                .foregroundStyle(ToyPlanetSurface.ink)
+                .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
+                .animation(reduced ? nil : .smooth(duration: 0.26), value: value)
                 if let next {
                     Text(energyTime(next))
                         .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
@@ -407,11 +440,10 @@ private struct Chip: View {
                         .minimumScaleFactor(0.8)
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(.leading, 1)
-        .padding(.trailing, narrow ? 2 : 4)
-        .frame(minWidth: 44, maxWidth: .infinity)
+        .padding(.leading, narrow ? 0 : 1)
+        .padding(.trailing, narrow ? 1 : 4)
+        .frame(minWidth: 44, maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.faceHeight)
         .background(ToyPlanetSurface.cream, in: Capsule())
         .overlay(Capsule().strokeBorder(ToyPlanetSurface.edge))
