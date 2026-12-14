@@ -523,7 +523,8 @@ private struct LayeredVillageScene: View {
     private static let keysByChapter = [
         1: ["gate", "greenhouse", "storage", "attic", "lounge", "control"],
         2: ["ice-dock", "comet-mine", "aurora-spa", "ice-cave", "boiler-room", "penguin-market"],
-        3: ["mushroom-pad", "spore-farm", "caravan-camp", "grandma-hut", "treehouse", "glow-garden"]
+        3: ["mushroom-pad", "spore-farm", "caravan-camp", "grandma-hut", "treehouse", "glow-garden"],
+        4: ["cloud-pier", "cargo-bay", "whale-mooring", "merchant-guild", "turbine-tower", "hyperlink-branch"]
     ]
 
     let store: GameStore
@@ -781,6 +782,7 @@ struct VillageSite {
         case 1 where !isRevisiting: "orbit7"
         case 2: "frostia"
         case 3: "verdan"
+        case 4: "nebula"
         default: nil
         }
     }
