@@ -371,52 +371,83 @@ private struct PenguinMarketSheet: View {
     private var market: Building? { store.game.buildings.first { $0.id == penguinMarketID } }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                Text("펭귄 마켓")
+                    .font(.system(.title2, design: .rounded, weight: .heavy))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                CloseButton { dismiss() }
+            }
+            .padding(16)
+            .background(ToyPlanetSurface.cream)
+
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if store.game.generatorPurchaseQuote(for: .miner) != .failure(.marketLocked) {
-                        HStack {
-                            Image("frostia-penguin-market-3")
-                                .resizable().scaledToFit()
-                                .frame(width: 86, height: 70)
-                                .accessibilityHidden(true)
-                            Spacer()
-                            BalanceChip(currency: .credits, value: store.game.station.credits)
+                VStack(spacing: 12) {
+                    if store.game.generatorPurchaseQuote(for: .miner) == .failure(.marketLocked) {
+                        lockedMarket
+                    } else {
+                        marketSummary
+                        if let notice {
+                            marketCard {
+                                Text(notice).font(.subheadline.bold())
+                            }
                         }
-                        Text("생성기를 하나 더 사서 같은 레벨끼리 합치면 강화돼요.")
-                            .font(.subheadline)
-                        if let notice { Text(notice).font(.subheadline.bold()) }
                         let chains = store.game.board.generatorChains
                         ForEach(ItemChain.allCases.filter { chains.contains($0) }, id: \.self) { chain in
                             offer(for: chain)
                         }
-                    } else {
-                        Label("펭귄 마켓을 완공하면 생성기를 살 수 있어요", systemImage: "lock.fill")
-                            .font(.headline)
-                        if let market {
-                            Text("건설 \(market.stage)/\(market.maxStage)단계").font(.subheadline)
-                        }
                     }
                 }
-                .frame(maxWidth: 520, alignment: .leading)
-                .padding()
-                .frame(maxWidth: .infinity)
+                .padding(16)
             }
-            .background(StarField().ignoresSafeArea())
-            .foregroundStyle(.white)
-            .navigationTitle("펭귄 마켓")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } }
+        }
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity)
+        .background(ToyPlanetPanels.lavender.ignoresSafeArea())
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .preferredColorScheme(.light)
+        .alert("추가 생성기 구매", isPresented: Binding(
+            get: { confirmation != nil },
+            set: { if !$0 { confirmation = nil } }
+        ), presenting: confirmation) { quote in
+            Button("구매", role: nil) { purchase(quote) }
+            Button("취소", role: .cancel) {}
+        } message: { quote in
+            Text("\(quote.generator.name) Lv\(quote.generator.level)\n금화 \(quote.price.amount.formatted())")
+        }
+    }
+
+    private var marketSummary: some View {
+        marketCard {
+            VStack(spacing: 8) {
+                Image("frostia-penguin-market-3")
+                    .resizable().scaledToFit()
+                    .frame(width: 86, height: 70)
+                    .accessibilityHidden(true)
+                VStack(spacing: 4) {
+                    Text("보유 금화").font(.subheadline.bold())
+                    Text(store.game.station.credits.formatted()).font(.headline.monospacedDigit())
+                }
+                .accessibilityElement(children: .combine)
+                Text("같은 레벨의 생성기끼리 합치면 강화돼요.")
+                    .font(.subheadline)
             }
-            .alert("추가 생성기 구매", isPresented: Binding(
-                get: { confirmation != nil },
-                set: { if !$0 { confirmation = nil } }
-            ), presenting: confirmation) { quote in
-                Button("구매", role: nil) { purchase(quote) }
-                Button("취소", role: .cancel) {}
-            } message: { quote in
-                Text("\(quote.generator.name) Lv\(quote.generator.level) · 금화 \(quote.price.amount.formatted())")
+        }
+    }
+
+    private var lockedMarket: some View {
+        marketCard {
+            VStack(spacing: 8) {
+                Image(systemName: "lock.fill")
+                    .font(.title2)
+                    .accessibilityHidden(true)
+                Text("펭귄 마켓을 완공하면 생성기를 살 수 있어요")
+                    .font(.headline)
+                if let market {
+                    Text("건설 \(market.stage)/\(market.maxStage)단계").font(.subheadline)
+                }
             }
         }
     }
@@ -431,44 +462,62 @@ private struct PenguinMarketSheet: View {
         // 구매할 수 없는 행에도 기획 가격을 표시한다. 실제 구매에는 현재 생성기 견적을 사용한다.
         let previewPrices = [1: 800, 2: 2_000, 3: 5_000, 4: 12_000]
         let price = quote?.price.amount ?? level.flatMap { previewPrices[$0] }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+        return marketCard {
+            VStack(spacing: 8) {
                 ItemArt(name: "base-\(chain.rawValue)")
                     .frame(width: 72, height: 72)
-                    .background(chain.tint.opacity(0.19), in: RoundedRectangle(cornerRadius: 12))
+                    .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 14))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(chain.generatorName).font(.headline)
-                    if let level {
-                        if price != nil {
+                Text(chain.generatorName)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if let level {
+                    if price != nil {
+                        ViewThatFits(in: .horizontal) {
                             Text("현재 Lv\(level) → 합치면 Lv\(level + 1)")
-                                .font(.subheadline.weight(.semibold))
-                        } else {
-                            Text("현재 Lv\(level)").font(.subheadline)
+                                .fixedSize(horizontal: true, vertical: true)
+                            VStack(spacing: 2) {
+                                Text("현재 Lv\(level)")
+                                Text("합치면 Lv\(level + 1)")
+                            }
+                        }
+                        .font(.subheadline)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("현재 레벨 \(level), 합치면 레벨 \(level + 1)")
+                    } else {
+                        Text("현재 Lv\(level)").font(.subheadline)
+                    }
+                }
+                if case .failure(let failure) = outcome {
+                    Text(message(for: failure)).font(.subheadline.bold())
+                }
+                if let price {
+                    Button { confirmation = quote } label: {
+                        VStack(spacing: 4) {
+                            Image("toy-planet-hud-coin")
+                                .resizable().scaledToFit()
+                                .frame(width: 24, height: 24)
+                                .accessibilityHidden(true)
+                            Text("구매")
+                            Text("금화 \(price.formatted())").monospacedDigit()
                         }
                     }
-                    if case .failure(let failure) = outcome {
-                        Text(message(for: failure)).font(.footnote.weight(.medium))
-                    }
+                    .buttonStyle(PenguinMarketActionStyle())
+                    .disabled(quote == nil)
+                    .accessibilityLabel("\(chain.generatorName) 구매, 금화 \(price.formatted())")
                 }
-            }
-            if let price {
-                Button { confirmation = quote } label: {
-                    HStack(spacing: 6) {
-                        Text("구매")
-                        CurrencyIcon(currency: .credits, size: 20).accessibilityHidden(true)
-                        Text(price.formatted()).monospacedDigit()
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(ChunkyButtonStyle(tone: quote == nil ? .grey : .green, height: 44))
-                .disabled(quote == nil)
-                .accessibilityLabel("\(chain.generatorName) 구매, 금화 \(price.formatted())")
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.panel, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func marketCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
+            .frame(maxWidth: .infinity)
+            .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(ToyPlanetSurface.edge))
     }
 
     private func purchase(_ quote: GeneratorPurchaseQuote) {
@@ -489,9 +538,32 @@ private struct PenguinMarketSheet: View {
         case .maximumLevel: "최고 레벨이에요"
         case .mergePartnerAlreadyOwned: "보드에 합칠 짝이 있어요"
         case .boardFull: "보드에 빈칸이 필요해요"
-        case .insufficientCredits: "금화가 부족해요"
+        case .insufficientCredits(let required):
+            "금화가 \(max(0, required - max(0, store.game.station.credits)).formatted()) 부족해요"
         case .quoteChanged: "견적이 바뀌었어요. 가격을 다시 확인해요"
         }
+    }
+}
+
+private struct PenguinMarketActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16)
+        configuration.label
+            .font(.system(.subheadline, design: .rounded, weight: .heavy))
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background {
+                shape.fill(enabled ? ToyPlanetPanels.mint : ToyPlanetPanels.lavender)
+                    .overlay(shape.strokeBorder(ToyPlanetSurface.edge))
+                    .shadow(color: ToyPlanetSurface.ink.opacity(0.22), radius: 0, y: 3)
+            }
+            .brightness(configuration.isPressed ? -0.06 : 0)
+            .contentShape(Rectangle())
     }
 }
 
