@@ -426,11 +426,7 @@ private struct PenguinMarketSheet: View {
                     .resizable().scaledToFit()
                     .frame(width: 86, height: 70)
                     .accessibilityHidden(true)
-                VStack(spacing: 4) {
-                    Text("보유 금화").font(.subheadline.bold())
-                    Text(store.game.station.credits.formatted()).font(.headline.monospacedDigit())
-                }
-                .accessibilityElement(children: .combine)
+                PenguinMarketBalance(credits: store.game.station.credits)
                 Text("같은 레벨의 생성기끼리 합치면 강화돼요.")
                     .font(.subheadline)
             }
@@ -542,6 +538,98 @@ private struct PenguinMarketSheet: View {
             "금화가 \(max(0, required - max(0, store.game.station.credits)).formatted()) 부족해요"
         case .quoteChanged: "견적이 바뀌었어요. 가격을 다시 확인해요"
         }
+    }
+}
+
+private struct PenguinMarketBalance: View {
+    let credits: Int
+    @Environment(\.locale) private var locale
+    @ScaledMetric(relativeTo: .headline) private var compactAmountSize = 13.0
+
+    var body: some View {
+        let formatted = credits.formatted(.number.locale(locale).attributed)
+        let value = String(formatted.characters)
+        let fragments = groups(in: formatted)
+        let label = Text("보유 금화").font(.subheadline.bold())
+        let amount = Text(value).monospacedDigit().fixedSize()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                label
+                amount.font(.headline)
+            }
+            .fixedSize()
+
+            VStack(spacing: 4) {
+                label
+                ViewThatFits(in: .horizontal) {
+                    amount.font(.headline)
+                    amount.font(.system(size: compactAmountSize, weight: .semibold))
+                    PenguinMarketBalanceRows {
+                        ForEach(fragments.indices, id: \.self) { index in
+                            Text(fragments[index]).monospacedDigit().fixedSize()
+                        }
+                    }
+                    .font(.headline)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("보유 금화, \(value)"))
+    }
+
+    private func groups(in formatted: AttributedString) -> [String] {
+        var groups = [""]
+        for run in formatted.runs {
+            groups[groups.count - 1].append(contentsOf: formatted[run.range].characters)
+            if run.numberSymbol == .groupingSeparator {
+                groups.append("")
+            }
+        }
+        return groups
+    }
+}
+
+private struct PenguinMarketBalanceRows: Layout {
+    private struct Row {
+        let start: Int
+        var size = CGSize.zero
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(within: proposal.width ?? .infinity, subviews: subviews)
+        return CGSize(width: rows.map(\.size.width).max() ?? 0,
+                      height: rows.reduce(0) { $0 + $1.size.height })
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = rows(within: proposal.width ?? bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for (index, row) in rows.enumerated() {
+            let end = index + 1 < rows.count ? rows[index + 1].start : subviews.count
+            var x = bounds.midX - row.size.width / 2
+            for group in subviews[row.start..<end] {
+                let size = group.sizeThatFits(.unspecified)
+                group.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: .init(size))
+                x += size.width
+            }
+            y += row.size.height
+        }
+    }
+
+    private func rows(within width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row(start: 0)
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            if index > row.start && row.size.width + size.width > width {
+                rows.append(row)
+                row = Row(start: index)
+            }
+            row.size.width += size.width
+            row.size.height = max(row.size.height, size.height)
+        }
+        if !subviews.isEmpty { rows.append(row) }
+        return rows
     }
 }
 
