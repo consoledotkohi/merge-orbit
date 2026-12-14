@@ -64,13 +64,6 @@ struct MergeScreen: View {
                 onDragMove: { dragLocation = $0 }
             )
             .frame(height: layout.boardHeight)
-            .overlay(alignment: .top) {
-                if let batchBonus {
-                    OrderBatchCelebration(bonus: batchBonus.bonusCredits)
-                        .id(batchBonus.number)
-                        .padding(.top, 8)
-                }
-            }
             .task(id: batchBonus?.number) {
                 guard batchBonus != nil else { return }
                 try? await Task.sleep(for: .milliseconds(1_200))
@@ -83,9 +76,17 @@ struct MergeScreen: View {
         }
         .overlay {
             ForEach(receipts) { receipt in
-                RewardFlight(receipt: receipt) {
+                let showsBonus = batchBonus != nil || receipt.delivery.completedOrderBatch != nil
+                RewardFlight(receipt: receipt, rewardBottom: showsBonus ? boardFrame.minY - 4 : nil) {
                     receipts.removeAll { $0.id == receipt.id }
                 }
+            }
+        }
+        .overlay(alignment: .top) {
+            if let batchBonus {
+                OrderBatchCelebration(bonus: batchBonus.bonusCredits)
+                    .id(batchBonus.number)
+                    .padding(.top, boardFrame.minY + 4)
             }
         }
         .coordinateSpace(name: "station")

@@ -961,6 +961,7 @@ private struct ArcFlight: AnimatableModifier {
 
 struct RewardFlight: View {
     let receipt: Receipt
+    let rewardBottom: CGFloat?
     let finish: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var progress: CGFloat = 0
@@ -971,6 +972,7 @@ struct RewardFlight: View {
     var body: some View {
         let result = receipt.delivery
         let credits = result.credits - (result.completedOrderBatch?.bonusCredits ?? 0)
+        let rewardY = receipt.target.y - (risen && !reduced ? DeliveryTiming.rewardRise : 0)
         ZStack {
             if !reduced && !arrived {
                 ItemArt(name: result.order.item.assetName).frame(width: 44, height: 44)
@@ -993,10 +995,15 @@ struct RewardFlight: View {
                 }
                 .font(.caption.bold()).foregroundStyle(Theme.credit)
                 .padding(8).background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 10))
-                .position(x: receipt.target.x,
-                          y: receipt.target.y - (risen && !reduced ? DeliveryTiming.rewardRise : 0))
-                .opacity(fading ? 0 : 1)
                 .transition(reduced ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
+                .visualEffect { content, geometry in
+                    let halfHeight = geometry.size.height / 2
+                    // Keep the whole message above the batch bonus at any text size.
+                    let center = rewardBottom.map { max(halfHeight, min(rewardY, $0 - halfHeight)) } ?? rewardY
+                    return content.offset(y: center - rewardY)
+                }
+                .position(x: receipt.target.x, y: rewardY)
+                .opacity(fading ? 0 : 1)
             }
         }
         .allowsHitTesting(false)
