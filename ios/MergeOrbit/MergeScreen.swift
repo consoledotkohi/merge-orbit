@@ -17,16 +17,22 @@ struct MergeScreen: View {
         GeometryReader { proxy in
             let fullHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             let layout = StationLayout(size: proxy.size, fullHeight: fullHeight,
-                                       largeText: textSize.isAccessibilitySize)
+                                       largeText: textSize.isAccessibilitySize,
+                                       usesBasicBoard: Appearance.shared.board == "board-basic")
             station(layout)
                 .frame(width: layout.width)
                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
         .background {
-            LinearGradient(colors: [Color(red: 0.68, green: 0.53, blue: 0.93),
-                                    Color(red: 0.98, green: 0.72, blue: 0.88)],
-                           startPoint: .top, endPoint: .bottom)
+            GeometryReader { proxy in
+                Image(decorative: "clay-sky")
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+                    .clipped()
+            }
                 .ignoresSafeArea()
+                .allowsHitTesting(false)
         }
         .preferredColorScheme(.dark)
     }
@@ -38,10 +44,10 @@ struct MergeScreen: View {
             VStack(spacing: 0) {
                 if store.game.station.orders.isEmpty {
                     StationHeader(store: store)
-                        .frame(height: OrderStrip.preferredHeight)
+                        .frame(height: layout.orderHeight)
                     Color.clear.frame(height: StationLayout.gaugeHeight)
                 } else {
-                    OrderStrip(store: store, height: OrderStrip.preferredHeight) { delivery, target in
+                    OrderStrip(store: store, height: layout.orderHeight) { delivery, target in
                         let start = BoardView.center(of: delivery.position, in: boardFrame)
                         if !reduced {
                             receipts.append(Receipt(delivery: delivery, start: start, target: target))
@@ -218,29 +224,26 @@ struct MergeScreen: View {
 private struct StationLayout {
     static let gap: CGFloat = 5
     static let hudHeight: CGFloat = 44
-    static let gaugeHeight: CGFloat = 16
-    static let infoHeight: CGFloat = 64
+    static let gaugeHeight: CGFloat = 12
 
     let compact: Bool
-    let largeText: Bool
     let width: CGFloat
     let boardHeight: CGFloat
+    let orderHeight: CGFloat
+    let infoHeight: CGFloat
 
     let controls: CGFloat
 
-    init(size: CGSize, fullHeight: CGFloat, largeText: Bool) {
+    @MainActor init(size: CGSize, fullHeight: CGFloat, largeText: Bool, usesBasicBoard: Bool) {
         let compact = fullHeight < 740
         self.compact = compact
-        self.largeText = largeText
         width = min(480, max(0, size.width - 24))
-        let columns = CGFloat(BoardLayout.columns)
-        let rows = CGFloat(BoardLayout.rows)
-        // BoardView uses a 4pt rim on both sides and 2.5pt between cells.
-        let inset: CGFloat = 2 * 4 - 2.5
-        let fullBoardHeight = (width - inset) * rows / columns + inset
-        let minimumButtonHeight: CGFloat = compact ? (largeText ? 72 : 66) : (largeText ? 74 : 64)
-        let minimumControls = compact ? minimumButtonHeight : Self.infoHeight + 8 + minimumButtonHeight
-        let available = size.height - Self.hudHeight - OrderStrip.preferredHeight
+        orderHeight = compact ? OrderStrip.compactHeight : OrderStrip.preferredHeight
+        let fullBoardHeight = BoardView.fittedHeight(for: width, usesBasicBoard: usesBasicBoard)
+        infoHeight = largeText ? 64 : (compact ? 44 : 56)
+        let minimumButtonHeight: CGFloat = compact ? (largeText ? 70 : 64) : (largeText ? 78 : 76)
+        let minimumControls = compact ? minimumButtonHeight : infoHeight + 4 + minimumButtonHeight
+        let available = size.height - Self.hudHeight - orderHeight
             - Self.gaugeHeight - minimumControls - Self.gap * 3 - 8
         boardHeight = min(fullBoardHeight, max(0, available))
 
@@ -275,9 +278,7 @@ private struct OrderBatchGauge: View {
             Circle().fill(gold)
                 .frame(width: 8, height: 8)
                 .overlay {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 5, weight: .black))
-                        .foregroundStyle(ToyPlanetSurface.ink)
+                    Image(decorative: "clay-check").resizable().scaledToFit()
                 }
         } else if index < progress.completed + 3 {
             Circle().fill(ToyPlanetSurface.cream)
@@ -467,15 +468,15 @@ private struct BottomBar: View {
     var body: some View {
         Group {
             if layout.compact {
-                HStack(spacing: 8) {
-                    storage.frame(width: compactButtonWidth)
+                HStack(spacing: 6) {
+                    storage.frame(width: 58)
                     info
-                    tidy.frame(width: compactButtonWidth)
-                    village.frame(width: compactButtonWidth)
+                    tidy.frame(width: 58)
+                    village.frame(width: 58)
                 }
             } else {
-                VStack(spacing: 8) {
-                    info.frame(height: StationLayout.infoHeight)
+                VStack(spacing: 4) {
+                    info.frame(height: layout.infoHeight)
                     HStack(spacing: 8) {
                         storage
                         tidy
@@ -492,8 +493,6 @@ private struct BottomBar: View {
                 .interactiveDismissDisabled()
         }
     }
-
-    private var compactButtonWidth: CGFloat { layout.largeText && layout.width >= 320 ? 62 : 56 }
 
     private var storage: some View {
         ToyPlanetButton(kind: .storage, compact: layout.compact,
@@ -650,10 +649,16 @@ private struct InfoBar: View {
                 infoText(selection, large: large)
             }
             Spacer(minLength: 0)
-            Image(systemName: offer == nil ? "info.circle.fill" : "timer")
-                .font(.system(size: compact ? 17 : 25, weight: .bold))
-                .frame(width: 32)
-                .accessibilityHidden(true)
+            VStack(spacing: 1) {
+                Image(decorative: offer == nil ? "clay-info" : "clay-timer")
+                    .resizable().scaledToFit()
+                    .frame(width: compact ? 23 : 34, height: compact ? 23 : 34)
+                if !compact && !large && offer == nil {
+                    Text("정보").font(.caption.bold())
+                }
+            }
+            .frame(minWidth: compact ? 25 : 36)
+            .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary(selection))
@@ -661,10 +666,13 @@ private struct InfoBar: View {
         .foregroundStyle(ToyPlanetSurface.ink)
         .padding(.horizontal, compact ? 6 : 12)
         .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity, alignment: .leading)
-        .background(.linearGradient(colors: [ToyPlanetSurface.cream, ToyPlanetSurface.rose],
-                                    startPoint: .top, endPoint: .bottom),
-                    in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ToyPlanetSurface.edge))
+        .background {
+                RoundedRectangle(cornerRadius: 19)
+                    .fill(ToyPlanetSurface.cream)
+                    .overlay(RoundedRectangle(cornerRadius: 19).strokeBorder(ToyPlanetSurface.edge))
+                    .shadow(color: ToyPlanetSurface.ink.opacity(0.19), radius: 3, y: 3)
+                    .allowsHitTesting(false)
+        }
         .contentShape(Rectangle())
     }
 
@@ -737,11 +745,11 @@ private struct InfoBar: View {
                 if let offer {
                     HStack(spacing: 3) {
                         Text("건너뛰기")
-                        Image("topbar-darkmatter").resizable().frame(width: 13, height: 13)
+                        Image(decorative: "toy-planet-hud-darkmatter").resizable().frame(width: 13, height: 13)
                             .clipShape(Circle()).accessibilityLabel("다크 매터")
                         Text("\(offer.cost)")
                     }
-                    .foregroundStyle(Theme.boardFrame)
+                    .foregroundStyle(ToyPlanetSurface.ink)
                 }
             }
         default: EmptyView()
@@ -773,18 +781,17 @@ private struct EnergyPanel: View {
         let energy = store.game.energy
         VStack(spacing: 8) {
             HStack {
-                Label("에너지 \(energy.current) / \(Energy.capacity)", systemImage: "bolt.fill")
+                Label {
+                    Text("에너지 \(energy.current) / \(Energy.capacity)")
+                } icon: {
+                    Image(decorative: "toy-planet-hud-bolt").resizable().scaledToFit()
+                        .frame(width: 28, height: 28)
+                }
                     .font(.headline.bold())
-                    .foregroundStyle(Theme.energy)
                     .accessibilityLabel("에너지 \(energy.current), 최대 \(Energy.capacity)")
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Button(action: close) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title2)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("에너지 패널 닫기")
+                CloseButton(label: "에너지 패널 닫기", action: close)
             }
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             ViewThatFits(in: .vertical) {
@@ -792,14 +799,15 @@ private struct EnergyPanel: View {
                 ScrollView { options }
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(ToyPlanetSurface.ink)
         .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, 14)
         .frame(maxWidth: 368)
-        .background(Theme.panel.gradient, in: RoundedRectangle(cornerRadius: 21))
-        .overlay(RoundedRectangle(cornerRadius: 21).stroke(rewarded ? Theme.energy : Theme.panelEdge, lineWidth: 2))
-        .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 26))
+        .overlay(RoundedRectangle(cornerRadius: 26)
+            .strokeBorder(rewarded ? ToyPlanetPanels.yellow : ToyPlanetSurface.edge, lineWidth: 2))
+        .shadow(color: ToyPlanetSurface.ink.opacity(0.28), radius: 12, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
@@ -835,7 +843,7 @@ private struct EnergyPanel: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
-                Image("topbar-darkmatter").resizable().frame(width: 22, height: 22)
+                Image(decorative: "toy-planet-hud-darkmatter").resizable().frame(width: 22, height: 22)
                     .accessibilityHidden(true)
                 Text("보유 다크 매터 \(store.game.station.darkMatter)")
                 Spacer(minLength: 0)
@@ -851,11 +859,11 @@ private struct EnergyPanel: View {
                     }
                     Text(feedback).bold()
                 }
-                .foregroundStyle(rewarded ? Theme.energy : .white)
+                .foregroundStyle(ToyPlanetSurface.ink)
                 .transition(reduced ? .identity : .opacity)
             } else {
                 Text("매일 현지 시각 \(String(format: "%02d:00", StationProgress.resetHour)) 횟수 갱신")
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(ToyPlanetSurface.ink.opacity(0.8))
             }
         }
         .font(.subheadline)
@@ -902,17 +910,21 @@ private struct EnergyPanel: View {
                 HStack {
                     Text(title).bold()
                     Spacer(minLength: 4)
-                    Text("⚡ +\(status.amount)").bold().fixedSize()
+                    HStack(spacing: 3) {
+                        Image(decorative: "toy-planet-hud-bolt").resizable().scaledToFit()
+                            .frame(width: 16, height: 16)
+                        Text("+\(status.amount)").bold().fixedSize()
+                    }
                 }
                 Text(subtitle).font(.footnote).multilineTextAlignment(.leading)
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .foregroundStyle(enabled || waiting ? Theme.boardFrame : .white.opacity(0.85))
-            .background((enabled || waiting ? Theme.energy : Theme.boardFrame).gradient,
-                        in: RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(.white.opacity(0.22)))
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .background(enabled || waiting ? ToyPlanetPanels.mint : ToyPlanetPanels.lavender,
+                        in: RoundedRectangle(cornerRadius: 15))
+            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(ToyPlanetSurface.edge))
         }
         .buttonStyle(RefillButtonStyle())
         .disabled(!enabled && !waiting)
@@ -985,24 +997,23 @@ private struct DiscoveryBanner: View {
     var body: some View {
         HStack(spacing: 10) {
             ItemArt(name: item.assetName).frame(width: 46, height: 46)
-                .background(.white.opacity(0.25), in: Circle())
+                .background(ToyPlanetPanels.lavender, in: Circle())
             VStack(alignment: .leading, spacing: 0) {
-                Text("도감에 추가!").font(.system(size: 12, weight: .heavy, design: .rounded)).foregroundStyle(Theme.credit)
-                Text(item.name).font(.system(size: 18, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                Text("도감에 추가!").font(.system(size: 12, weight: .heavy, design: .rounded))
+                Text(item.name).font(.system(size: 18, weight: .heavy, design: .rounded))
             }
             Spacer(minLength: 8)
             Text("Lv\(item.level)").font(.system(size: 12, weight: .heavy, design: .rounded))
-                .foregroundStyle(Color(red: 0.36, green: 0.25, blue: 0.70))
                 .padding(.horizontal, 9).padding(.vertical, 3)
-                .background(.white, in: Capsule())
+                .background(ToyPlanetPanels.lavender, in: Capsule())
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: 320)
-        .background(LinearGradient(colors: [Color(red: 0.66, green: 0.50, blue: 1.0), Color(red: 0.45, green: 0.32, blue: 0.86)],
-                                   startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(.white.opacity(0.7), lineWidth: 2))
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(ToyPlanetSurface.edge))
+        .shadow(color: ToyPlanetSurface.ink.opacity(0.23), radius: 8, y: 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("도감에 추가, \(item.name), 레벨 \(item.level)")
         .allowsHitTesting(false)
@@ -1021,9 +1032,21 @@ private struct StationHeader: View {
         let scraps = BoardLayout.allPositions.filter { store.game.board[$0] == .scrap }.count
         HStack(spacing: 10) {
             if hintVisible {
-                BiboHint(text: scraps == 0 ? "고철을 모두 치웠어요!" : "고철 옆에서 합치면 칸이 열려요") {
+                let hint = scraps == 0 ? "고철을 모두 치웠어요!" : "고철 옆에서 합치면 칸이 열려요"
+                Button {
                     hintVisible = false
+                } label: {
+                    HStack(spacing: 6) {
+                        BiboPortrait().frame(width: 36, height: 36).accessibilityHidden(true)
+                        Text(hint).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                        Image(systemName: "xmark").font(.caption2.bold()).accessibilityHidden(true)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("비보: \(hint)")
+                .accessibilityHint("탭하여 닫기")
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
             } else {
                 Text("오빗 7호").font(.headline.bold())
@@ -1037,9 +1060,9 @@ private struct StationHeader: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 56)
-        .background(Theme.panel.opacity(0.8), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge))
-        .foregroundStyle(.white)
+        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(ToyPlanetSurface.edge))
+        .foregroundStyle(ToyPlanetSurface.ink)
     }
 }
 
@@ -1063,7 +1086,8 @@ struct StorageExpansion: View {
                 }
             } label: {
                 HStack {
-                    Image(credits ? "topbar-credit" : "topbar-darkmatter").resizable().clipShape(Circle()).frame(width: 24, height: 24)
+                    Image(decorative: credits ? "toy-planet-hud-coin" : "toy-planet-hud-darkmatter")
+                        .resizable().scaledToFit().frame(width: 24, height: 24)
                     Text("한 칸 확장 · \(credits ? "금화" : "다크 매터") \(price.amount)")
                     Text("보유 \(balance)").foregroundStyle(.secondary)
                 }

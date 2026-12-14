@@ -22,22 +22,16 @@ struct ToyPlanetButton: View {
             }
         }
 
-        fileprivate var palette: (top: Color, bottom: Color, base: Color) {
+        fileprivate var bodyAsset: String {
             switch self {
-            case .storage: (Color(red: 0.64, green: 0.91, blue: 0.77),
-                            Color(red: 0.39, green: 0.79, blue: 0.61),
-                            Color(red: 0.22, green: 0.60, blue: 0.45))
-            case .tidy: (Color(red: 1, green: 0.89, blue: 0.48),
-                         Color(red: 0.95, green: 0.75, blue: 0.30),
-                         Color(red: 0.78, green: 0.57, blue: 0.17))
-            case .village: (Color(red: 1, green: 0.65, blue: 0.80),
-                            Color(red: 0.94, green: 0.48, blue: 0.68),
-                            Color(red: 0.72, green: 0.29, blue: 0.49))
+            case .storage: "clay-control-mint"
+            case .tidy: "clay-control-yellow"
+            case .village: "clay-control-pink"
             }
         }
     }
 
-    @ScaledMetric(relativeTo: .caption) private var labelSize = 12.0
+    @ScaledMetric(relativeTo: .caption) private var labelSize = 14.0
     let kind: Kind
     var compact = false
     var badge: String? = nil
@@ -47,36 +41,36 @@ struct ToyPlanetButton: View {
     var body: some View {
         Button(action: action) {
             let pointSize = min(labelSize, 20)
-            VStack(spacing: 2) {
-                let canvas: CGFloat = compact ? 48 : 50
-                Color.clear
-                    .frame(height: canvas * 0.79)
-                    .overlay {
+            GeometryReader { proxy in
+                let labelHeight = ceil(pointSize * 1.25)
+                let artHeight = max(0, proxy.size.height - labelHeight - 11)
+                let canvas = min(proxy.size.width * 0.88, artHeight / 0.77, compact ? 57 : 76)
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: artHeight)
+                        .overlay {
                         Image(kind.asset)
                             .resizable()
                             .frame(width: canvas, height: canvas)
                             .accessibilityHidden(true)
-                    }
-                Text(kind.title)
-                    .font(.system(size: pointSize, weight: .heavy, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(height: ceil(pointSize * 1.25))
+                        }
+                    Text(kind.title)
+                        .font(.system(size: pointSize, weight: .heavy, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(height: labelHeight)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
             .foregroundStyle(ToyPlanetSurface.ink)
-            .padding(.top, !compact && pointSize == 20 ? 3.5 : 2.5)
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .background {
-                let shape = RoundedRectangle(cornerRadius: compact ? 17 : 20)
-                let palette = kind.palette
-                shape.fill(palette.base)
-                    .overlay(alignment: .top) {
-                        shape.fill(.linearGradient(colors: [palette.top, palette.bottom],
-                                                   startPoint: .top, endPoint: .bottom))
-                            .padding(.bottom, 4)
+                Image(decorative: kind.bodyAsset)
+                    .resizable(capInsets: EdgeInsets(top: 16, leading: 17, bottom: 16, trailing: 17))
+                    .overlay {
+                        if highlighted {
+                            RoundedRectangle(cornerRadius: 18).strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
+                        }
                     }
-                    .overlay(shape.strokeBorder(highlighted ? ToyPlanetSurface.ink : .white.opacity(0.5),
-                                                lineWidth: highlighted ? 2 : 1))
             }
             .overlay(alignment: .topTrailing) {
                 if let badge {
@@ -86,7 +80,7 @@ struct ToyPlanetButton: View {
                         .padding(.horizontal, 4)
                         .padding(.vertical, 2)
                         .background(.white, in: Capsule())
-                        .padding(2)
+                        .padding(4)
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                 }

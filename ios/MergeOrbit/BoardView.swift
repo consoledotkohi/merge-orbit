@@ -20,6 +20,13 @@ struct BoardView: View {
     private static let spacing: CGFloat = 2.5
     private var spacing: CGFloat { Self.spacing }
 
+    static func fittedHeight(for width: CGFloat, usesBasicBoard: Bool) -> CGFloat {
+        let inset = 2 * rim(usesBasicBoard) - spacing
+        return (width - inset) * CGFloat(BoardLayout.rows) / CGFloat(BoardLayout.columns) + inset
+    }
+
+    private static func rim(_ usesBasicBoard: Bool) -> CGFloat { usesBasicBoard ? 15 : 4 }
+
     private struct DragState: Equatable {
         let from: BoardPosition
         var location: CGPoint
@@ -32,13 +39,14 @@ struct BoardView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let side = cellSide(for: proxy.size)
+            let usesBasicBoard = Appearance.shared.board == "board-basic"
+            let rim = Self.rim(usesBasicBoard)
+            let side = cellSide(for: proxy.size, rim: rim)
             let size = CGSize(
                 width: side * CGFloat(BoardLayout.columns) + spacing * CGFloat(BoardLayout.columns - 1),
                 height: side * CGFloat(BoardLayout.rows) + spacing * CGFloat(BoardLayout.rows - 1)
             )
             let hovered = dragState.flatMap { cellPosition(at: $0.location, side: side) }
-            let usesBasicBoard = Appearance.shared.board == "board-basic"
             let hintCell = dragState == nil ? selectedItemCell : nil
 
             ZStack(alignment: .topLeading) {
@@ -58,6 +66,10 @@ struct BoardView: View {
                     .frame(width: side, height: side)
                     .contentShape(Rectangle())
                     .gesture(dragGesture(from: position, side: side))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("\(position.row + 1)행 \(position.column + 1)열, \(cellDescription(cell))"))
+                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { store.tap(position) }
                     .position(center(of: position, side: side))
                     .zIndex(isDragSource ? 1 : 0)
                 }
@@ -70,6 +82,7 @@ struct BoardView: View {
                         .saturation(0)
                         .position(center(of: dragState.from, side: side))
                         .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
 
                 ForEach(store.pieceList) { piece in
@@ -92,26 +105,12 @@ struct BoardView: View {
                 }
             }
             .rattle(reduced ? 0 : store.boardShakeToken)
-            .padding(4)
+            .padding(rim)
             .background {
-                let tray = RoundedRectangle(cornerRadius: 14)
                 if usesBasicBoard {
-                    tray.fill(
-                        LinearGradient(
-                            colors: [
-                                Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255),
-                                Color(red: 251 / 255, green: 234 / 255, blue: 216 / 255),
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .shadow(color: Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255).opacity(0.18),
-                            radius: 12, y: 6)
-                    .overlay {
-                        tray.strokeBorder(Color(red: 233 / 255, green: 216 / 255, blue: 242 / 255), lineWidth: 2)
-                    }
+                    BasicBoardTray()
                 } else {
+                    let tray = RoundedRectangle(cornerRadius: 14)
                     tray.fill(LinearGradient(colors: [Theme.panelEdge, Theme.boardFrame], startPoint: .top, endPoint: .bottom))
                         .overlay(tray.stroke(Theme.selection.opacity(0.35)))
                 }
@@ -147,11 +146,22 @@ struct BoardView: View {
         .position(target)
         .animation(pieceAnimation(lifted: lifted, at: piece.position), value: target)
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
         .zIndex(lifted ? 3 : 1)
         .transition(.identity)
     }
 
     // MARK: 드래그
+
+    private func cellDescription(_ cell: Cell) -> String {
+        switch cell {
+        case .empty: "빈 칸"
+        case .scrap: "고철"
+        case .item(let item): "\(item.name), \(item.level)단계"
+        case .generator(let generator): "\(generator.name), \(generator.level)단계, 생성기"
+        case .special(let source): "\(source.name), 남은 횟수 \(source.remaining(at: store.now))"
+        }
+    }
 
     private func dragGesture(from position: BoardPosition, side: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("board"))
@@ -222,8 +232,8 @@ struct BoardView: View {
 
     // MARK: 좌표 계산
 
-    private func cellSide(for size: CGSize) -> CGFloat {
-        let available = CGSize(width: size.width - 8, height: size.height - 8)
+    private func cellSide(for size: CGSize, rim: CGFloat) -> CGFloat {
+        let available = CGSize(width: size.width - 2 * rim, height: size.height - 2 * rim)
         let byWidth = (available.width - spacing * CGFloat(BoardLayout.columns - 1)) / CGFloat(BoardLayout.columns)
         let byHeight = (available.height - spacing * CGFloat(BoardLayout.rows - 1)) / CGFloat(BoardLayout.rows)
         return max(1, min(byWidth, byHeight))
@@ -249,6 +259,20 @@ struct BoardView: View {
     }
 }
 
+private struct BasicBoardTray: View {
+    var body: some View {
+        Image(decorative: "clay-board-tray")
+            .resizable()
+            .background {
+                RoundedRectangle(cornerRadius: 19)
+                    .fill(ToyPlanetPanels.lavender)
+                    .padding(8)
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - 칸
 
 private struct CellView: View {
@@ -259,22 +283,15 @@ private struct CellView: View {
     let isHint: Bool
     let isMergeTarget: Bool
     let hidesContent: Bool
-    private let shape = RoundedRectangle(cornerRadius: 6)
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: usesBasicBoard && cell != .scrap ? 8 : 6) }
     private let gold = Color(red: 255 / 255, green: 201 / 255, blue: 77 / 255)
-    private let mint = Color(red: 91 / 255, green: 211 / 255, blue: 170 / 255)
 
     var body: some View {
         ZStack {
             if usesBasicBoard && cell != .scrap {
-                shape.fill(Color(red: 241 / 255, green: 232 / 255, blue: 251 / 255))
-                    .overlay {
-                        shape.strokeBorder(
-                            LinearGradient(colors: [.white.opacity(0.9), .white.opacity(0.35), .purple.opacity(0.14)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            lineWidth: 2
-                        )
-                    }
-                    .accessibilityHidden(true)
+                let tile = isMergeTarget ? "clay-board-target"
+                    : isSelected && !hidesContent ? "clay-board-selected" : "clay-board-cell"
+                Image(decorative: tile).resizable()
             } else {
                 Image(cell == .scrap ? "cell-scrap" : "cell-empty")
                     .resizable()
@@ -291,37 +308,24 @@ private struct CellView: View {
                     .accessibilityHidden(true)
             }
 
-            if isMergeTarget {
+            if isMergeTarget && (!usesBasicBoard || cell == .scrap) {
                 shape
                     .stroke(Theme.energy, lineWidth: 3)
                     .shadow(color: Theme.energy, radius: 6)
-            } else if isSelected && !hidesContent {
-                if usesBasicBoard {
-                    shape.strokeBorder(gold, lineWidth: 3)
-                        .overlay(alignment: .topLeading) { ringSymbol("sparkle", color: gold) }
-                        .overlay(alignment: .topTrailing) { ringSymbol("sparkle", color: gold) }
-                        .overlay(alignment: .bottomLeading) { ringSymbol("sparkle", color: gold) }
-                        .overlay(alignment: .bottomTrailing) { ringSymbol("sparkle", color: gold) }
-                } else {
-                    shape.stroke(Theme.selection, lineWidth: 2.5)
-                }
-            } else if isHint {
-                shape.strokeBorder(mint, lineWidth: 2)
-                    .overlay(alignment: .topTrailing) { ringSymbol("star.fill", color: mint) }
+            } else if isSelected && !hidesContent && (!usesBasicBoard || cell == .scrap) {
+                shape.stroke(usesBasicBoard ? gold : Theme.selection, lineWidth: 2.5)
+            } else if isHint && !isMergeTarget {
+                Image(decorative: "toy-planet-hud-star")
+                    .resizable().scaledToFit()
+                    .frame(width: 10, height: 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(2)
             }
         }
         .contentShape(Rectangle())
 
     }
 
-    private func ringSymbol(_ name: String, color: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 8, weight: .bold))
-            .foregroundStyle(color)
-            .shadow(color: .white, radius: 1)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
-    }
 }
 
 /** 칸 안에 그려지는 내용 (드래그 중 손가락을 따라다니는 것도 이것) */

@@ -27,14 +27,24 @@ private struct OrderCounterLayout {
     static let compactArtwork: CGFloat = 30
     static let roomyArtwork: CGFloat = 32
     static let roomyPickerWidth: CGFloat = roomyArtwork * 3 + itemGap * 2 + 12
-    static let deliveryDiameter: CGFloat = 40
-    static let ticketHeight: CGFloat = 38
-    static let preferredHeight: CGFloat = touch * 2 + 4
+    static let deliveryDiameter: CGFloat = 50
+    static let compactHeight: CGFloat = 112
+    static let preferredHeight: CGFloat = 184
 
     let width: CGFloat
     let height: CGFloat
 
-    var stacksActions: Bool { height >= Self.preferredHeight }
+    var stacksActions: Bool { height >= Self.compactHeight }
+    var usesInlineDelivery: Bool { stacksActions && height < Self.preferredHeight }
+
+    var portraitRowHeight: CGFloat {
+        guard stacksActions else { return Self.touch }
+        return height - (usesInlineDelivery ? Self.touch : 2 * Self.touch)
+    }
+    var portraitDiameter: CGFloat {
+        stacksActions ? min(portraitRowHeight + 10, ticketWidth * 0.82) : 40
+    }
+    var ticketHeight: CGFloat { usesInlineDelivery ? 52 : 62 }
 
     var ticketWidth: CGFloat {
         let minimum = Self.touch * 2 + Self.itemGap
@@ -44,32 +54,18 @@ private struct OrderCounterLayout {
 
     var recipeWidth: CGFloat { stacksActions ? ticketWidth : ticketWidth - Self.touch * 2 }
 
-    var pickerArtwork: CGFloat { recipeWidth >= Self.roomyPickerWidth ? Self.roomyArtwork : Self.compactArtwork }
-    var pickerGap: CGFloat { min(Self.itemGap, (recipeWidth - 3 * pickerArtwork) / 2) }
 }
 
 private enum OrderCounterColor {
     static let ink = Color(red: 0.28, green: 0.16, blue: 0.40)
-    static let edge = Color(red: 205.0 / 255, green: 184.0 / 255, blue: 1)
     static let cream = Color(red: 1, green: 0.97, blue: 0.90)
     static let rose = Color(red: 0.93, green: 0.79, blue: 0.89)
     static let gold = Color(red: 1, green: 201.0 / 255, blue: 77.0 / 255)
-    static let green = Color(red: 31.0 / 255, green: 168.0 / 255, blue: 90.0 / 255)
-    static let greenShade = Color(red: 26.0 / 255, green: 143.0 / 255, blue: 77.0 / 255)
-
-    static func portraitRing(for guest: GuestSpecies) -> Color {
-        switch guest {
-        case .tinkerbot, .sparky, .nova: Color(red: 1, green: 0.81, blue: 0.49)
-        case .porong, .lepto, .oldlumen: Color(red: 0.65, green: 0.87, blue: 0.71)
-        case .pengla, .fros, .lumiwhale: Color(red: 0.65, green: 0.82, blue: 0.97)
-        case .murimuri, .kkumul, .octo: Color(red: 0.98, green: 0.70, blue: 0.78)
-        case .echoling, .owlprof: edge
-        }
-    }
 }
 
 struct OrderStrip: View {
     static let preferredHeight = OrderCounterLayout.preferredHeight
+    static let compactHeight = OrderCounterLayout.compactHeight
 
     let store: GameStore
     let height: CGFloat
@@ -369,11 +365,9 @@ struct OrderStrip: View {
             .frame(height: OrderCounterLayout.touch)
             .overlay(alignment: .bottomTrailing) {
                 if owned >= group.quantity {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .black))
+                    Image(decorative: "clay-check")
+                        .resizable().scaledToFit()
                         .frame(width: 16, height: 16)
-                        .foregroundStyle(.white)
-                        .background(OrderCounterColor.greenShade, in: Circle())
                         .padding(.bottom, 1)
                         .allowsHitTesting(false)
                 }
@@ -397,23 +391,27 @@ struct OrderStrip: View {
         .accessibilityFocused($focusedRequirement, equals: request)
     }
 
-    private func recipePickerButton(_ groups: [Requirement], orderID: Int, layout: OrderCounterLayout, departing: Bool) -> some View {
+    private func recipePickerButton(_ groups: [Requirement], orderID: Int, width: CGFloat, departing: Bool) -> some View {
         let picker = RecipeRequest(orderID: orderID, item: nil)
         let visible = groups.count > 3 ? groups.prefix(2) : groups.prefix(3)
         let more = groups.count - visible.count
+        let target = width >= OrderCounterLayout.roomyPickerWidth
+            ? OrderCounterLayout.roomyArtwork : OrderCounterLayout.compactArtwork
+        let artwork = min(target, (width - 4) / CGFloat(visible.count + (more > 0 ? 1 : 0)))
+        let gap = max(0, min(OrderCounterLayout.itemGap, (width - 3 * artwork) / 2))
         return Button {
             guard !departing else { return }
             openRecipe(picker, origin: picker, groups: groups)
         } label: {
-            HStack(spacing: layout.pickerGap) {
+            HStack(spacing: gap) {
                 ForEach(visible) { group in
-                    requirementArtwork(group, size: layout.pickerArtwork, departing: departing)
+                    requirementArtwork(group, size: artwork, departing: departing)
                 }
                 if more > 0 {
                     Text("+\(more)")
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .foregroundStyle(OrderCounterColor.ink)
-                        .frame(width: layout.pickerArtwork)
+                        .frame(width: artwork)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -437,48 +435,43 @@ struct OrderStrip: View {
         .accessibilityFocused($focusedRequirement, equals: picker)
     }
 
-    private func guestButton(_ order: SupplyOrder, ready: Bool) -> some View {
+    private func guestButton(_ order: SupplyOrder, ready: Bool, layout: OrderCounterLayout) -> some View {
         let portrait = GuestPortrait(name: order.guestName)
         let express = order.isExpress(at: store.now)
         let remaining = order.expressUntil?.timeIntervalSince(store.now) ?? 0
         let fraction = CGFloat(min(1, max(0, remaining / StationProgress.expressWindow)))
         let badge = express ? "timer" : order.isDaily ? "calendar" : "arrow.clockwise"
         let station = store.game.station
-        let ring = OrderCounterColor.portraitRing(for: order.guest)
         return Button {
             if !hasModal { replacement = order }
         } label: {
             portrait
-                .frame(width: 34, height: 34)
-                .frame(width: 40, height: 40)
-                .background(
-                    LinearGradient(colors: [.white, OrderCounterColor.rose],
-                                   startPoint: .top, endPoint: .bottom),
-                    in: Circle()
-                )
-                .overlay {
-                    Circle().strokeBorder(
-                        LinearGradient(colors: [ring.opacity(0.62), ring], startPoint: .top, endPoint: .bottom),
-                        lineWidth: 3
-                    )
-                }
-                .overlay {
-                    if express {
-                        Circle().trim(from: 0, to: fraction)
-                            .stroke(OrderCounterColor.gold, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .padding(2)
-                    }
-                }
+                .frame(width: layout.portraitDiameter, height: layout.portraitDiameter)
                 .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: badge)
-                        .font(.system(size: 8, weight: .black))
-                        .foregroundStyle(OrderCounterColor.ink)
-                        .frame(width: 14, height: 14)
-                        .background(express || order.isDaily ? OrderCounterColor.gold : OrderCounterColor.cream,
-                                    in: Circle())
+                    Group {
+                        if express {
+                            Image(decorative: "clay-timer").resizable().scaledToFit()
+                        } else {
+                            Image(systemName: badge)
+                                .font(.system(size: 8, weight: .black))
+                                .foregroundStyle(OrderCounterColor.ink)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(order.isDaily ? OrderCounterColor.gold : OrderCounterColor.cream,
+                                            in: Circle())
+                        }
+                    }
+                        .frame(width: 16, height: 16)
+                        .overlay {
+                            if express {
+                                Circle().trim(from: 0, to: fraction)
+                                    .stroke(OrderCounterColor.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                            }
+                        }
                 }
-                .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
+                .frame(minWidth: OrderCounterLayout.touch, minHeight: OrderCounterLayout.touch)
+                .offset(y: layout.stacksActions ? 4 : 0)
+                .frame(height: layout.portraitRowHeight, alignment: .bottom)
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
         }
@@ -491,17 +484,10 @@ struct OrderStrip: View {
     private func deliveryButton(_ order: SupplyOrder, ready: Bool, action: @escaping () -> Void) -> some View {
         if ready {
             Button(action: action) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 16, weight: .black))
-                    .foregroundStyle(.white)
+                Image(decorative: "clay-check")
+                    .resizable().scaledToFit()
                     .frame(width: OrderCounterLayout.deliveryDiameter, height: OrderCounterLayout.deliveryDiameter)
-                    .background(
-                        LinearGradient(colors: [OrderCounterColor.green, OrderCounterColor.greenShade],
-                                       startPoint: .top, endPoint: .bottom),
-                        in: Capsule()
-                    )
-                    .overlay(Circle().strokeBorder(.white.opacity(0.65), lineWidth: 1.5))
-                    .shadow(color: OrderCounterColor.ink.opacity(0.28), radius: 2, y: 2)
+                    .offset(y: -4)
                     .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                     .contentShape(Rectangle())
                     .accessibilityHidden(true)
@@ -518,18 +504,16 @@ struct OrderStrip: View {
 
     private func card(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
                       layout: OrderCounterLayout, deliver: @escaping () -> Void) -> some View {
-        let guest = guestButton(order, ready: ready)
-        let ticket = ticket(order, groups: groups, ready: ready, departing: departing, layout: layout)
+        let guest = guestButton(order, ready: ready, layout: layout)
+        let ticket = ticket(order, groups: groups, ready: ready, departing: departing, layout: layout,
+                            inlineDeliver: layout.usesInlineDelivery && ready ? deliver : nil)
         let check = deliveryButton(order, ready: ready, action: deliver)
         return Group {
             if layout.stacksActions {
                 VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        guest
-                        Spacer(minLength: OrderCounterLayout.itemGap)
-                        check
-                    }
+                    guest.frame(width: layout.ticketWidth, height: layout.portraitRowHeight, alignment: .bottom)
                     ticket
+                    if !layout.usesInlineDelivery { check }
                 }
             } else {
                 HStack(spacing: 0) {
@@ -544,74 +528,40 @@ struct OrderStrip: View {
     }
 
     private func ticket(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
-                        layout: OrderCounterLayout) -> some View {
+                        layout: OrderCounterLayout, inlineDeliver: (() -> Void)?) -> some View {
         let directWidth = CGFloat(groups.count) * (OrderCounterLayout.touch + OrderCounterLayout.itemGap)
             - OrderCounterLayout.itemGap
-        let shape = OrderSpeechBubble(pointsUp: layout.stacksActions)
-        return Group {
-            if groups.count <= 3, directWidth <= layout.recipeWidth {
-                HStack(spacing: OrderCounterLayout.itemGap) {
-                    ForEach(groups) { group in
-                        requirementButton(group, orderID: order.id,
-                                          size: groups.count == 3 ? OrderCounterLayout.roomyArtwork : 36,
-                                          departing: departing)
+        let width = layout.recipeWidth - (inlineDeliver == nil ? 0 : OrderCounterLayout.touch)
+        return HStack(spacing: 0) {
+            Group {
+                if groups.count <= 3, directWidth <= width {
+                    HStack(spacing: OrderCounterLayout.itemGap) {
+                        ForEach(groups) { group in
+                            requirementButton(group, orderID: order.id,
+                                              size: groups.count == 3 ? OrderCounterLayout.roomyArtwork : 36,
+                                              departing: departing)
+                        }
                     }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    recipePickerButton(groups, orderID: order.id, width: width, departing: departing)
                 }
-                .frame(maxWidth: .infinity)
-            } else {
-                recipePickerButton(groups, orderID: order.id, layout: layout, departing: departing)
+            }
+            .frame(width: width, height: OrderCounterLayout.touch)
+            if let inlineDeliver {
+                deliveryButton(order, ready: true, action: inlineDeliver)
             }
         }
         .frame(width: layout.recipeWidth, height: OrderCounterLayout.touch)
         .background {
-            shape.fill(
-                LinearGradient(colors: [.white, OrderCounterColor.cream, OrderCounterColor.rose],
-                               startPoint: .top, endPoint: .bottom)
-            )
-            .overlay(shape.stroke(ready ? OrderCounterColor.gold : OrderCounterColor.edge,
-                                  lineWidth: ready ? 2 : 1.5))
-            .frame(height: OrderCounterLayout.ticketHeight)
-            .shadow(color: OrderCounterColor.ink.opacity(0.27), radius: 1, y: 1)
-            .allowsHitTesting(false)
+            Image(decorative: ready ? "clay-order-ready" : "clay-order-ticket")
+                .resizable()
+                .frame(height: layout.ticketHeight)
+                .allowsHitTesting(false)
         }
     }
 }
 
-private struct OrderSpeechBubble: Shape {
-    let pointsUp: Bool
-
-    func path(in rect: CGRect) -> Path {
-        // The upper tail points toward the guest without enlarging the recipe hit target.
-        let body = rect.insetBy(dx: 1, dy: 1)
-        let radius: CGFloat = 15
-        var path = Path()
-        path.move(to: CGPoint(x: body.minX + radius, y: body.minY))
-        if pointsUp {
-            path.addLine(to: CGPoint(x: body.minX + 16, y: body.minY))
-            path.addQuadCurve(to: CGPoint(x: body.minX + 26, y: body.minY),
-                              control: CGPoint(x: body.minX + 21, y: body.minY - 8))
-        }
-        path.addLine(to: CGPoint(x: body.maxX - radius, y: body.minY))
-        path.addQuadCurve(to: CGPoint(x: body.maxX, y: body.minY + radius),
-                          control: CGPoint(x: body.maxX, y: body.minY))
-        path.addLine(to: CGPoint(x: body.maxX, y: body.maxY - radius))
-        path.addQuadCurve(to: CGPoint(x: body.maxX - radius, y: body.maxY),
-                          control: CGPoint(x: body.maxX, y: body.maxY))
-        path.addLine(to: CGPoint(x: body.minX + radius, y: body.maxY))
-        path.addQuadCurve(to: CGPoint(x: body.minX, y: body.maxY - radius),
-                          control: CGPoint(x: body.minX, y: body.maxY))
-        if !pointsUp {
-            path.addLine(to: CGPoint(x: body.minX, y: body.midY + 5))
-            path.addQuadCurve(to: CGPoint(x: body.minX, y: body.midY - 5),
-                              control: CGPoint(x: body.minX - 12, y: body.midY))
-        }
-        path.addLine(to: CGPoint(x: body.minX, y: body.minY + radius))
-        path.addQuadCurve(to: CGPoint(x: body.minX + radius, y: body.minY),
-                          control: CGPoint(x: body.minX, y: body.minY))
-        path.closeSubpath()
-        return path
-    }
-}
 
 enum OrderRecipe {
     case catalog
@@ -990,11 +940,24 @@ struct RewardFlight: View {
             if arrived {
                 VStack {
                     if result.leveledUp { Text("레벨업!") }
-                    Text("+\(credits) 금화")
-                    if result.darkMatter > 0 { Text("+\(result.darkMatter) 다크 매터") }
+                    Label {
+                        Text("+\(credits) 금화")
+                    } icon: {
+                        Image(decorative: "toy-planet-hud-coin").resizable().scaledToFit()
+                            .frame(width: 16, height: 16)
+                    }
+                    if result.darkMatter > 0 {
+                        Label {
+                            Text("+\(result.darkMatter) 다크 매터")
+                        } icon: {
+                            Image(decorative: "toy-planet-hud-darkmatter").resizable().scaledToFit()
+                                .frame(width: 16, height: 16)
+                        }
+                    }
                 }
-                .font(.caption.bold()).foregroundStyle(Theme.credit)
-                .padding(8).background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 10))
+                .font(.caption.bold()).foregroundStyle(ToyPlanetSurface.ink)
+                .padding(8).background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ToyPlanetSurface.edge))
                 .transition(reduced ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
                 .visualEffect { content, geometry in
                     let halfHeight = geometry.size.height / 2

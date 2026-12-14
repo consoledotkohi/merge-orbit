@@ -266,13 +266,18 @@ struct OrderBatchCelebration: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        Label("묶음 보너스 +\(bonus) 금화", systemImage: "star.fill")
+        Label {
+            Text("묶음 보너스 +\(bonus) 금화")
+        } icon: {
+            Image(decorative: "toy-planet-hud-star").resizable().scaledToFit()
+                .frame(width: 16, height: 16)
+        }
             .font(.caption.bold().monospacedDigit())
-            .foregroundStyle(Theme.credit)
+            .foregroundStyle(ToyPlanetSurface.ink)
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            .background(Theme.boardFrame, in: Capsule())
-            .overlay { Capsule().strokeBorder(Theme.credit.opacity(0.8)) }
+            .background(ToyPlanetSurface.cream, in: Capsule())
+            .overlay { Capsule().strokeBorder(ToyPlanetSurface.edge) }
             .overlay(alignment: .bottom) {
                 if !reduced {
                     // Keep the burst below the capsule as Dynamic Type changes its height.
@@ -299,6 +304,7 @@ private struct OrderBatchStars: View {
                     let progress = elapsed / duration
                     let travel = 1 - pow(1 - progress, 3)
                     let spread = max(0, size.width / 2 - 10)
+                    let art = context.resolve(Image(decorative: "toy-planet-hud-star"))
                     for index in 0..<16 {
                         let angle = Double(index) * .pi / 15
                         let stagger = Double(index % 3) * 3
@@ -307,11 +313,8 @@ private struct OrderBatchStars: View {
                         star.translateBy(x: size.width / 2 + cos(angle) * spread * (0.25 + 0.75 * travel),
                                          y: 8 + sin(angle) * (4 + 14 * travel) + stagger)
                         star.rotate(by: .radians(angle + progress))
-                        let color = index.isMultiple(of: 3) ? Color.white : Theme.credit
-                        let symbol = Text(Image(systemName: "star.fill"))
-                            .font(.system(size: index.isMultiple(of: 3) ? 10 : 7))
-                            .foregroundColor(color)
-                        star.draw(symbol, at: .zero)
+                        let side: CGFloat = index.isMultiple(of: 3) ? 10 : 7
+                        star.draw(art, in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side))
                     }
                 }
             }

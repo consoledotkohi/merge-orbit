@@ -310,6 +310,7 @@ private struct GuestList: View {
                     card(guest, met: met)
                 }
             }
+            GuestVisitors()
         }
         .onChange(of: selected) { old, new in
             focused = new == nil ? old?.id : nil
@@ -317,9 +318,14 @@ private struct GuestList: View {
     }
 
     private func hint(_ text: String) -> some View {
-        Label(text, systemImage: "info.circle.fill").font(.subheadline)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
+        Label {
+            Text(text)
+        } icon: {
+            Image(decorative: "clay-info").resizable().scaledToFit().frame(width: 19, height: 19)
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /** 현재 상태 칩 하나: 입주 > 다음 하트까지 > 만렙 안내 */
@@ -358,7 +364,7 @@ private struct GuestList: View {
     }
 
     private func cardLabel(_ guest: Guest, story: (hearts: Int, status: String, resident: Bool, remaining: Int?)?) -> some View {
-        let face = Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 52, height: 52)
+        let face = GuestPortrait(name: guest.name).frame(width: 52, height: 52)
             .brightness(story == nil ? -1 : 0).opacity(story == nil ? 0.4 : 1)
             .accessibilityHidden(true)
         let title = VStack(alignment: .leading, spacing: 2) {
@@ -423,6 +429,33 @@ private struct GuestList: View {
             .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
             .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 12))
             .accessibilityHidden(true)
+    }
+}
+
+private struct GuestVisitors: View {
+    private static let portraits = [
+        ("order-portrait-b02", "흰 로봇"),
+        ("order-portrait-b04", "별 방울"),
+        ("order-portrait-b07", "보라 토끼"),
+        ("order-portrait-b08", "해파리")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("방문객").font(.headline.bold()).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 52, maximum: 72), spacing: 8)], spacing: 8) {
+                ForEach(Self.portraits, id: \.0) { asset, name in
+                    Image(asset)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 52, height: 52)
+                        .accessibilityLabel(Text(name))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -541,8 +574,14 @@ private struct WardrobePanel: View {
             ForEach(CosmeticKind.allCases, id: \.self) { kind in
                 let items = owned.filter { $0.kind == kind }
                 if !items.isEmpty {
-                    Text(kind.title).font(.headline.bold())
-                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 6) {
+                        if kind == .outfit || kind == .paint {
+                            Image(decorative: kind == .outfit ? "clay-outfit" : "clay-paint")
+                                .resizable().scaledToFit().frame(width: 24, height: 24)
+                        }
+                        Text(kind.title).font(.headline.bold())
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     let count = typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: count), spacing: 8) {
                         ForEach(items) { tile($0) }
@@ -558,10 +597,17 @@ private struct WardrobePanel: View {
     private func tile(_ item: CosmeticItem) -> some View {
         let equipped = store.game.station.wardrobe.isEquipped(item.id)
         return VStack(spacing: 6) {
-            item.icon
+            wardrobeArt(item)
                 .padding(6)
                 .frame(width: 72, height: 60)
                 .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(alignment: .bottomTrailing) {
+                    if item.isSeasonReward {
+                        Image(decorative: "clay-gift")
+                            .resizable().scaledToFit().frame(width: 19, height: 19)
+                            .padding(3)
+                    }
+                }
                 .accessibilityHidden(true)
             Text(item.name).font(.subheadline.bold())
                 .multilineTextAlignment(.center)
@@ -584,6 +630,24 @@ private struct WardrobePanel: View {
         .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(item.kind.title) \(item.name)")
+    }
+
+    @ViewBuilder
+    private func wardrobeArt(_ item: CosmeticItem) -> some View {
+        let asset: String? = switch item.id {
+        case "outfit-basic": "clay-yuri-default"
+        case "paint-basic": "clay-vivo-default"
+        case "decor-lantern": "clay-lantern"
+        case "decor-pot": "clay-pot"
+        case "decor-flag": "clay-flag"
+        case "decor-picnic": "clay-picnic"
+        default: nil
+        }
+        if let asset {
+            Image(decorative: asset).resizable().scaledToFit()
+        } else {
+            item.icon
+        }
     }
 
     private func wardrobeStatus(_ text: String, fill: Color) -> some View {
