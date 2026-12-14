@@ -526,7 +526,8 @@ private struct LayeredVillageScene: View {
         3: ["mushroom-pad", "spore-farm", "caravan-camp", "grandma-hut", "treehouse", "glow-garden"],
         4: ["cloud-pier", "cargo-bay", "whale-mooring", "merchant-guild", "turbine-tower", "hyperlink-branch"],
         5: ["rod-pad", "plasma-plant", "lizard-workshop", "lightning-rail", "storm-observatory", "ancient-archive"],
-        6: ["echo-valley-gate", "dig-site", "owl-library", "sealed-door", "resonance-tower", "echo-plaza"]
+        6: ["echo-valley-gate", "dig-site", "owl-library", "sealed-door", "resonance-tower", "echo-plaza"],
+        7: ["lighthouse-top", "lens-workshop", "lighthouse-stairs", "grandma-room", "star-child-garden", "island-pier"]
     ]
 
     let store: GameStore
@@ -765,7 +766,7 @@ struct VillageSite {
         "메아리 계곡 입구": ("echo-valley-gate", back, "에코링"), "유물 발굴 현장": ("dig-site", left, "유물 발굴기"),
         "부엉이 도서관": ("owl-library", right, "부엉 교수, 스토리 주문"), "봉인된 문": ("sealed-door", frontLeft, "제작자 정체"),
         "공명 탑": ("resonance-tower", front, "에너지 x8"), "메아리 광장": ("echo-plaza", frontRight, "동시 주문 5"),
-        "등대 꼭대기": ("lighthouse-top", back, "등대의 불씨로 점등"), "렌즈 공방": ("lens-workshop", left, "별빛 렌즈"),
+        "등대 꼭대기": ("lighthouse-top", back, "등대 점등"), "렌즈 공방": ("lens-workshop", left, "별빛 렌즈"),
         "등대 계단": ("lighthouse-stairs", right, "피날레 주문"), "할머니의 방": ("grandma-room", frontLeft, "마지막 편지"),
         "별의 아이 정원": ("star-child-garden", front, "노바"), "등대 섬 부두": ("island-pier", frontRight, "올드 루멘")
     ]
@@ -787,6 +788,7 @@ struct VillageSite {
         case 4: "nebula"
         case 5: "voltara"
         case 6: "echo"
+        case 7: "last-light"
         default: nil
         }
     }
