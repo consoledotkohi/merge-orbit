@@ -11,49 +11,39 @@ struct CooldownOverlay: View {
     @State private var confirming: Int?
 
     var body: some View {
-        OverlayCard(dismiss: close) {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+                .onTapGesture(perform: close)
+                .accessibilityHidden(true)
             if case .special(let source) = store.game.board[position],
                let until = source.cooldownUntil, until > store.now {
                 let left = Int(ceil(until.timeIntervalSince(store.now)))
-                let cost = source.skipCost(at: store.now)
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     ZStack {
-                        Circle().stroke(Color(red: 0.16, green: 0.19, blue: 0.40), lineWidth: 10)
+                        Circle().stroke(Palette.ink, lineWidth: 8)
                         Circle().trim(from: 0, to: max(0.02, 1 - Double(left) / (source.kind == .crate ? 1200 : 600)))
-                            .stroke(Theme.selection, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                            .stroke(Theme.selection, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                             .rotationEffect(.degrees(-90))
-                        Image(source.assetName).resizable().scaledToFit().padding(22)
-                            .background(Color(red: 0.10, green: 0.11, blue: 0.27), in: Circle()).padding(10)
+                        Image(source.assetName).resizable().scaledToFit().padding(12)
+                            .background(Palette.panel, in: Circle()).padding(7)
                     }
-                    .frame(width: 120, height: 120)
+                    .frame(width: 96, height: 96)
                     .accessibilityHidden(true)
-                    Text(source.name).font(.system(size: 18, weight: .heavy, design: .rounded))
-                    Text("다시 충전까지 \(String(format: "%02d:%02d", left / 60, left % 60))")
-                        .font(.system(size: 20, weight: .heavy, design: .rounded)).monospacedDigit()
-                        .foregroundStyle(Color(red: 0.25, green: 0.45, blue: 0.85))
-                        .accessibilityLabel("다시 충전까지 \(left / 60)분 \(left % 60)초")
-                    if let cost {
-                        Button {
-                            confirming = cost
-                        } label: {
-                            HStack(spacing: 6) {
-                                CurrencyIcon(currency: .darkMatter, size: 20)
-                                Text("즉시 완료 · \(cost)")
-                            }
-                        }
-                        .buttonStyle(ChunkyButtonStyle(tone: .green))
-                        .disabled(store.game.station.darkMatter < cost)
-                        .accessibilityLabel("다크 매터 \(cost)개로 즉시 완료")
+                    ViewThatFits(in: .vertical) {
+                        details(source, left: left).fixedSize(horizontal: false, vertical: true)
+                        ScrollView { details(source, left: left) }
                     }
-                    Text("남은 2분당 1 · 최소 5 · 최대 15").font(.caption2).foregroundStyle(Palette.cardEdge)
-                    Button {} label: {
-                        Label("광고 보고 즉시 완료", systemImage: "play.rectangle.fill")
-                    }
-                    .buttonStyle(ChunkyButtonStyle(tone: .grey))
-                    .disabled(true)
-                    .accessibilityHint("광고 보상 미연동")
-                    Text("광고 보상은 준비 중이에요").font(.caption2).foregroundStyle(Palette.cardEdge)
                 }
+                .multilineTextAlignment(.center)
+                .padding(18)
+                .frame(maxWidth: 340)
+                .lightCard(radius: 26)
+                .overlay(alignment: .topTrailing) {
+                    CloseButton(action: close).padding(10)
+                }
+                .padding(20)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape, close)
                 .alert("대기 건너뛰기", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                        presenting: confirming) { price in
                     Button("취소", role: .cancel) { confirming = nil }
@@ -69,6 +59,61 @@ struct CooldownOverlay: View {
                 Color.clear.frame(height: 1).onAppear(perform: close)
             }
         }
+    }
+
+    private func details(_ source: SpecialGenerator, left: Int) -> some View {
+        VStack(spacing: 10) {
+            Text(source.name).font(.headline)
+            Text("다시 충전까지 \(String(format: "%02d:%02d", left / 60, left % 60))")
+                .font(.title3.bold()).monospacedDigit()
+                .foregroundStyle(Color(red: 0.17, green: 0.31, blue: 0.66))
+                .accessibilityLabel("다시 충전까지 \(left / 60)분 \(left % 60)초")
+            if let cost = source.skipCost(at: store.now) {
+                let balance = store.game.station.darkMatter
+                let missing = cost - balance
+                VStack(spacing: 6) {
+                    HStack {
+                        CurrencyIcon(currency: .darkMatter, size: 28)
+                        Text("다크 매터").font(.headline)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 24) {
+                            Text("가격 \(cost)개")
+                            Text("보유 \(balance)개")
+                        }
+                        VStack {
+                            Text("가격 \(cost)개")
+                            Text("보유 \(balance)개")
+                        }
+                    }
+                    .font(.body.bold()).monospacedDigit()
+                    if missing > 0 {
+                        Text("다크 매터가 \(missing)개 부족해요")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(Color(red: 1, green: 0.81, blue: 0.49))
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(12)
+                .frame(maxWidth: .infinity)
+                .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18))
+                .accessibilityElement(children: .combine)
+
+                Button {
+                    confirming = cost
+                } label: {
+                    Text("즉시 완료").font(.headline)
+                }
+                .buttonStyle(ChunkyButtonStyle(tone: missing > 0 ? .grey : .green, height: 48))
+                .disabled(missing > 0)
+                .accessibilityLabel("다크 매터 \(cost)개로 즉시 완료")
+            }
+            Text("남은 2분당 1개 · 최소 5개 · 최대 15개")
+                .font(.caption)
+            Label("광고 보고 즉시 완료는 준비 중이에요", systemImage: "play.rectangle.fill")
+                .font(.caption)
+        }
+        .padding(.vertical, 4)
     }
 }
 
