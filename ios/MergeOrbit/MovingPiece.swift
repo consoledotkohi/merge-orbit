@@ -3,7 +3,7 @@ import MergeOrbitCore
 
 /**
  보드 위 말 하나의 움직임.
- - 등장: 합치기는 하얗게 번쩍이며 통통 튀고, 생산은 생성기에서 포물선을 그리며 날아와 찌그러지며 착지
+ - 등장: 합치기 결과는 즉시 나타나고, 생산은 생성기에서 포물선을 그리며 날아와 찌그러지며 착지
  - 상태: 들림(기울기), 합치기 대상(꿈틀), 선택(숨쉬기), 같은 아이템 힌트(반짝)
  */
 struct MovingPiece: View {
@@ -14,7 +14,7 @@ struct MovingPiece: View {
     let lifted: Bool
     var tilt: Double = 0
     var isMergeTarget = false
-    var isSelected = false
+    var breathes = false
     var isHint = false
 
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -28,7 +28,7 @@ struct MovingPiece: View {
             .pulse(pulse + landToken)
             .rattle(shake)
             .modifier(Wiggle(active: isMergeTarget && !reduced))
-            .modifier(Breathe(active: isSelected && !lifted && !isMergeTarget && !reduced))
+            .modifier(Breathe(active: breathes && !lifted && !isMergeTarget && !reduced))
             .modifier(HintGlow(active: isHint && !reduced, tint: Self.tint(of: piece.cell)))
             .rotationEffect(.degrees(lifted ? tilt : 0))
             .animation(.spring(duration: 0.25, bounce: 0.4), value: lifted ? tilt : 0)
@@ -100,7 +100,7 @@ private struct Wiggle: ViewModifier {
     func body(content: Content) -> some View {
         if active {
             content.phaseAnimator([-1.0, 1.0]) { view, phase in
-                view.rotationEffect(.degrees(7 * phase)).scaleEffect(1.12)
+                view.rotationEffect(.degrees(7 * phase))
             } animation: { _ in .easeInOut(duration: 0.08) }
         } else {
             content

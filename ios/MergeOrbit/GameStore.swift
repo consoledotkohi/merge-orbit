@@ -7,7 +7,7 @@ import MergeOrbitCore
 struct Piece: Identifiable, Equatable {
     enum Entrance: Equatable {
         case none
-        /** 합치기, 창고에서 꺼내기: 통통 튀며 등장 */
+        /** 창고에서 꺼내기 등: 통통 튀며 등장 */
         case pop
         /** 생성기에서 포물선을 그리며 날아옴 */
         case fly(from: BoardPosition)
@@ -61,7 +61,11 @@ struct AffinityNotice: Identifiable, Equatable {
 final class GameStore {
     private(set) var game: MergeGame
     private(set) var now: Date
-    var selected: BoardPosition?
+    var selected: BoardPosition? {
+        didSet {
+            if selected != oldValue { selectedMergePieceID = nil }
+        }
+    }
     private(set) var toast: String?
     private(set) var discoveryBanner: Item?
     var isStorageOpen = false
@@ -82,6 +86,7 @@ final class GameStore {
 
     // 연출 상태
     private(set) var pieces: [Int: Piece] = [:]
+    private(set) var selectedMergePieceID: Int?
     private(set) var effects: [BoardEffect] = []
     /** 말별 찌그러짐(생성기 탭) / 흔들림(실패) 트리거 */
     private(set) var squishTokens: [Int: Int] = [:]
@@ -197,8 +202,9 @@ final class GameStore {
         case .merged(let cell, let position, let cleared):
             removePiece(sourceID)
             removePiece(targetID)
-            addPiece(at: position, entrance: .pop)
+            let mergedPieceID = addPiece(at: position, entrance: .none)
             selected = position
+            selectedMergePieceID = mergedPieceID
 
             let (chain, level) = Self.chainAndTier(of: cell)
             let mergedAt = Date.now
@@ -618,9 +624,11 @@ final class GameStore {
         shakeTokens[id] = nil
     }
 
-    private func addPiece(at position: BoardPosition, entrance: Piece.Entrance) {
+    @discardableResult
+    private func addPiece(at position: BoardPosition, entrance: Piece.Entrance) -> Int {
         nextID += 1
         pieces[nextID] = Piece(id: nextID, position: position, cell: game.board[position], entrance: entrance)
+        return nextID
     }
 
     private func addEffect(_ kind: BoardEffect.Kind, at position: BoardPosition) {

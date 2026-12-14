@@ -113,7 +113,7 @@ struct BoardView: View {
             lifted: lifted,
             tilt: dragState?.tilt ?? 0,
             isMergeTarget: isMergeTarget(piece.position, hovered: hovered),
-            isSelected: idle && store.selected == piece.position,
+            breathes: idle && store.selected == piece.position && store.selectedMergePieceID != piece.id,
             isHint: isHint
         )
         .frame(width: side, height: side)
@@ -124,6 +124,7 @@ struct BoardView: View {
         .animation(pieceAnimation(lifted: lifted, at: piece.position), value: target)
         .allowsHitTesting(false)
         .zIndex(lifted ? 3 : 1)
+        .transition(.identity)
     }
 
     // MARK: 드래그
