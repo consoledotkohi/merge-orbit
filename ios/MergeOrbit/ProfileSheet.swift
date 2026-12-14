@@ -67,6 +67,7 @@ struct ProfileSheet: View {
                 }
                 .padding(.bottom, 12)
             }
+            .id(tab)
             .scrollIndicators(tab == .settings ? .automatic : .hidden)
         }
         .foregroundStyle(ProfileColor.ink)
@@ -223,17 +224,17 @@ private struct Catalog: View {
         .frame(width: large ? 64 : nil, height: 62)
         .frame(maxWidth: large ? nil : .infinity)
         .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(alignment: .topLeading) {
-            Text("Lv\(item.level)")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
-                .padding(.horizontal, 4).padding(.vertical, 2)
-                .background(ProfileColor.cream, in: Capsule())
-                .padding(2)
-        }
+        let levelChip = Text("Lv\(item.level)")
+            .font(.system(size: 12, weight: .heavy, design: .rounded))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(ProfileColor.lavender, in: Capsule())
         return Group {
             if large {
                 HStack(alignment: .top, spacing: 10) {
-                    art
+                    VStack(spacing: 4) {
+                        levelChip
+                        art
+                    }
                     VStack(alignment: .leading, spacing: 3) {
                         if discovered { Text(item.name).font(.headline.bold()) }
                         Text(discovered ? "발견함" : "미발견").font(.subheadline.bold())
@@ -244,6 +245,7 @@ private struct Catalog: View {
                 }
             } else {
                 VStack(spacing: 4) {
+                    levelChip
                     art
                     Text(discovered ? item.name : "미발견")
                         .font(.caption.bold()).multilineTextAlignment(.center)
@@ -292,7 +294,7 @@ private struct GuestList: View {
             }
         }
         .onChange(of: selected) { old, new in
-            if let old, new == nil { focused = old.id }
+            focused = new == nil ? old?.id : nil
         }
     }
 
@@ -313,58 +315,73 @@ private struct GuestList: View {
         return (station.residencyUnlocked ? "입주 준비 완료" : "숙소를 고치면 입주", false)
     }
 
+    @ViewBuilder
     private func card(_ guest: Guest, met: Bool) -> some View {
-        let station = store.game.station
-        let hearts = station.affinity.hearts(guest.species)
-        let chip = status(guest)
-        let face = Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 52, height: 52)
-            .brightness(met ? 0 : -1).opacity(met ? 1 : 0.4)
-        return Button { if met { selected = guest } } label: {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    face
-                    info(guest, met: met, hearts: hearts, chip: chip)
-                    Spacer(minLength: 0)
-                    if met { storyButton }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 10) { face; info(guest, met: met, hearts: hearts, chip: chip) }
-                    if met { storyButton }
-                }
+        if met {
+            let hearts = store.game.station.affinity.hearts(guest.species)
+            let chip = status(guest)
+            Button {
+                selected = guest
+            } label: {
+                cardLabel(guest, story: (hearts, chip.text, chip.resident))
             }
-            .padding(8)
-            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-            .background(met ? ProfileColor.cream : ProfileColor.tile, in: RoundedRectangle(cornerRadius: 14))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(guest.name), 하트 \(Affinity.maxHearts)개 중 \(hearts)개")
+            .accessibilityValue("\(chip.text), 열린 사연 \(hearts)개")
+            .accessibilityHint("사연 보기")
+            .accessibilityFocused($focused, equals: guest.id)
+        } else {
+            cardLabel(guest, story: nil)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("아직 못 만난 손님")
+                .accessibilityValue("챕터 \(guest.chapter) 마을에서 만나요")
         }
-        .buttonStyle(.plain)
-        .disabled(!met)
-        .accessibilityElement(children: .ignore)
-        .accessibilityFocused($focused, equals: guest.id)
-        .accessibilityLabel(met ? "\(guest.name), 하트 \(Affinity.maxHearts)개 중 \(hearts)개" : "아직 못 만난 손님")
-        .accessibilityValue(met ? "\(chip.text), 열린 사연 \(hearts)개" : "챕터 \(guest.chapter) 마을에서 만나요")
-        .accessibilityHint(met ? "사연 보기" : "")
     }
 
-    private func info(_ guest: Guest, met: Bool, hearts: Int, chip: (text: String, resident: Bool)) -> some View {
+    private func cardLabel(_ guest: Guest, story: (hearts: Int, status: String, resident: Bool)?) -> some View {
+        let face = Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 52, height: 52)
+            .brightness(story == nil ? -1 : 0).opacity(story == nil ? 0.4 : 1)
+            .accessibilityHidden(true)
+        let details = info(guest, story: story)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                face
+                details
+                Spacer(minLength: 0)
+                if story != nil { storyBadge }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) { face; details }
+                if story != nil { storyBadge }
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+        .background(story == nil ? ProfileColor.tile : ProfileColor.cream, in: RoundedRectangle(cornerRadius: 14))
+        .contentShape(Rectangle())
+    }
+
+    private func info(_ guest: Guest, story: (hearts: Int, status: String, resident: Bool)?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(met ? guest.name : "???").font(.headline.bold())
-            if met {
-                Hearts(stage: hearts, size: 13)
-                Text(chip.text).font(.caption.bold())
+            if let story {
+                Text(guest.name).font(.headline.bold())
+                Hearts(stage: story.hearts, size: 13).accessibilityHidden(true)
+                Text(story.status).font(.caption.bold())
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(chip.resident ? ProfileColor.mint : ProfileColor.tile, in: Capsule())
+                    .background(story.resident ? ProfileColor.mint : ProfileColor.tile, in: Capsule())
             } else {
+                Text("아직 못 만난 손님").font(.headline.bold())
                 Text("챕터 \(guest.chapter) 마을에서 만나요").font(.caption)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var storyButton: some View {
+    private var storyBadge: some View {
         Text("사연 보기").font(.subheadline.bold())
             .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
             .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityHidden(true)
     }
 }
 
@@ -414,6 +431,7 @@ private struct GuestStorySheet: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: open ? "heart.fill" : "lock.fill")
                         .foregroundStyle(open ? ProfileColor.pink : ProfileColor.ink).frame(width: 18)
+                        .accessibilityHidden(true)
                     Text(open ? line : "하트 \(index + 1)개가 되면 열려요")
                         .font(.subheadline.weight(open ? .semibold : .regular))
                         .fixedSize(horizontal: false, vertical: true)
@@ -528,6 +546,10 @@ private struct SettingsPanel: View {
     @AppStorage(Settings.effectsKey) private var effects = 0.85
     @AppStorage(Settings.hapticsKey) private var haptics = true
     @AppStorage(Settings.notificationsKey) private var notifications = true
+    private let volumeAccent = Color(red: 186 / 255, green: 75 / 255, blue: 139 / 255)
+    private let volumeTrack = Color(red: 140 / 255, green: 115 / 255, blue: 161 / 255)
+    private let toggleAccent = Color(red: 56 / 255, green: 131 / 255, blue: 105 / 255)
+    private let captionInk = Color(red: 110 / 255, green: 90 / 255, blue: 129 / 255)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -548,8 +570,9 @@ private struct SettingsPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 12)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 18))
+        .padding(.horizontal, 6)
     }
 
     private func volumeSlider(_ title: String, value: Binding<Double>) -> some View {
@@ -558,12 +581,20 @@ private struct SettingsPanel: View {
             : volume < 0.01 ? "1% 미만" : volume.formatted(.percent.precision(.fractionLength(0)))
         return VStack(alignment: .leading, spacing: 0) {
             Slider(value: value, in: 0...1)
-                .tint(ProfileColor.pink)
+                .tint(volumeAccent)
                 .frame(minHeight: 44)
+                .background {
+                    Capsule().fill(volumeTrack)
+                        .frame(height: 4)
+                        .padding(.horizontal, 2)
+                        .accessibilityHidden(true)
+                }
                 .contentShape(Rectangle())
                 .accessibilityLabel(title)
                 .accessibilityValue(readout)
-            Text(readout).font(.body.bold())
+            Text(readout)
+                .font(volume == 0 ? .caption.weight(.semibold) : .body.bold())
+                .foregroundStyle(volume == 0 ? captionInk : ProfileColor.ink)
                 .accessibilityHidden(true)
         }
         .frame(width: 156, alignment: .leading)
@@ -572,7 +603,8 @@ private struct SettingsPanel: View {
     private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
         Toggle(title, isOn: isOn)
             .labelsHidden()
-            .tint(ProfileColor.mint)
+            .tint(toggleAccent)
+            .environment(\.colorScheme, .dark)
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
     }
