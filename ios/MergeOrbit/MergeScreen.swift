@@ -39,8 +39,8 @@ struct MergeScreen: View {
 
     private func station(_ layout: StationLayout) -> some View {
         VStack(spacing: StationLayout.gap) {
-            TopBar(page: $page, store: store, width: layout.hudWidth)
-                .frame(width: layout.hudWidth, height: StationLayout.hudHeight)
+            TopBar(page: $page, store: store, width: layout.width)
+                .frame(width: layout.width, height: StationLayout.hudHeight)
             VStack(spacing: 0) {
                 if store.game.station.orders.isEmpty {
                     StationHeader(store: store)
@@ -78,7 +78,8 @@ struct MergeScreen: View {
             }
             BottomBar(page: $page, store: store, layout: layout,
                       isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
-                .frame(width: layout.controlsWidth, height: layout.controls)
+                .frame(width: layout.width, height: layout.controls)
+                .padding(.top, StationLayout.infoGap - StationLayout.gap)
         }
         .overlay {
             ForEach(receipts) { receipt in
@@ -219,18 +220,16 @@ struct MergeScreen: View {
     }
 }
 
-// The order rail has its own width. The board fits the remaining height
-// independently, and the station is centered as a single block in the safe area.
+// All station sections share side margins. Only the board takes the remaining height.
 private struct StationLayout {
     static let gap: CGFloat = 4
     static let hudHeight: CGFloat = 44
     static let gaugeHeight: CGFloat = 8
-    static let controlsGap: CGFloat = 4
+    static let controlsGap: CGFloat = 8
+    static let infoGap: CGFloat = 8
 
     let compact: Bool
     let width: CGFloat
-    let hudWidth: CGFloat
-    let controlsWidth: CGFloat
     let boardHeight: CGFloat
     let orderHeight: CGFloat
     let infoHeight: CGFloat
@@ -241,14 +240,12 @@ private struct StationLayout {
     @MainActor init(size: CGSize, fullHeight: CGFloat, largeText: Bool) {
         let compact = fullHeight < 740
         self.compact = compact
-        width = min(480, size.width * 0.97)
-        hudWidth = min(480, max(0, size.width - 24))
-        controlsWidth = min(440, size.width * 0.91)
+        width = min(480, max(0, size.width - 22))
         orderHeight = compact ? OrderStrip.compactHeight : OrderStrip.preferredHeight
         infoHeight = compact ? (largeText ? 58 : 54) : (largeText ? 75 : 70)
         buttonsHeight = compact ? (largeText ? 70 : 68) : (largeText ? 90 : 87)
         let available = size.height - Self.hudHeight - orderHeight - Self.gaugeHeight
-            - infoHeight - buttonsHeight - Self.controlsGap - Self.gap * 3 - (compact ? 14 : 4)
+            - infoHeight - buttonsHeight - Self.controlsGap - Self.infoGap - Self.gap * 2 - (compact ? 14 : 4)
         boardHeight = min(width * 1.21, max(0, available))
     }
 }
@@ -464,11 +461,12 @@ private struct BottomBar: View {
 
     var body: some View {
         VStack(spacing: StationLayout.controlsGap) {
-            info.frame(width: layout.controlsWidth * 0.86, height: layout.infoHeight)
-            HStack(spacing: 6) {
-                storage
-                tidy
-                village
+            info.frame(width: layout.width, height: layout.infoHeight)
+            HStack(spacing: OrderStrip.columnGap) {
+                let columnWidth = (layout.width - 2 * OrderStrip.columnGap) / 3
+                storage.frame(width: columnWidth)
+                tidy.frame(width: columnWidth)
+                village.frame(width: columnWidth)
             }
             .frame(height: layout.buttonsHeight)
         }
@@ -508,7 +506,7 @@ private struct BottomBar: View {
     }
 
     private var info: some View {
-        InfoBar(store: store, compact: layout.compact) {
+        InfoBar(store: store, compact: layout.compact, actionWidth: layout.width * 0.24) {
             if let selected = store.selected, case .item(let item) = store.game.board[selected] {
                 recipeItem = RecipeItem(item: item)
             } else {
@@ -520,8 +518,10 @@ private struct BottomBar: View {
 
 private struct InfoBar: View {
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.displayScale) private var displayScale
     let store: GameStore
     let compact: Bool
+    let actionWidth: CGFloat
     let openInfo: () -> Void
     @State private var pending: SkipOffer?
 
@@ -547,10 +547,6 @@ private struct InfoBar: View {
 
     private var isBeforeFirstDelivery: Bool {
         store.game.chapter == 1 && store.game.station.deliveries == 0
-    }
-
-    private var firstOrderIsReady: Bool {
-        isBeforeFirstDelivery && store.game.station.orders.contains { $0.isReady(on: store.game.board) }
     }
 
     private var hint: String {
@@ -628,82 +624,92 @@ private struct InfoBar: View {
 
     private var content: some View {
         let selection = store.selected.map { store.game.board[$0] }
-        let large = textSize.isAccessibilitySize
-        return HStack(spacing: 4) {
-            if case .item(let item) = selection {
-                recipePreview(item)
-            } else {
-                infoText(selection, large: large)
-            }
-            Spacer(minLength: 0)
-            VStack(spacing: 1) {
-                Image(decorative: offer == nil ? "clay-info" : "clay-timer")
-                    .resizable().scaledToFit()
-                    .frame(width: compact ? 26 : 33, height: compact ? 26 : 33)
-                if offer == nil {
-                    Text("정보").font(.caption.bold()).lineLimit(1)
+        return HStack(spacing: 0) {
+            Group {
+                switch selection {
+                case .item(let item):
+                    recipePreview(item)
+                case .generator(let generator):
+                    infoText("\(generator.name) · Lv\(generator.level)", selection: selection)
+                case .special(let source):
+                    infoText(source.name, selection: selection)
+                default:
+                    Text(hint)
+                        .font(.subheadline.weight(.heavy))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.center)
                 }
             }
-            .frame(minWidth: compact ? 25 : 36)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            Rectangle()
+                .fill(ToyPlanetSurface.edge.opacity(0.44))
+                .frame(width: 1 / max(1, displayScale))
+                .padding(.vertical, 9)
+                .accessibilityHidden(true)
+            VStack(spacing: 1) {
+                Image(decorative: offer != nil ? "clay-timer" : opensEnergy ? "toy-planet-hud-bolt" : "clay-info")
+                    .resizable().scaledToFit()
+                    .frame(width: compact ? 25 : 34, height: compact ? 25 : 34)
+                Text(offer != nil ? "대기" : opensEnergy ? "에너지" : "정보")
+                    .font(.system(.caption, design: .rounded, weight: .black))
+                    .lineLimit(1)
+            }
+            .frame(width: actionWidth)
             .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary(selection))
         .accessibilityHint(offer != nil ? "대기 건너뛰기" : opensEnergy ? "에너지 충전 열기" : "정보 열기")
         .foregroundStyle(ToyPlanetSurface.ink)
-        .padding(.horizontal, compact ? 6 : 12)
-        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
         .background {
-            RoundedRectangle(cornerRadius: 19)
-                .fill(ToyPlanetSurface.cream)
-                .shadow(color: ToyPlanetSurface.ink.opacity(0.15), radius: 4, y: 3)
+            InfoCardFace()
+                .fill(.linearGradient(colors: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)],
+                                      startPoint: .top, endPoint: .bottom))
+                .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 3, y: 3)
                 .allowsHitTesting(false)
         }
         .contentShape(Rectangle())
     }
 
     private func recipePreview(_ item: Item) -> some View {
-        let side: CGFloat = compact ? 46 : 58
-        return HStack(spacing: 6) {
-            ItemArt(name: item.assetName).frame(width: side, height: side)
+        let side: CGFloat = compact ? 48 : 61
+        return HStack(spacing: 5) {
+            ItemArt(name: item.assetName)
+                .frame(width: side, height: side)
+                .frame(maxWidth: .infinity)
             if let next = item.merged {
                 Image(systemName: "arrow.right")
-                    .font(.system(size: compact ? 16 : 20, weight: .heavy))
-                    .foregroundStyle(ToyPlanetSurface.edge)
-                ItemArt(name: next.assetName).frame(width: side, height: side)
+                    .font(.system(size: compact ? 20 : 25, weight: .black))
+                    .foregroundStyle(Color(red: 0.67, green: 0.37, blue: 0.74))
+                ItemArt(name: next.assetName)
+                    .frame(width: side, height: side)
+                    .frame(maxWidth: .infinity)
             } else {
-                Text("최고 단계").font(.caption.bold()).lineLimit(2)
+                Text("최고 단계")
+                    .font(.caption.bold())
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
             }
         }
-        .frame(maxWidth: .infinity)
     }
 
-    private func infoText(_ selection: Cell?, large: Bool) -> some View {
-        let lineLimit = switch selection {
-        case .item, .generator, .special: large ? 2 : 1
-        default: 1
-        }
-        return VStack(alignment: .leading, spacing: 1) {
-            title(selection)
+    private func infoText(_ title: String, selection: Cell?) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
                 .font(.system(.subheadline, design: .rounded, weight: .heavy))
-                .lineLimit(lineLimit)
+                .lineLimit(2)
                 .minimumScaleFactor(0.75)
-            if offer != nil || (firstOrderIsReady && selection == nil) || (selection != nil && !large) {
+            if offer != nil || !textSize.isAccessibilitySize {
                 detail(selection)
                     .font(.system(.caption, design: .rounded, weight: .semibold))
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
             }
         }
-    }
-
-    private func title(_ cell: Cell?) -> Text {
-        switch cell {
-        case .item(let item): return Text("\(item.name) · Lv\(item.level)")
-        case .generator(let generator): return Text("\(generator.name) · Lv\(generator.level)")
-        case .special(let source): return Text(source.name)
-        default: return Text("보드 정리")
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func accessibilitySummary(_ cell: Cell?) -> String {
@@ -711,15 +717,13 @@ private struct InfoBar: View {
         case .item(let item): "\(item.name) \(item.level)단계. \(item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")"
         case .generator(let generator): "\(generator.name) \(generator.level)단계. \(hint)"
         case .special(let source): "\(source.name). 남은 \(source.remaining(at: store.now))회"
-        default: "보드 정리. \(hint)"
+        default: hint
         }
     }
 
     @ViewBuilder
     private func detail(_ cell: Cell?) -> some View {
         switch cell {
-        case .item(let item):
-            Text(firstOrderIsReady ? Self.firstOrderHint : (item.merged.map { "합치면 → \($0.name)" } ?? "최고 단계예요!"))
         case .generator:
             Text(hint)
         case .special(let source):
@@ -743,6 +747,20 @@ private struct InfoBar: View {
             }
         default: EmptyView()
         }
+    }
+}
+
+private struct InfoCardFace: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = RoundedRectangle(cornerRadius: 19).path(in: rect)
+        let x = rect.minX + rect.width * 0.38
+        path.move(to: CGPoint(x: x - 7, y: rect.minY + 1))
+        path.addQuadCurve(to: CGPoint(x: x, y: rect.minY - 5),
+                          control: CGPoint(x: x - 2, y: rect.minY - 5))
+        path.addQuadCurve(to: CGPoint(x: x + 7, y: rect.minY + 1),
+                          control: CGPoint(x: x + 2, y: rect.minY - 5))
+        path.closeSubpath()
+        return path
     }
 }
 
