@@ -46,14 +46,14 @@ private struct CapacityPlay {
 
     mutating func earnCost(of site: Building) throws {
         let cost = try #require(site.cost)
-        for _ in 0..<cost where game.station.cores < cost {
+        for _ in 0..<cost where game.station.credits < cost {
             let order = try #require(game.station.orders.first)
             for item in order.items { _ = try make(item) }
             let delivery = game.deliver(orderID: order.id, now: now, using: &rng)
             try #require(delivery != nil)
             game.placePendingSpecials()
         }
-        try #require(game.station.cores >= cost)
+        try #require(game.station.credits >= cost)
     }
 
     mutating func buildStage(_ id: Int) throws {
@@ -164,7 +164,7 @@ struct BoardCapacityRegressionTests {
         let before = play.game
         try #require(!before.board.generatorChains.contains(.cometTank))
         #expect(play.game.build(quote, now: play.now) == false)
-        #expect(play.game.station.cores == before.station.cores)
+        #expect(play.game.station.credits == before.station.credits)
         #expect(play.game.pendingSpecials == before.pendingSpecials)
         try play.reload()
         #expect(play.game.station == before.station)
@@ -184,13 +184,13 @@ struct BoardCapacityRegressionTests {
         }
         try #require(play.game.board.emptyCount == 1)
         try #require(play.game.board[capsule] == .empty)
-        let balance = play.game.station.cores
+        let balance = play.game.station.credits
         var expected = play.game.board
         expected[capsule] = .generator(Generator(chain: .cometTank))
         #expect(play.game.build(quote, now: play.now) == true)
         try play.reload()
         #expect(play.game.build(quote, now: play.now) == false)
-        #expect(play.game.station.cores == balance - cost)
+        #expect(play.game.station.credits == balance - cost)
         #expect(play.game.buildings.first { $0.id == quote.id }?.isComplete == true)
         #expect(play.game.board == expected)
         #expect(play.game.storage == before.storage)
@@ -251,7 +251,6 @@ struct BoardCapacityRegressionTests {
         #expect(play.game.board == full.board)
         #expect(play.game.storage == full.storage)
         #expect(play.game.station.credits == full.station.credits)
-        #expect(play.game.station.cores == full.station.cores)
         #expect(play.game.station.darkMatter == full.station.darkMatter)
         let replacement = try #require(play.game.station.orders.first)
         try #require(replacement.id != easy.id)
@@ -269,7 +268,6 @@ struct BoardCapacityRegressionTests {
         #expect(play.game.station.deliveries == full.station.deliveries + 1)
         let value = 1 << (lastLevel - 1)
         #expect(play.game.station.credits == full.station.credits + 3 * value)
-        #expect(play.game.station.cores == full.station.cores + 1)
         #expect(play.game.station.experience == full.station.experience + value)
         #expect(play.game.station.darkMatter == full.station.darkMatter)
         try #require(play.game.board.emptyCount == 1)

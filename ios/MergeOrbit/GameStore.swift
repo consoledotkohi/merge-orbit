@@ -125,11 +125,9 @@ final class GameStore {
             game = saved.game
             pendingStoryScene = saved.pendingStoryScene
             cutscene = pendingStoryScene?.cutscene
-            if game.startSeasonIfNeeded(now: now) {
-                // 다음 콜드 실행에서도 첫 이행 시각을 읽도록 즉시 저장한다.
-                writeSave()
-            }
             game.resume(now: now)
+            // 금화 이행 표식과 환산 잔액을 같은 스냅샷에 기록한다.
+            writeSave()
         } else {
             game = .newGame(now: now)
             // 튜토리얼 0단계: 첫 실행에만 할머니 편지와 도착 장면
@@ -345,7 +343,7 @@ final class GameStore {
             save()
             return true
         case .notEnough:
-            showToast(price.currency == .credits ? "스타 크레딧이 부족해요" : "다크 매터가 부족해요")
+            showToast(price.currency == .credits ? "금화가 부족해요" : "다크 매터가 부족해요")
         case .alreadyOwned, .notForSale, .priceChanged:
             break
         }
@@ -386,7 +384,7 @@ final class GameStore {
         let residentsBefore = game.station.residents
         guard game.build(building, now: .now) else {
             if game.board.emptyCount == 0 && game.buildings.contains(building) && building.isUnlocked,
-               let cost = building.cost, game.station.cores >= cost {
+               let cost = building.cost, game.station.credits >= cost {
                 showToast("생성기를 놓을 빈칸이 필요해요")
             }
             return false
@@ -560,8 +558,7 @@ final class GameStore {
             if !before.contains(item) { showDiscovery(item) }
         case .reward(let reward):
             switch reward {
-            case .credits(let amount): showToast("스타 크레딧 +\(amount)")
-            case .cores(let amount): showToast("에너지 코어 +\(amount)")
+            case .credits(let amount): showToast("금화 +\(amount)")
             case .darkMatter(let amount): showToast("다크 매터 +\(amount)")
             case .energy(let amount):
                 energyBumpToken += 1

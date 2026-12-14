@@ -129,8 +129,8 @@ struct OrderStrip: View {
                     .font(stuck ? .title2.bold().monospacedDigit() : .body.monospacedDigit())
                     .accessibilityLabel("무료 교체까지 \(left)초")
                 if !stuck {
-                    Text("보유 스타 크레딧 \(store.game.station.credits)").font(.subheadline)
-                    Button("스타 크레딧 \(paid)으로 바로 교체") {
+                    Text("보유 금화 \(store.game.station.credits)").font(.subheadline)
+                    Button("금화 \(paid)개로 바로 교체") {
                         if store.replaceOrder(id: order.id, maxCost: paid) { replacement = nil }
                     }
                     .buttonStyle(.borderedProminent)
@@ -319,11 +319,7 @@ struct OrderStrip: View {
                 Image("topbar-credit").resizable().frame(width: 15, height: 15).clipShape(Circle())
                     .accessibilityHidden(true)
                 Text(String(reward.credits))
-                    .accessibilityLabel("스타 크레딧 \(reward.credits)")
-                Image(systemName: "hexagon.fill").foregroundStyle(Theme.selection)
-                    .accessibilityHidden(true)
-                Text(String(reward.cores))
-                    .accessibilityLabel("에너지 코어 \(reward.cores)")
+                    .accessibilityLabel("금화 \(reward.credits)")
                 if reward.darkMatter > 0 {
                     Image("topbar-darkmatter").resizable().frame(width: 14, height: 14).clipShape(Circle())
                         .accessibilityHidden(true)
@@ -679,8 +675,7 @@ struct RewardFlight: View {
             if arrived {
                 VStack {
                     if result.leveledUp { Text("레벨업!") }
-                    Text("+\(result.credits) 스타 크레딧")
-                    Text("+\(result.cores) 에너지 코어")
+                    Text("+\(result.credits) 금화")
                     if result.darkMatter > 0 { Text("+\(result.darkMatter) 다크 매터") }
                 }
                 .font(.caption.bold()).foregroundStyle(Theme.credit)

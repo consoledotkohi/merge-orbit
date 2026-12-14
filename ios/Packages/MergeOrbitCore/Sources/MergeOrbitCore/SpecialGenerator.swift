@@ -85,7 +85,7 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
 }
 
 public enum CapsuleReward: Equatable, Sendable {
-    case credits(Int), energy(Int), cores(Int), darkMatter(Int)
+    case credits(Int), energy(Int), darkMatter(Int)
 }
 
 public enum SpecialResult: Equatable, Sendable {

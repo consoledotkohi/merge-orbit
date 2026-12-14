@@ -15,11 +15,11 @@ private func finish(_ id: Int, in game: inout MergeGame, leavingLastStage: Bool 
 private func marketGame(board: Board = .chapterOneStart(), credits: Int = 20_000,
                         leavingLastStage: Bool = false) throws -> MergeGame {
     var game = try funded(MergeGame(board: board, energy: Energy(now: now)),
-                          credits: credits, cores: 10_000, dark: 99, chapter: 2)
+                          credits: 10_000, dark: 99, chapter: 2)
     try finish(21, in: &game)
     try finish(23, in: &game)
     try finish(Building.penguinMarket, in: &game, leavingLastStage: leavingLastStage)
-    return game
+    return try funded(game, credits: credits, dark: game.station.darkMatter, chapter: game.chapter)
 }
 
 private func rejected(_ game: inout MergeGame, _ quote: GeneratorPurchaseQuote,
@@ -60,6 +60,8 @@ struct GeneratorPurchaseTests {
             let sourceLevel = level + 1
             if sourceLevel == 4 {
                 #expect(game.generatorPurchaseQuote(for: .miner) == .failure(.observatoryLocked))
+                let purchaseBudget = game.station.credits
+                game = try funded(game, credits: 30_000, dark: game.station.darkMatter, chapter: game.chapter)
                 while game.chapter < 5 {
                     for site in game.buildings { try finish(site.id, in: &game) }
                 }
@@ -68,6 +70,7 @@ struct GeneratorPurchaseTests {
                 try finish(Building.stormObservatory, in: &game, leavingLastStage: true)
                 #expect(game.generatorPurchaseQuote(for: .miner) == .failure(.observatoryLocked))
                 try finish(Building.stormObservatory, in: &game)
+                game = try funded(game, credits: purchaseBudget, dark: game.station.darkMatter, chapter: game.chapter)
             }
             let quote = try game.generatorPurchaseQuote(for: .miner).get()
             #expect(quote.generator == Generator(chain: .miner, level: sourceLevel))

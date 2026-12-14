@@ -19,7 +19,7 @@ private func reload(_ game: MergeGame) throws -> MergeGame {
 
 private func unfinishedLensWorkshop(on board: Board = Board()) throws -> MergeGame {
     var game = try funded(MergeGame(board: board, energy: Energy(now: now)),
-                          cores: 1_000, dark: 77, chapter: 7)
+                          credits: 12_000, dark: 77, chapter: 7)
     for _ in 0..<3 {
         let quote = try #require(game.buildings.first { $0.id == Building.lensWorkshop })
         let built = game.build(quote, now: now)
@@ -35,11 +35,11 @@ struct SpecialGeneratorTests {
         let workshop = try #require(game.buildings.first { $0.id == Building.lensWorkshop })
         #expect(workshop.stage == 3)
         #expect(game.pendingSpecials.isEmpty)
-        let balance = game.station.cores
+        let balance = game.station.credits
         let built = game.build(workshop, now: now)
         try #require(built)
         #expect(game.buildings.first { $0.id == Building.lensWorkshop }?.isComplete == true)
-        #expect(game.station.cores == balance - (workshop.cost ?? 0))
+        #expect(game.station.credits == balance - (workshop.cost ?? 0))
         let expected = SpecialGenerator(kind: .starlightLens, level: 1)
         let retried = game.build(workshop, now: now)
         #expect(!retried)
@@ -173,7 +173,7 @@ struct SpecialGeneratorTests {
 
     @Test func legacyWarehouseGetsExactlyOneCrate() throws {
         let old = MergeGame.newGame(now: now)
-        var game = try funded(old, cores: 50)
+        var game = try funded(old, credits: 600)
         for _ in 0..<2 {
             let warehouse = try #require(game.buildings.first { $0.id == 13 })
             #expect(game.build(warehouse, now: now) == true)
@@ -201,7 +201,7 @@ struct SpecialGeneratorTests {
     @Test func fullBoardKeepsWarehouseRewardUntilSpaceOpens() throws {
         var board = Board()
         for pos in BoardLayout.allPositions { board[pos] = .item(Item(chain: .miner, level: 1)) }
-        var game = try funded(MergeGame(board: board, energy: Energy(now: now)), cores: 50)
+        var game = try funded(MergeGame(board: board, energy: Energy(now: now)), credits: 600)
         for _ in 0..<2 {
             let warehouse = try #require(game.buildings.first { $0.id == 13 })
             #expect(game.build(warehouse, now: now) == true)
@@ -259,9 +259,16 @@ struct SpecialGeneratorTests {
         #expect(nearCapacity.openSpecial(at: origin, now: time, using: &capacityRng) == .reward(.credits(10)))
         #expect(nearCapacity.station.credits == 10)
         #expect(nearCapacity.energy.current == Energy.capacity)
-        rng = FixedRandom(value: UInt64.max / 5 * 4)
-        #expect(game.openSpecial(at: origin, now: time, using: &rng) == .reward(.cores(1)))
-        #expect(game.station.cores == 1)
+    }
+
+    @Test(arguments: [1, 2, 3])
+    func formerCoreCapsuleBranchGrantsGold(level: Int) {
+        var game = gameWith(.capsule, level: level)
+        var rng = FixedRandom(value: UInt64.max / 5 * 4)
+        #expect(game.openSpecial(at: origin, now: now, using: &rng) == .reward(.credits(12 * level)))
+        #expect(game.station.credits == 12 * level)
+        #expect(game.station.darkMatter == 0)
+        #expect(game.energy.current == 0)
     }
 
     @Test func mergeRetainsCooldownAndSortingKeepsPosition() {

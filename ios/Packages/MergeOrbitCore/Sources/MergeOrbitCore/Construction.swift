@@ -1,5 +1,7 @@
 import Foundation
 
+let legacyCoreGoldRate = 12
+
 public struct StoragePrice: Hashable, Sendable {
     public enum Currency: Sendable { case credits, darkMatter }
     public let currency: Currency
@@ -24,6 +26,7 @@ public struct Building: Identifiable, Equatable, Sendable {
     public var isComplete: Bool { stage == maxStage }
 
     // ID는 챕터 번호 × 10 + 챕터 내 순서(1부터). 세이브에 표시명 대신 ID를 기록한다.
+    static let dockingGate = 11
     static let lounge = 14
     static let controlRoom = 15
     static let boilerRoom = 24
@@ -103,8 +106,9 @@ struct Construction: Codable, Equatable, Sendable {
             let last = index == plan.sites.count - 1
             let unlocked = complete || (last ? unfinished == 0 : unfinished < 3)
             if !complete { unfinished += 1 }
+            let cost = id == Building.dockingGate && stage == 0 ? 18 : nextCost * legacyCoreGoldRate
             return Building(id: id, name: site.0, stage: stage, maxStage: site.1,
-                            isUnlocked: unlocked, cost: complete ? nil : nextCost)
+                            isUnlocked: unlocked, cost: complete ? nil : cost)
         }
     }
 

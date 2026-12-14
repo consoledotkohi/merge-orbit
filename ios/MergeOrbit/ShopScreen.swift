@@ -76,7 +76,7 @@ struct ShopScreen: View {
                     Text("창고 칸 확장").font(.system(size: 16, weight: .heavy, design: .rounded))
                     Text("\(store.game.storageCapacity)칸 → \(min(store.game.storageCapacity + 1, MergeGame.maximumStorageCapacity))칸")
                         .font(.subheadline.bold())
-                    Text("5~8칸 스타 크레딧 · 9~10칸 다크 매터 100").font(.caption2).foregroundStyle(Palette.cardEdge)
+                    Text("5~8칸 금화 · 9~10칸 다크 매터 100").font(.caption2).foregroundStyle(Palette.cardEdge)
                     StorageExpansion(store: store)
                 }
                 Spacer(minLength: 0)
@@ -404,7 +404,7 @@ private struct CosmeticPreview: View {
 extension SeasonReward {
     var title: String {
         switch self {
-        case .credits(let amount): "스타 크레딧 \(amount.formatted())"
+        case .credits(let amount): "금화 \(amount.formatted())"
         case .energy(let amount): "에너지 \(amount)"
         case .capsule(let level): SpecialGenerator(kind: .capsule, level: level).name
         case .darkMatter(let amount): "다크 매터 \(amount)개"

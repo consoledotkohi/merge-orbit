@@ -470,7 +470,7 @@ extension MergeGame {
         return buildings
     }
 
-    /// 이전 단계의 요청을 재전송해도 코어가 두 번 빠지지 않도록 현재 견적과 비교한다.
+    /// 이전 단계의 요청을 재전송해도 금화가 두 번 빠지지 않도록 현재 견적과 비교한다.
     public mutating func build(_ building: Building, now: Date) -> Bool {
         guard buildings.contains(building) else { return false }
         var placement: (BoardPosition, Generator)?
@@ -611,9 +611,9 @@ extension MergeGame {
             } else {
                 switch Int.random(in: 0..<100, using: &rng) {
                 case 0..<50: reward = .credits(10 * source.level)
-                // 에너지 +5는 999까지만 쌓고 초과분은 버린다. 이미 999면 크레딧으로 바꾼다
+                // 에너지 +5는 999까지만 쌓고 초과분은 버린다. 이미 999면 금화로 바꾼다
                 case 50..<75: reward = energy.isAtCapacity ? .credits(10 * source.level) : .energy(min(5, Energy.capacity - energy.current))
-                case 75..<98: reward = .cores(source.level)
+                case 75..<98: reward = .credits(legacyCoreGoldRate * source.level)
                 default: reward = .darkMatter(1)
                 }
             }

@@ -46,7 +46,7 @@ public struct Affinity: Codable, Equatable, Sendable {
     /** 하트가 하나씩 차는 누적 납품 수 (기획 확정) */
     public static let thresholds = [3, 8, 15, 25, 40]
     public static var maxHearts: Int { thresholds.count }
-    /** 입주한 종족 주문의 스타 크레딧 보너스 (+10%) */
+    /** 입주한 종족 주문의 금화 보너스 (+10%) */
     public static let residentBonusPercent = 10
 
     private var points: [String: Int] = [:]

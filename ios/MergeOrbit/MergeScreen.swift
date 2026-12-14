@@ -275,7 +275,7 @@ private struct TopBar: View {
 
             Chip(narrow: narrow, icon: "topbar-credit", tint: Theme.credit, value: store.game.station.credits)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("스타 크레딧 \(store.game.station.credits)")
+                .accessibilityLabel("금화 \(store.game.station.credits)")
             Button { page = .matter } label: {
                 Chip(narrow: narrow, icon: "topbar-darkmatter", tint: Theme.darkMatter, value: store.game.station.darkMatter)
             }
@@ -428,7 +428,7 @@ private struct BottomBar: View {
             }
 
             let available = store.game.buildings.filter {
-                $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.cores } ?? false)
+                $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.credits } ?? false)
             }.count
             Button { page = .village } label: {
                 BottomBarArt("btn-village", nominalHeight: size, artworkWidth: artworkWidth, stretchRow: 176).accessibilityLabel("마을")
@@ -546,7 +546,7 @@ private struct InfoBar: View {
     }
 
     private static let energyHint = "에너지 칸을 눌러 봐!"
-    private static let firstOrderHint = "납품하면 수리용 코어를 받아요."
+    private static let firstOrderHint = "납품하면 수리에 쓸 금화를 받아요."
 
     private var isBeforeFirstDelivery: Bool {
         store.game.chapter == 1 && store.game.station.deliveries == 0
@@ -578,9 +578,9 @@ private struct InfoBar: View {
         }
         if game.chapter == 1, game.station.deliveries > 0,
            let gate = game.buildings.first(where: { $0.id == 11 && $0.stage == 0 }), let cost = gate.cost {
-            return game.station.cores >= cost
+            return game.station.credits >= cost
                 ? ("마을에서 도킹 게이트에 불을 켜요!", "게이트 켜기")
-                : ("코어를 더 모아 게이트에 불을 켜요!", "코어 더 모으기")
+                : ("금화를 더 모아 게이트에 불을 켜요!", "금화 더 모으기")
         }
         if let selected = store.selected, case .generator = game.board[selected] {
             let productionHint = "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
@@ -1089,7 +1089,7 @@ struct StorageExpansion: View {
             } label: {
                 HStack {
                     Image(credits ? "topbar-credit" : "topbar-darkmatter").resizable().clipShape(Circle()).frame(width: 24, height: 24)
-                    Text("한 칸 확장 · \(credits ? "스타 크레딧" : "다크 매터") \(price.amount)")
+                    Text("한 칸 확장 · \(credits ? "금화" : "다크 매터") \(price.amount)")
                     Text("보유 \(balance)").foregroundStyle(.secondary)
                 }
                 .font(.caption.bold()).frame(height: 44)

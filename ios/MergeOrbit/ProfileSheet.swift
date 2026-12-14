@@ -339,7 +339,7 @@ private struct GuestStorySheet: View {
 
     private func status(_ affinity: Affinity, hearts: Int) -> String {
         if station.isResident(guest.species) {
-            return "마을에 입주 · 주문 크레딧 +\(Affinity.residentBonusPercent)%"
+            return "마을에 입주 · 주문 금화 +\(Affinity.residentBonusPercent)%"
         }
         if let progress = affinity.progress(guest.species) {
             return "다음 하트까지 납품 \(progress.needed - progress.current)번"

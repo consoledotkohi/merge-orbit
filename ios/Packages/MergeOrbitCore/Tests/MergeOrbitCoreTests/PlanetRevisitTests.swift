@@ -5,7 +5,7 @@ import Testing
 struct PlanetRevisitTests {
     @Test func onlyCompletedEarlierPlanetsOpenAfterLightningRail() throws {
         let now = Date(timeIntervalSince1970: 1_780_000_000)
-        var game = try funded(MergeGame.newGame(now: now), credits: 1_234, cores: 10_000, dark: 44)
+        var game = try funded(MergeGame.newGame(now: now), credits: 121_234, dark: 44)
         while game.chapter < 5 {
             let building = try #require(game.buildings.first { !$0.isComplete })
             let built = game.build(building, now: now)
@@ -44,7 +44,7 @@ struct PlanetRevisitTests {
         #expect(resumed.pendingSpecials == game.pendingSpecials)
 
         // 챕터 번호만 앞서 있는 저장도 완료 이력이 없는 행성은 열지 않는다.
-        var incomplete = try funded(MergeGame.newGame(now: now), cores: 1_000, chapter: 5)
+        var incomplete = try funded(MergeGame.newGame(now: now), credits: 12_000, chapter: 5)
         for id in [51, Building.lightningRail] {
             for _ in 0..<3 {
                 let building = try #require(incomplete.buildings.first { $0.id == id })

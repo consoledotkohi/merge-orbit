@@ -69,13 +69,13 @@ struct VillageScreen: View {
                     if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                     if !isRevisiting {
                         HStack(spacing: 6) {
-                            CurrencyIcon(currency: .cores, size: 24).accessibilityHidden(true)
-                            Text(game.station.cores.formatted()).font(.subheadline.bold()).monospacedDigit()
+                            CurrencyIcon(currency: .credits, size: 24).accessibilityHidden(true)
+                            Text(game.station.credits.formatted()).font(.subheadline.bold()).monospacedDigit()
                         }
                         .padding(8)
                         .background(.black.opacity(0.5), in: Capsule())
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("에너지 코어 \(game.station.cores.formatted())")
+                        .accessibilityLabel("금화 \(game.station.credits.formatted())")
                         Button { showsShop = true } label: {
                             Image("btn-shop").resizable().frame(width: 40, height: 40)
                                 .frame(minWidth: 44, minHeight: 44)
@@ -188,7 +188,7 @@ struct VillageScreen: View {
                 Text(isRevisiting ? "복구 완료 건물" : "수리")
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 if !isRevisiting {
-                    Text("지금 고칠 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.cores }.count)")
+                    Text("지금 고칠 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.credits }.count)")
                         .font(.caption.bold()).foregroundStyle(.white.opacity(0.75))
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
@@ -224,12 +224,12 @@ struct VillageScreen: View {
     private func rank(_ building: Building) -> Int {
         if building.isComplete { return 3 }
         if !building.isUnlocked { return 2 }
-        return (building.cost ?? .max) <= store.game.station.cores ? 0 : 1
+        return (building.cost ?? .max) <= store.game.station.credits ? 0 : 1
     }
 
     private func row(_ building: Building, chapter: Int, isRevisiting: Bool) -> some View {
         let site = VillageSite.site(for: building.name)
-        let shortfall = building.cost.map { max(0, $0 - store.game.station.cores) }
+        let shortfall = building.cost.map { max(0, $0 - store.game.station.credits) }
         let affordable = shortfall == 0
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -267,11 +267,11 @@ struct VillageScreen: View {
                 } label: {
                     VStack(spacing: 2) {
                         HStack(spacing: 4) {
-                            CurrencyIcon(currency: .cores, size: 20).accessibilityHidden(true)
+                            CurrencyIcon(currency: .credits, size: 20).accessibilityHidden(true)
                             Text(cost.formatted()).monospacedDigit()
                         }
                         if !affordable {
-                            Text("\(shortfall.formatted()) 부족").font(.caption)
+                            Text("금화 \(shortfall.formatted()) 부족").font(.caption)
                         }
                     }
                     .font(.subheadline.bold())
@@ -291,7 +291,7 @@ struct VillageScreen: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!affordable)
-                .accessibilityLabel(affordable ? "짓기, 에너지 코어 \(cost)" : "짓기, 에너지 코어 \(cost), \(shortfall) 부족")
+                .accessibilityLabel(affordable ? "짓기, 금화 \(cost)" : "짓기, 금화 \(cost), 금화 \(shortfall) 부족")
             }
         }
         .padding(7)
@@ -383,7 +383,7 @@ private struct PenguinMarketSheet: View {
                 Button("구매", role: nil) { purchase(quote) }
                 Button("취소", role: .cancel) {}
             } message: { quote in
-                Text("\(quote.generator.name) Lv\(quote.generator.level) · 스타 크레딧 \(quote.price.amount.formatted())")
+                Text("\(quote.generator.name) Lv\(quote.generator.level) · 금화 \(quote.price.amount.formatted())")
             }
         }
     }
@@ -395,7 +395,7 @@ private struct PenguinMarketSheet: View {
             guard case .generator(let generator) = store.game.board[position], generator.chain == chain else { return nil }
             return generator.level
         }.max()
-        // 구매할 수 없는 행에도 기획 가격을 표시한다. 실제 구매에는 코어 견적만 사용한다.
+        // 구매할 수 없는 행에도 기획 가격을 표시한다. 실제 구매에는 현재 생성기 견적을 사용한다.
         let previewPrices = [1: 800, 2: 2_000, 3: 5_000, 4: 12_000]
         let price = quote?.price.amount ?? level.flatMap { previewPrices[$0] }
         return VStack(alignment: .leading, spacing: 10) {
@@ -430,7 +430,7 @@ private struct PenguinMarketSheet: View {
                 }
                 .buttonStyle(ChunkyButtonStyle(tone: quote == nil ? .grey : .green, height: 44))
                 .disabled(quote == nil)
-                .accessibilityLabel("\(chain.generatorName) 구매, 스타 크레딧 \(price.formatted())")
+                .accessibilityLabel("\(chain.generatorName) 구매, 금화 \(price.formatted())")
             }
         }
         .padding(12)
@@ -456,7 +456,7 @@ private struct PenguinMarketSheet: View {
         case .maximumLevel: "최고 레벨이에요"
         case .mergePartnerAlreadyOwned: "보드에 합칠 짝이 있어요"
         case .boardFull: "보드에 빈칸이 필요해요"
-        case .insufficientCredits: "스타 크레딧이 부족해요"
+        case .insufficientCredits: "금화가 부족해요"
         case .quoteChanged: "견적이 바뀌었어요. 가격을 다시 확인해요"
         }
     }
@@ -481,14 +481,14 @@ private struct VillageScene: View {
                 if let site = VillageSite.site(for: building.name) {
                     let spot = site.slot
                     let size = spot.size * scale
-                    let affordable = building.cost.map { $0 <= store.game.station.cores } ?? false
+                    let affordable = building.cost.map { $0 <= store.game.station.credits } ?? false
                     let canBuild = building.isUnlocked && affordable
                     let status = if building.isComplete {
                         "완성"
                     } else if !building.isUnlocked {
                         "잠김"
                     } else {
-                        canBuild ? "수리 가능" : "코어 부족"
+                        canBuild ? "수리 가능" : "금화 부족"
                     }
                     let ring = if building.isComplete || canBuild {
                         Theme.energy

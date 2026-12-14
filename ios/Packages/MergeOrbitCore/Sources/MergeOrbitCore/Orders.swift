@@ -2,7 +2,6 @@ import Foundation
 
 public struct OrderReward: Equatable, Sendable {
     public let credits: Int
-    public let cores: Int
     public let experience: Int
     public let darkMatter: Int
 }
@@ -89,7 +88,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     /** 주문 아이템 가치 합. 가치 = 2^(단계-1) */
     public var value: Int { items.reduce(0) { $0 + (1 << ($1.level - 1)) } }
 
-    /// resident: 손님 종족이 마을에 입주했으면 크레딧 +10%. 선호 보너스 +20%와 곱해서 적용한다.
+    /// resident: 손님 종족이 마을에 입주했으면 금화 +10%. 선호 보너스 +20%와 곱해서 적용한다.
     public func reward(at now: Date, resident: Bool = false) -> OrderReward {
         let value = value
         let factor = (isMixed || isExpress(at: now) ? 3 : 2) * (isDaily ? 2 : 1)
@@ -97,13 +96,11 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         let preference = hasPreferenceBonus ? 6 : 5
         let residency = resident ? 100 + Affinity.residentBonusPercent : 100
         return OrderReward(credits: credits * preference * residency / 500,
-                           cores: max(1, value / 5) * factor / 2,
                            experience: value * factor / 2,
                            darkMatter: isDaily ? 1 : 0)
     }
 
     public var credits: Int { reward(at: .now).credits }
-    public var cores: Int { reward(at: .now).cores }
     public var experience: Int { reward(at: .now).experience }
     public var darkMatter: Int { isDaily ? 1 : 0 }
     public static let paidReplacementCost = 50
@@ -124,7 +121,6 @@ public struct Delivery: Equatable, Sendable {
     public let darkMatter: Int
     /** 손님 라운지를 고친 뒤 납품하면 그 종족 호감도 변화 */
     public let affinity: AffinityChange?
-    public var cores: Int { reward.cores }
     public var leveledUp: Bool { newLevel != nil }
 }
 
@@ -166,7 +162,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return slots.map { orders[$0] }
     }
     public private(set) var credits = 0
-    public private(set) var cores = 0
+    private var goldBalanceMigrated = true
     public private(set) var darkMatter = 0
     public private(set) var experience = 0
     public private(set) var dailyCompleted = 0
@@ -208,6 +204,42 @@ public struct StationProgress: Codable, Equatable, Sendable {
         for slot in 0..<3 {
             issue(slot: slot, board: board, chapter: chapter, now: now)
         }
+    }
+
+    private enum LegacyCurrencyKey: String, CodingKey { case cores }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        orders = try values.decode([SupplyOrder].self, forKey: .orders)
+        credits = try values.decode(Int.self, forKey: .credits)
+        darkMatter = try values.decode(Int.self, forKey: .darkMatter)
+        experience = try values.decode(Int.self, forKey: .experience)
+        dailyCompleted = try values.decode(Int.self, forKey: .dailyCompleted)
+        nextReset = try values.decode(Date.self, forKey: .nextReset)
+        deliveries = try values.decode(Int.self, forKey: .deliveries)
+        nextID = try values.decode(Int.self, forKey: .nextID)
+        construction = try values.decodeIfPresent(Construction.self, forKey: .construction)
+        wardrobeState = try values.decodeIfPresent(Wardrobe.self, forKey: .wardrobeState)
+        guestAffinity = try values.decodeIfPresent(Affinity.self, forKey: .guestAffinity)
+        displaySlots = try values.decodeIfPresent([Int].self, forKey: .displaySlots)
+        paidEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .paidEnergyRefills)
+        adEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .adEnergyRefills)
+        supplyEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .supplyEnergyRefills)
+        claimedAdRewards = try values.decodeIfPresent([String].self, forKey: .claimedAdRewards)
+        resetSchedule = try values.decodeIfPresent(Int.self, forKey: .resetSchedule)
+        attainedLevel = try values.decodeIfPresent(Int.self, forKey: .attainedLevel)
+
+        if try values.decodeIfPresent(Bool.self, forKey: .goldBalanceMigrated) != true {
+            let legacy = try decoder.container(keyedBy: LegacyCurrencyKey.self)
+            let cores = try legacy.decodeIfPresent(Int.self, forKey: .cores) ?? 0
+            let (amount, overflow) = max(0, cores).multipliedReportingOverflow(by: legacyCoreGoldRate)
+            grantCredits(overflow ? .max : amount)
+        }
+    }
+
+    private mutating func grantCredits(_ amount: Int) {
+        let (balance, overflow) = credits.addingReportingOverflow(amount)
+        credits = overflow ? .max : balance
     }
 
     /** date보다 뒤에 오는 첫 기기 현지 05:00 */
@@ -418,8 +450,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
     }
 
     mutating func build(_ building: Building) -> Bool {
-        guard building.isUnlocked, let cost = building.cost, cores >= cost else { return false }
-        cores -= cost
+        guard building.isUnlocked, let cost = building.cost, spendCredits(cost) else { return false }
         var progress = projects
         progress.advance(building)
         construction = progress
@@ -514,8 +545,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let delivery = Delivery(positions: positions, order: order, reward: reward,
                                 newLevel: level == originalLevel ? nil : level,
                                 credits: earnedCredits, darkMatter: earnedMatter, affinity: change)
-        credits += earnedCredits
-        cores += reward.cores
+        grantCredits(earnedCredits)
         darkMatter += earnedMatter
         issue(slot: slot, board: board, chapter: chapter, now: now)
         var slots = displaySlots ?? Array(orders.indices)
@@ -529,8 +559,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
 extension StationProgress {
     mutating func credit(_ reward: CapsuleReward) {
         switch reward {
-        case .credits(let amount): credits += amount
-        case .cores(let amount): cores += amount
+        case .credits(let amount): grantCredits(amount)
         case .darkMatter(let amount): darkMatter += amount
         case .energy: break // 에너지는 MergeGame이 관리한다.
         }

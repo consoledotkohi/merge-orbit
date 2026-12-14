@@ -154,6 +154,7 @@ struct LevelUpOverlay: View {
                     Text("보상").font(.subheadline.bold())
                     HStack(spacing: 8) {
                         reward(Image("topbar-credit"), "+\(notice.credits.formatted())")
+                            .accessibilityLabel("금화 \(notice.credits.formatted())")
                         reward(Image("topbar-darkmatter"), "+5")
                         reward(Image("bonus-capsule-s"), "작은 캡슐 ×1", round: false)
                     }
@@ -233,7 +234,7 @@ struct BuildCompleteOverlay: View {
                     .frame(maxWidth: .infinity, minHeight: 54)
                     .background(Palette.green, in: RoundedRectangle(cornerRadius: 14))
                 if notice.buildingID == 11 && notice.stage == 1 {
-                    Label("비보: 받은 코어로 도킹 게이트에 불을 켰어요.", systemImage: "lightbulb.fill")
+                    Label("비보: 받은 금화로 도킹 게이트에 불을 켰어요.", systemImage: "lightbulb.fill")
                         .font(.subheadline.bold())
                         .foregroundStyle(Theme.credit)
                 }
@@ -488,7 +489,7 @@ struct AffinityOverlay: View {
                 .padding(14)
                 .background(Color(red: 0.93, green: 0.94, blue: 1.0), in: RoundedRectangle(cornerRadius: 14))
                 if movedIn {
-                    Text("\(guest.name) 주문 스타 크레딧 +\(Affinity.residentBonusPercent)%")
+                    Text("\(guest.name) 주문 금화 +\(Affinity.residentBonusPercent)%")
                         .font(.footnote.bold()).foregroundStyle(Palette.cardEdge)
                 }
                 if movedIn, let goToVillage {

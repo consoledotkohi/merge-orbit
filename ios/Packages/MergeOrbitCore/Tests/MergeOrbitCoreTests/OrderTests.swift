@@ -24,13 +24,12 @@ private func stockedGame(lateItems: Bool = false) -> MergeGame {
 }
 
 // 자원과 진행도는 실제 저장 형식을 통해 주입해 게임에 테스트 전용 API를 두지 않는다.
-func funded(_ original: MergeGame, credits: Int = 0, cores: Int = 0, dark: Int = 0,
+func funded(_ original: MergeGame, credits: Int = 0, dark: Int = 0,
             chapter: Int = 1) throws -> MergeGame {
     let data = try JSONEncoder().encode(original)
     var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     var station = try #require(json["station"] as? [String: Any])
     station["credits"] = credits
-    station["cores"] = cores
     station["darkMatter"] = dark
     json["station"] = station
     json["chapter"] = chapter
@@ -48,7 +47,7 @@ private func finish(_ id: Int, in game: inout MergeGame) throws {
 }
 
 func unlockedGame() throws -> MergeGame {
-    var game = try funded(stockedGame(lateItems: true), cores: 1000)
+    var game = try funded(stockedGame(lateItems: true), credits: 12_000)
     try finish(11, in: &game)
     try finish(12, in: &game)
     try finish(15, in: &game)
@@ -110,7 +109,6 @@ struct OrderTests {
         #expect(orders[0].item == Item(chain: .miner, level: 2))
         #expect(orders[0].guestID == "tinkerbot")
         #expect(orders[0].credits == 6)
-        #expect(orders[0].cores == 1)
         #expect(orders[0].experience == 2)
         #expect(orders[1].item == Item(chain: .miner, level: 3))
         #expect(game.station.dailyLimit == 0)
@@ -156,7 +154,6 @@ struct OrderTests {
         let receipt = try #require(result)
         #expect(game.board[receipt.position] == .empty)
         #expect(game.station.credits == order.credits)
-        #expect(game.station.cores == order.cores)
         let data = try JSONEncoder().encode(game)
         var resumed = try JSONDecoder().decode(MergeGame.self, from: data)
         #expect(resumed.deliver(orderID: order.id, now: start) == nil)
@@ -329,7 +326,7 @@ struct ProgressionTests {
         for _ in 0..<3 {
             #expect(game.deliver(orderID: game.station.orders[2].id, now: start) != nil)
         }
-        game = try funded(game, cores: 1000, chapter: 5)
+        game = try funded(game, credits: 12_000, chapter: 5)
         try finish(51, in: &game)
         #expect(game.station.dailyLimit == 3)
         try finish(54, in: &game)
@@ -349,25 +346,27 @@ struct ProgressionTests {
 
     @Test(arguments: [4, 7, 8, 9, 10])
     func branchAddsOneSlotOnce(at capacity: Int) throws {
-        var game = try funded(stockedGame(), credits: 20000, cores: 1000, dark: 200, chapter: 4)
+        var game = try funded(stockedGame(), credits: 32_000, dark: 200, chapter: 4)
         for _ in 4..<capacity { #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true) }
         for site in 41...45 { try finish(site, in: &game) }
         let before = game.station
+        var constructionSpent = 0
         // 지점의 마지막 단계는 즉시 5장으로 이동하므로 4장의 견적을 먼저 보관한다.
         for _ in 0..<2 {
             let next = try #require(game.buildings.first { $0.id == 46 })
             #expect(game.build(next, now: start) == true)
             #expect(game.storageCapacity == capacity)
+            constructionSpent += try #require(next.cost)
         }
         let last = try #require(game.buildings.first { $0.id == 46 })
         let finalCost = try #require(last.cost)
         #expect(game.build(last, now: start) == true)
         #expect(game.chapter == 5)
         #expect(game.storageCapacity == min(capacity + 1, 10))
-        #expect(game.station.credits == before.credits)
+        #expect(game.station.credits == before.credits - constructionSpent - finalCost)
         #expect(game.station.darkMatter == before.darkMatter + 30)
         #expect(game.storageExpansionPrice == StoragePrice.next(after: min(capacity + 1, 10)))
-        #expect(finalCost == 30)
+        #expect(finalCost == 360)
         let completed = game.station
         let slots = game.storageCapacity
         #expect(game.build(last, now: start) == false)
@@ -380,18 +379,28 @@ struct ProgressionTests {
         #expect(resumed.station == completed)
     }
 
-    @Test func constructionRequiresCoresAndCurrentQuote() throws {
-        var game = stockedGame()
-        let first = game.buildings[0]
-        #expect(game.build(first, now: start) == false)
-        game = try funded(game, cores: 100)
+    @Test(arguments: [1, 7])
+    func constructionRequiresExactGoldAndCurrentQuote(chapter: Int) throws {
+        let expectedCost = chapter == 1 ? 18 : 300
+        var game = try funded(stockedGame(), credits: expectedCost - 1, chapter: chapter)
+        let quote = game.buildings[0]
+        #expect(quote.cost == expectedCost)
+        let before = game.station
+        #expect(game.build(quote, now: start) == false)
+        #expect(game.station == before)
+        #expect(game.buildings[0] == quote)
+
+        game = try funded(game, credits: expectedCost, chapter: chapter)
         #expect(game.build(game.buildings[5], now: start) == false)
-        #expect(game.build(first, now: start) == true)
-        #expect(game.build(first, now: start) == false)
-        #expect(game.station.cores == 97)
+        #expect(game.station.credits == expectedCost)
+        #expect(game.build(quote, now: start) == true)
+        #expect(game.station.credits == 0)
         #expect(game.buildings[0].stage == 1)
-        #expect(game.station.dailyLimit == 0)
-        #expect(game.buildings.reduce(0) { $0 + $1.maxStage } == 15)
+        #expect(game.buildings[0].cost == (chapter == 1 ? 48 : 312))
+        game = try funded(game, credits: 1_000, chapter: chapter)
+        let after = game.station
+        #expect(game.build(quote, now: start) == false)
+        #expect(game.station == after)
     }
 }
 
@@ -422,10 +431,9 @@ struct ChapterFlowTests {
         }
         #expect(game.energy.current == 90)
         #expect(game.station.credits == 30)
-        #expect(game.station.cores == 3)
         let gate = game.buildings[0]
         #expect(game.build(gate, now: start) == true)
-        #expect(game.station.cores == 0)
+        #expect(game.station.credits == 12)
         let saved = try JSONEncoder().encode(game)
         let restored = try JSONDecoder().decode(MergeGame.self, from: saved)
         #expect(restored.buildings[0].stage == 1)
@@ -434,11 +442,13 @@ struct ChapterFlowTests {
 
 
     @Test func progressThroughAllChaptersWithReloads() throws {
-        var game = try funded(.newGame(now: start), cores: 5000)
+        var game = try funded(.newGame(now: start), credits: 60_000)
         let stageCounts = [15, 16, 17, 18, 18, 19, 20]
+        let chapterCosts = [1_194, 2_496, 3_696, 4_860, 6_048, 7_296, 8_400]
         var spent = 0
         for chapter in 1...7 {
             #expect(game.chapter == chapter)
+            let startingGold = game.station.credits
             let buildings = game.buildings
             #expect(buildings.count == 6)
             #expect(buildings.reduce(0) { $0 + $1.maxStage } == stageCounts[chapter - 1])
@@ -450,13 +460,14 @@ struct ChapterFlowTests {
                     let built = game.build(quote, now: start)
                     try #require(built)
                     spent += cost
-                    #expect(game.station.cores == 5000 - spent)
+                    #expect(game.station.credits == 60_000 - spent)
                     #expect(game.build(quote, now: start) == false)
                 }
             }
             let data = try JSONEncoder().encode(game)
             game = try JSONDecoder().decode(MergeGame.self, from: data)
             #expect(game.chapter == min(chapter + 1, 7))
+            #expect(startingGold - game.station.credits == chapterCosts[chapter - 1])
             let sources = BoardLayout.allPositions.compactMap { position -> SpecialGenerator? in
                 guard case .special(let source) = game.board[position] else { return nil }
                 return source
@@ -482,12 +493,12 @@ struct ChapterFlowTests {
         #expect(game.station.orders.allSatisfy { (6...8).contains($0.item.level) })
     }
 
-    @Test func fullBoardDoesNotSpendCoresOrLoseGenerator() throws {
+    @Test func fullBoardDoesNotSpendGoldOrLoseGenerator() throws {
         var board = Board()
         for position in BoardLayout.allPositions {
             board[position] = .item(Item(chain: .miner, level: 1))
         }
-        var game = try funded(MergeGame(board: board, energy: Energy(now: start)), cores: 100, chapter: 2)
+        var game = try funded(MergeGame(board: board, energy: Energy(now: start)), credits: 1_200, chapter: 2)
         for _ in 0..<2 {
             let site = game.buildings[1]
             #expect(game.build(site, now: start) == true)

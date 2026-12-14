@@ -21,20 +21,18 @@ enum Palette {
 }
 
 enum Currency {
-    case credits, cores, darkMatter
+    case credits, darkMatter
 
     var icon: String {
         switch self {
         case .credits: "topbar-credit"
-        case .cores: "topbar-core"
         case .darkMatter: "topbar-darkmatter"
         }
     }
 
     var name: String {
         switch self {
-        case .credits: "스타 크레딧"
-        case .cores: "에너지 코어"
+        case .credits: "금화"
         case .darkMatter: "다크 매터"
         }
     }

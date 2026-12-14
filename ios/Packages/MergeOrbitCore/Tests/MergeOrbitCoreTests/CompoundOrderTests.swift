@@ -39,7 +39,6 @@ struct CompoundOrderTests {
         #expect(ready.board.count(of: berry) == 1)
         #expect(ready.board.count(of: ore) == 0)
         #expect(delivery.reward.credits == 144)
-        #expect(delivery.cores == 9)
         #expect(ready.deliver(orderID: order.id, now: now) == nil)
     }
 
