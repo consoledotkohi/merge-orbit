@@ -31,6 +31,12 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         self.preferencesUnlocked = preferencesUnlocked ? true : nil
     }
 
+    func withDailyStatus(_ isDaily: Bool) -> Self {
+        Self(id: id, item: item, additionalItems: additionalItems ?? [], isDaily: isDaily,
+             freeReplacementAt: freeReplacementAt, expressUntil: expressUntil,
+             preferencesUnlocked: preferencesUnlocked == true, visitor: visitor)
+    }
+
     public var items: [Item] { [item] + (additionalItems ?? []) }
     public var isMixed: Bool { additionalItems?.contains { $0.chain != item.chain } == true }
 
@@ -111,16 +117,34 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct OrderBatchProgress: Equatable, Sendable {
+    public let number: Int
+    public let total: Int
+    public let completed: Int
+    /// 납품 시점의 주문 금화 합계. 레벨업 보상과 묶음 보너스는 제외한다.
+    public let earnedCredits: Int
+}
+
+public struct OrderBatchCompletion: Codable, Equatable, Sendable {
+    public let number: Int
+    public let total: Int
+    public let earnedCredits: Int
+    public let bonusCredits: Int
+}
+
 public struct Delivery: Equatable, Sendable {
     public let positions: [BoardPosition]
     public var position: BoardPosition { positions[0] }
     public let order: SupplyOrder
     public let reward: OrderReward
     public let newLevel: Int?
+    /// 주문, 레벨업, 묶음 완료로 지급한 금화 합계.
     public let credits: Int
     public let darkMatter: Int
     /** 손님 라운지를 고친 뒤 납품하면 그 종족 호감도 변화 */
     public let affinity: AffinityChange?
+    /// 이 납품으로 묶음이 끝났을 때만 완료 정보를 돌려준다.
+    public let completedOrderBatch: OrderBatchCompletion?
     public var leveledUp: Bool { newLevel != nil }
 }
 
@@ -152,6 +176,22 @@ public struct StationProgress: Codable, Equatable, Sendable {
     }
     public static let freeWait: TimeInterval = 60
     public static let expressWindow: TimeInterval = 15 * 60
+
+    private struct Batch: Codable, Equatable, Sendable {
+        /// 현재 주문 배열과 같은 순서의 발급 슬롯. 납품 뒤에도 남은 슬롯의 규칙은 유지된다.
+        var slots: [Int] = []
+        var completed = 0
+        var earnedCredits = 0
+    }
+
+    private var batch: Batch?
+    public private(set) var lastCompletedOrderBatch: OrderBatchCompletion?
+    public var orderBatch: OrderBatchProgress {
+        let completed = batch?.completed ?? 0
+        return OrderBatchProgress(number: (lastCompletedOrderBatch?.number ?? 0) + 1,
+                                  total: orders.count + completed, completed: completed,
+                                  earnedCredits: batch?.earnedCredits ?? 0)
+    }
 
     public private(set) var orders: [SupplyOrder] = []
     // 첫 슬롯의 쉬운 주문과 세 번째 슬롯의 일일 주문 규칙은 유지하고, 표시 순서만 저장한다.
@@ -201,9 +241,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
     init(board: Board, chapter: Int, now: Date) {
         nextReset = Self.nextReset(after: now)
         resetSchedule = Self.currentResetSchedule
-        for slot in 0..<3 {
-            issue(slot: slot, board: board, chapter: chapter, now: now)
-        }
+        prepareOrderBatch(board: board, chapter: chapter, now: now)
     }
 
     private enum LegacyCurrencyKey: String, CodingKey { case cores }
@@ -222,6 +260,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         wardrobeState = try values.decodeIfPresent(Wardrobe.self, forKey: .wardrobeState)
         guestAffinity = try values.decodeIfPresent(Affinity.self, forKey: .guestAffinity)
         displaySlots = try values.decodeIfPresent([Int].self, forKey: .displaySlots)
+        batch = try values.decodeIfPresent(Batch.self, forKey: .batch)
+        lastCompletedOrderBatch = try values.decodeIfPresent(OrderBatchCompletion.self, forKey: .lastCompletedOrderBatch)
         paidEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .paidEnergyRefills)
         adEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .adEnergyRefills)
         supplyEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .supplyEnergyRefills)
@@ -276,23 +316,21 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
     }
 
-    /// 첫 슬롯은 최소 개수와 최저 단계로 만든다. 급행은 단일 체인으로 발급해 만료 시 일반 주문이 된다.
+    /// 급행은 단일 체인으로 발급해 만료 시 일반 주문이 된다.
     private func requirements(first: Item, slot: Int, board: Board, chapter: Int,
-                              chains: [ItemChain], express: Bool, shortEasyOrder: Bool) -> [Item] {
+                              chains: [ItemChain], express: Bool, easy: Bool, stuck: Bool) -> [Item] {
         let size: Int
         switch chapter {
         case 1: return []
         case 2: size = slot == 0 ? 1 : 2
         case 3: size = 2
-        case 4, 5: size = slot == 0 ? 2 : 2 + (nextID % 2)
-        case 6: size = 3
-        case 7 where shortEasyOrder: size = 2
-        default: size = slot == 0 ? 3 : 4
+        case 4, 5: size = easy ? 2 : 2 + (nextID % 2)
+        default: size = easy && !stuck ? 2 : 3
         }
         guard size > 1 else { return [] }
         let bulk = projects.completed(Building.workshop) && slot == 3
         let story = projects.completed(Building.library) && slot == 2 && chains.contains(.relic)
-        let levels = slot == 0 ? first.level...first.level : orderLevels(chapter: chapter)
+        let levels = easy ? first.level...first.level : orderLevels(chapter: chapter)
         var requested = [first]
         for index in 1..<size {
             if bulk && index == 1 {
@@ -316,57 +354,63 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return Array(requested.dropFirst())
     }
 
-    /// 첫 칸은 현재 챕터의 가장 쉬운 단계다. 새 주문은 이미 만든 물건을 우선한다.
-    private mutating func issue(slot: Int, board: Board, chapter: Int, now: Date,
+    private mutating func issue(slot: Int, replacing index: Int? = nil, board: Board,
+                                chapter: Int, now: Date, isDaily: Bool = false,
                                 freeWithFullStorage: Bool = false) {
         let orderLevels = orderLevels(chapter: chapter)
         let lowest = orderLevels.lowerBound
         let isStuck = board.isStuck
-        let shortEasyOrder = chapter == 7 && slot == 0 && !isStuck
-        let easyLevel = shortEasyOrder ? 5 : lowest
-        let levels = slot == 0 ? easyLevel...easyLevel : (lowest + 1)...orderLevels.upperBound
+        let easy = slot == 0 || (chapter >= 3 && (slot == 3 || slot == 5))
+        let easyLevel = chapter >= 7 && !isStuck ? 5 : lowest
+        let levels = easy ? easyLevel...easyLevel : (lowest + 1)...orderLevels.upperBound
         let active = board.generatorChains
-        let chains = ItemChain.allCases.filter { active.contains($0) || $0.unlockChapter == 1 }
-        let candidates = levels.flatMap { level in chains.map { Item(chain: $0, level: level) } }
+        let chains = ItemChain.allCases.filter { active.contains($0) }
+        // 빈 보드로 초기화하는 호출도 기본 체인을 사용한다.
+        let producers = chains.isEmpty ? [.miner, .hydrofarm] : chains
+        let candidates = levels.flatMap { level in producers.map { Item(chain: $0, level: level) } }
         let available = candidates.filter { candidate in !orders.contains { $0.item == candidate } }
         let ready = available.filter { board.count(of: $0) > 0 }
-        // 챕터 전환 직후에는 이전 주문이 새 챕터의 최저 단계를 모두 차지할 수 있다.
+        let fallback = (min(easyLevel, lowest)...orderLevels.upperBound).flatMap { level in
+            producers.map { Item(chain: $0, level: level) }
+        }.filter { candidate in !orders.contains { $0.item == candidate } }
         let options: [Item]
         if !ready.isEmpty {
             options = ready
         } else if !available.isEmpty {
             options = available
+        } else if !fallback.isEmpty {
+            let closestLevel = fallback[0].level
+            options = easy ? fallback.filter { $0.level == closestLevel } : fallback
         } else {
             options = candidates
         }
         // 새 보드에서는 철광석, 금속판, 우주 상추 순으로 시작한다.
         let item = options[nextID < 3 ? 0 : nextID % options.count]
         let express = slot == 1 && projects.completed(Building.merchantGuild)
-        // 챕터 7에서는 올드 루멘과 노바가 체인과 상관없이 섞여 찾아온다.
         let visitor: GuestSpecies? = chapter >= 7 ? [.oldlumen, .nova, nil][nextID % 3] : nil
         var requested = [item] + requirements(first: item, slot: slot, board: board, chapter: chapter,
-                                              chains: chains, express: express, shortEasyOrder: shortEasyOrder)
+                                              chains: producers, express: express, easy: easy, stuck: isStuck)
         if isStuck {
             if freeWithFullStorage {
                 if let item = rescueItem(on: board, levels: orderLevels) { requested = [item] }
             } else if !SupplyOrder.canFill(requested, on: board),
-                      !orders.indices.contains(where: { $0 != slot && orders[$0].isReady(on: board) }),
+                      !orders.indices.contains(where: { $0 != index && orders[$0].isReady(on: board) }),
                       let onBoard = stuckRequirements(count: requested.count, board: board, levels: orderLevels) {
                 requested = onBoard
             }
         }
         nextID += 1
         let order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
-                                isDaily: slot == 2 && dailyCompleted < dailyLimit,
-                                freeReplacementAt: now.addingTimeInterval(Self.freeWait),
+                                isDaily: isDaily, freeReplacementAt: now.addingTimeInterval(Self.freeWait),
                                 expressUntil: express ? now.addingTimeInterval(Self.expressWindow) : nil,
                                 preferencesUnlocked: projects.completed(Building.caravanCamp),
                                 visitor: visitor)
-        if orders.indices.contains(slot) {
-            orders[slot] = order
+        if let index {
+            orders[index] = order
         } else {
-            displaySlots?.append(slot)
+            displaySlots?.append(orders.count)
             orders.append(order)
+            batch?.slots.append(slot)
         }
     }
 
@@ -377,10 +421,12 @@ public struct StationProgress: Codable, Equatable, Sendable {
         for position in BoardLayout.allPositions {
             let cell = board[position]
             if case .special(let source) = cell, source.kind == .capsule { return nil }
-            if case .item(let item) = cell, item.chain != .relic { candidates.append(item) }
+            if case .item(let item) = cell { candidates.append(item) }
         }
-        let preferred = candidates.filter { levels.contains($0.level) }
-        return (preferred.isEmpty ? candidates : preferred).min { $0.level < $1.level }
+        let ordinary = candidates.filter { $0.chain != .relic }
+        let pool = ordinary.isEmpty ? candidates : ordinary
+        let preferred = pool.filter { levels.contains($0.level) }
+        return (preferred.isEmpty ? pool : preferred).min { $0.level < $1.level }
     }
 
     /// 막힌 보드(빈칸도 합칠 짝도 없음)에서는 지금 보드에 있는 물건만으로 주문을 만든다.
@@ -418,16 +464,44 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return true
     }
 
+    /// 이전 저장의 미납 주문을 첫 묶음에 편입하고 빈 자리만 채운다.
+    mutating func prepareOrderBatch(board: Board, chapter: Int, now: Date) {
+        guard batch == nil else { return }
+        batch = Batch(slots: Array(orders.indices))
+        let count = switch chapter {
+        case ...1: 5
+        case 2...3: 6
+        case 4...5: 7
+        default: 8
+        }
+        while orders.count < count {
+            let slot = orders.count
+            issue(slot: slot, board: board, chapter: chapter, now: now,
+                  isDaily: slot == 2 && dailyCompleted < dailyLimit)
+        }
+    }
+
+    private var dailyOrderIndex: Int? {
+        if let daily = orders.firstIndex(where: \.isDaily) { return daily }
+        guard let slots = batch?.slots else { return orders.indices.first }
+        return slots.firstIndex(of: 2) ?? slots.firstIndex(where: { $0 > 2 }) ?? orders.indices.first
+    }
+
+    private mutating func updateDailyOrder(board: Board, chapter: Int, now: Date, newDay: Bool = false) {
+        guard let index = dailyOrderIndex else { return }
+        let eligible = dailyCompleted < dailyLimit
+        if newDay && eligible {
+            issue(slot: batch?.slots[index] ?? index, replacing: index, board: board,
+                  chapter: chapter, now: now, isDaily: true)
+        } else if orders[index].isDaily != eligible {
+            orders[index] = orders[index].withDailyStatus(eligible)
+        }
+    }
+
     mutating func refreshOrders(board: Board, chapter: Int, now: Date) {
         let newDay = resetDailyCountersIfNeeded(now: now)
-        let count = projects.completed(Building.plaza) ? 5 : projects.completed(Building.garden) ? 4 : 3
-        while orders.count < count {
-            issue(slot: orders.count, board: board, chapter: chapter, now: now)
-        }
-        let daily = dailyCompleted < dailyLimit
-        if orders[2].isDaily != daily || (newDay && daily) {
-            issue(slot: 2, board: board, chapter: chapter, now: now)
-        }
+        prepareOrderBatch(board: board, chapter: chapter, now: now)
+        updateDailyOrder(board: board, chapter: chapter, now: now, newDay: newDay)
     }
 
     mutating func completeChapter() {
@@ -512,7 +586,9 @@ public struct StationProgress: Codable, Equatable, Sendable {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return false }
         let price = orders[slot].replacementCost(at: now)
         guard price <= maxCost, spendCredits(price) else { return false }
-        issue(slot: slot, board: board, chapter: chapter, now: now, freeWithFullStorage: price == 0 && storageFull)
+        issue(slot: batch?.slots[slot] ?? slot, replacing: slot, board: board,
+              chapter: chapter, now: now, isDaily: orders[slot].isDaily,
+              freeWithFullStorage: price == 0 && storageFull)
         return true
     }
 
@@ -545,17 +621,32 @@ public struct StationProgress: Codable, Equatable, Sendable {
             earnedCredits += level * 50
             earnedMatter += 5
         }
-        let delivery = Delivery(positions: positions, order: order, reward: reward,
-                                newLevel: level == originalLevel ? nil : level,
-                                credits: earnedCredits, darkMatter: earnedMatter, affinity: change)
+        batch?.completed += 1
+        batch?.earnedCredits += reward.credits
+        orders.remove(at: slot)
+        batch?.slots.remove(at: slot)
+        displaySlots = displaySlots?.filter { $0 != slot }.map { $0 > slot ? $0 - 1 : $0 }
+
+        var completion: OrderBatchCompletion?
+        if orders.isEmpty {
+            let progress = orderBatch
+            let bonus = max(1, progress.earnedCredits / 10)
+            let result = OrderBatchCompletion(number: progress.number, total: progress.total,
+                                              earnedCredits: progress.earnedCredits, bonusCredits: bonus)
+            lastCompletedOrderBatch = result
+            completion = result
+            earnedCredits += bonus
+            batch = nil
+            displaySlots = nil
+            prepareOrderBatch(board: board, chapter: chapter, now: now)
+        }
+        updateDailyOrder(board: board, chapter: chapter, now: now)
         grantCredits(earnedCredits)
         darkMatter += earnedMatter
-        issue(slot: slot, board: board, chapter: chapter, now: now)
-        var slots = displaySlots ?? Array(orders.indices)
-        slots.removeAll { $0 == slot }
-        slots.append(slot)
-        displaySlots = slots
-        return delivery
+        return Delivery(positions: positions, order: order, reward: reward,
+                        newLevel: level == originalLevel ? nil : level,
+                        credits: earnedCredits, darkMatter: earnedMatter, affinity: change,
+                        completedOrderBatch: completion)
     }
 }
 

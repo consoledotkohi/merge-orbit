@@ -53,9 +53,11 @@ struct CompoundOrderTests {
         let fast = copy.deliver(orderID: order.id, now: early)
         #expect(fast?.credits == 72)
         #expect(fast?.reward == order.reward(at: early))
+        #expect(copy.station.orderBatch.earnedCredits == 72)
         let regular = game.deliver(orderID: order.id, now: now)
         #expect(regular?.credits == 48)
         #expect(regular?.reward == order.reward(at: now))
+        #expect(game.station.orderBatch.earnedCredits == 48)
         #expect(fast?.credits == 72)
     }
 
@@ -80,34 +82,42 @@ struct CompoundOrderTests {
     }
 
     @Test func chapterRulesAndEasySlot() {
-        let limits = [1...1, 1...2, 2...2, 2...3, 2...3, 3...3]
+        let limits = [1...1, 1...2, 2...2, 2...3, 2...3, 2...3]
+        let totals = [5, 6, 6, 7, 7, 8]
         for chapter in 1...6 {
             let game = MergeGame(energy: Energy(now: now), chapter: chapter)
             let orders = game.station.orders
             let range = limits[chapter - 1]
+            #expect(orders.count == totals[chapter - 1])
             #expect(orders.allSatisfy { range.contains($0.items.count) })
             #expect(orders[0].items.count == range.lowerBound)
             if chapter > 1 { #expect(orders.contains { $0.isMixed }) }
         }
     }
 
-    @Test func chapterSevenIssuesShortMixedOrderOnlyInEasySlot() {
-        let game = MergeGame(energy: Energy(now: now), chapter: 7)
+    @Test func chapterSevenIssuesMultipleShortMixedOrders() {
+        var board = Board()
+        for (position, chain) in zip(BoardLayout.allPositions, ItemChain.allCases) {
+            board[position] = .generator(Generator(chain: chain))
+        }
+        let game = MergeGame(board: board, energy: Energy(now: now), chapter: 7)
         let orders = game.station.orders
         #expect(orders[0].items.map(\.level) == [5, 5])
         #expect(orders[0].isMixed)
         #expect(orders[0].guest == .oldlumen)
         #expect(orders[0].reward(at: now).credits == 144)
         #expect(orders[1].guest == .nova)
-        for order in orders.dropFirst() {
-            #expect(order.items.count == 4)
+        let easy = orders.filter { $0.items.map(\.level) == [5, 5] }
+        #expect(easy.count == 3)
+        for order in orders where order.items.count != 2 {
+            #expect(order.items.count == 3)
             #expect((7...8).contains(order.item.level))
             #expect(order.items.allSatisfy { (6...8).contains($0.level) })
         }
     }
 
     @Test func existingChapterSevenOrderChangesOnlyWhenReissued() throws {
-        let items = [ItemChain.miner, .hydrofarm, .cometTank].map { Item(chain: $0, level: 6) }
+        let items = [ItemChain.miner, .hydrofarm, .cometTank, .sporeFarm].map { Item(chain: $0, level: 6) }
         let old = SupplyOrder(id: 1, item: items[0], additionalItems: Array(items.dropFirst()),
                               isDaily: false, freeReplacementAt: now.addingTimeInterval(StationProgress.freeWait),
                               visitor: .oldlumen)
@@ -123,14 +133,10 @@ struct CompoundOrderTests {
         let receipt = loaded.deliver(orderID: old.id, now: now)
         let delivery = try #require(receipt)
         #expect(delivery.order == old)
-        #expect(delivery.reward.credits == 432)
-        let next = loaded.station.orders[0]
-        #expect(loaded.station.displayOrders.last?.id == next.id)
-        #expect(next.items.map(\.level) == [5, 5])
-        #expect(next.isMixed)
-
-        #expect(loaded.replaceOrder(id: next.id, now: next.freeReplacementAt) == true)
-        #expect(loaded.station.orders[0].items.map(\.level) == [5, 5])
-        #expect(loaded.station.orders[0].isMixed)
+        #expect(delivery.reward.credits == 576)
+        #expect(loaded.station.orders == Array(replaced.station.orders.dropFirst()))
+        #expect(loaded.station.orderBatch.completed == 1)
+        #expect(loaded.station.orderBatch.earnedCredits == 576)
+        #expect(delivery.completedOrderBatch == nil)
     }
 }

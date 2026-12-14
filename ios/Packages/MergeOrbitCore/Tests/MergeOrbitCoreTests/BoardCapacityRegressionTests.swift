@@ -99,6 +99,38 @@ private struct CapacityPlay {
 }
 
 struct BoardCapacityRegressionTests {
+    @Test func chapterSevenBatchIsProducibleWithBasicGeneratorsAndFreeEnergy() throws {
+        var play = CapacityPlay()
+        var board = Board()
+        for (position, chain) in zip(BoardLayout.allPositions, ItemChain.allCases) {
+            board[position] = .generator(Generator(chain: chain))
+        }
+        play.game = MergeGame(board: board, energy: Energy(now: play.now), chapter: 7)
+        let orders = play.game.station.orders
+        try #require(orders.count == 8)
+        #expect(orders.filter { $0.items.map(\.level) == [5, 5] }.count == 3)
+        #expect(orders.allSatisfy { (1...3).contains($0.items.count) })
+        let baseDrops = orders.reduce(0) { $0 + $1.value }
+        var orderGold = 0
+        var receivedGold = 0
+        for order in orders {
+            for item in order.items { _ = try play.make(item) }
+            let receiptResult = play.game.deliver(orderID: order.id, now: play.now, using: &play.rng)
+            let receipt = try #require(receiptResult)
+            orderGold += receipt.reward.credits
+            receivedGold += receipt.credits
+            try play.reload()
+        }
+        let batch = try #require(play.game.station.lastCompletedOrderBatch)
+        #expect(baseDrops < 5 * 4 * (1 << 7) + 3 * 2 * (1 << 4))
+        #expect(batch.earnedCredits == orderGold)
+        #expect(batch.bonusCredits == orderGold / 10)
+        #expect(play.game.station.credits == receivedGold)
+        #expect(play.game.station.orderBatch.number == 2)
+        #expect(play.game.station.orderBatch.total == 8)
+        #expect(play.game.station.energyRefillsRemaining == StationProgress.dailyEnergyRefillLimit)
+    }
+
     @Test func lastCrateUseSurvivesFullBoardAndFreeMerge() throws {
         var play = CapacityPlay()
         try play.buildStage(13)

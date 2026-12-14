@@ -289,7 +289,7 @@ struct EnergyRefillTests {
         #expect(!game.station.orders.contains { $0.isDaily })
         game.resume(now: reset)
         #expect(game.station.dailyCompleted == 0)
-        #expect(game.station.orders[2].isDaily)
+        #expect(game.station.orders.filter(\.isDaily).count == 1)
         #expect(game.station.nextReset == StationProgress.nextReset(after: reset))
     }
 

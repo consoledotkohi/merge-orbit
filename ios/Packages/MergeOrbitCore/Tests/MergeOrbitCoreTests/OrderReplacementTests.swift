@@ -41,10 +41,7 @@ struct OrderReplacementTests {
     /// 창고가 꽉 차 있고 보드에 남은 유일한 납품 후보가 어느 주문과도 맞지 않는다.
     private func blockedChapterOne() throws -> MergeGame {
         let game = openGame(chapter: 1)
-        let requested = Set(game.station.orders.map(\.item))
-        let spare = try #require((2...4).flatMap { level in
-            [ItemChain.miner, .hydrofarm].map { Item(chain: $0, level: level) }
-        }.last { !requested.contains($0) && $0.level > 2 })
+        let spare = Item(chain: .hydrofarm, level: 5)
         let full = Array(repeating: Item(chain: .miner, level: 2), count: game.storageCapacity)
         let blocked = try replacing(game, board: stuckBoard([spare]), storage: full)
         try #require(blocked.board.isStuck)
@@ -126,12 +123,12 @@ struct OrderReplacementTests {
     @Test func openBoardKeepsNormalReplacementRules() throws {
         var game = openGame(chapter: 1)
         try #require(!game.board.isStuck)
-        for i in 0..<12 {
-            let order = game.station.orders[i % 3]
+        for i in 0..<15 {
+            let order = game.station.orders[i % 5]
             #expect(game.replaceOrder(id: order.id, now: order.freeReplacementAt) == true)
-            #expect(game.station.orders[0].item.level == 2)
+            #expect(game.station.orders.contains { $0.item.level == 2 })
             #expect(game.station.orders.allSatisfy { (2...4).contains($0.item.level) })
-            #expect(Set(game.station.orders.map(\.item)).count == 3)
+            #expect(Set(game.station.orders.map(\.item)).count == 5)
         }
     }
 
@@ -149,6 +146,21 @@ struct OrderReplacementTests {
         #expect(withRoom.station.orders[0].items == items)
         #expect(withoutRoom.replaceOrder(id: order.id, now: order.freeReplacementAt) == true)
         #expect(withoutRoom.station.orders[0].items == [items[0]])
+    }
+
+    @Test func relicOnlyBoardStillHasAFreeExit() throws {
+        let open = openGame(chapter: 7)
+        let relic = Item(chain: .relic, level: 1)
+        let full = Array(repeating: relic, count: open.storageCapacity)
+        var game = try replacing(open, board: stuckBoard([relic]), storage: full)
+        let order = try #require(game.station.orders.first)
+        let replaced = game.replaceOrder(id: order.id, now: order.freeReplacementAt)
+        #expect(replaced)
+        #expect(game.station.credits == 0)
+        let ready = try #require(game.station.orders.first { $0.isReady(on: game.board) })
+        #expect(ready.items == [relic])
+        #expect(game.deliver(orderID: ready.id, now: order.freeReplacementAt) != nil)
+        #expect(game.board.emptyCount == 1)
     }
 
     @Test func mergeOrCapsuleMeansNotStuck() {
