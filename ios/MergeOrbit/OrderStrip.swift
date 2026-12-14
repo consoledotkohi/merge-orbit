@@ -57,7 +57,7 @@ struct OrderStrip: View {
 
     private var orders: [SupplyOrder] { store.game.station.displayOrders }
 
-    private var icon: CGFloat { min(54, max(34, height - 56)) }
+    @ScaledMetric(relativeTo: .caption2) private var badgeSize: CGFloat = 11
 
     private struct Requirement: Identifiable {
         let item: Item
@@ -115,50 +115,97 @@ struct OrderStrip: View {
     }
 
     private func replacementSheet(_ order: SupplyOrder) -> some View {
-        let waiting = order.replacementCost(at: store.now) > 0
-        // 막힌 보드에서는 결제를 권하지 않는다: 무료 대기만 보여 준다
-        let stuck = store.game.board.isStuck
+        let now = store.now
+        let station = store.game.station
+        let reward = station.reward(for: order, at: now)
+        let waiting = order.replacementCost(at: now) > 0
         let paid = SupplyOrder.paidReplacementCost
-        let left = Int(ceil(order.freeReplacementAt.timeIntervalSince(store.now)))
-        return VStack(spacing: 14) {
-            let summary = requirements(order).map(\.title).joined(separator: ", ")
-            Text("\(order.guestName) · \(summary)").font(.headline)
-                .multilineTextAlignment(.center).padding(.horizontal)
-            if waiting {
-                Text("무료 교체까지 \(left / 60):\(String(format: "%02d", left % 60))")
-                    .font(stuck ? .title2.bold().monospacedDigit() : .body.monospacedDigit())
-                    .accessibilityLabel("무료 교체까지 \(left)초")
-                if !stuck {
-                    Text("보유 금화 \(store.game.station.credits)").font(.subheadline)
-                    Button("금화 \(paid)개로 바로 교체") {
-                        if store.replaceOrder(id: order.id, maxCost: paid) { replacement = nil }
+        let left = max(0, Int(ceil(order.freeReplacementAt.timeIntervalSince(now))))
+        let name = GuestPortrait(name: order.guestName).displayName
+        let managedOrder = orders.contains { $0.id == order.id }
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(orderStatus(order, ready: order.isReady(on: store.game.board)))
+                if station.affinityUnlocked {
+                    GuestAffinity(name: order.guestName,
+                                  stage: station.affinity.hearts(order.guest),
+                                  isResident: station.isResident(order.guest))
+                }
+                ForEach(requirements(order)) { group in
+                    let owned = store.game.board.count(of: group.item)
+                    let discovery = store.game.discovered.contains(group.item) ? "" : " · 미발견"
+                    Text("\(group.title) · 보유 \(owned)개\(discovery)")
+                }
+                Text("금화 \(reward.credits) · 경험치 \(reward.experience)")
+                if reward.darkMatter > 0 {
+                    Text("다크 매터 \(reward.darkMatter)")
+                }
+                if managedOrder {
+                    if waiting {
+                        Text("무료 교체까지 \(left / 60):\(String(format: "%02d", left % 60))")
+                            .monospacedDigit()
+                            .accessibilityLabel("무료 교체까지 \(left)초")
+                        if !store.game.board.isStuck {
+                            Text("보유 금화 \(station.credits)")
+                            Button {
+                                if store.replaceOrder(id: order.id, maxCost: paid) { replacement = nil }
+                            } label: {
+                                Text("금화 \(paid)개로 바로 교체").frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(paid > station.credits)
+                        }
+                    } else {
+                        Button {
+                            if store.replaceOrder(id: order.id, maxCost: 0) { replacement = nil }
+                        } label: {
+                            Text("무료 교체").frame(minWidth: 44, minHeight: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(paid > store.game.station.credits)
                 }
-            } else {
-                Button("무료 교체") {
-                    if store.replaceOrder(id: order.id, maxCost: 0) { replacement = nil }
+                Button {
+                    replacement = nil
+                } label: {
+                    Text("닫기").frame(minWidth: 44, minHeight: 44)
                 }
-                .buttonStyle(.borderedProminent)
             }
-            Button("취소") { replacement = nil }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
         }
-        .presentationDetents([.height(260)])
+        .presentationDetents([.large])
+    }
+
+    private func orderStatus(_ order: SupplyOrder, ready: Bool) -> String {
+        var status = [order.isDaily ? "일일 주문" : "주문"]
+        if order.isExpress(at: store.now), let until = order.expressUntil {
+            let seconds = Int(ceil(until.timeIntervalSince(store.now)))
+            status.append("급행 \(seconds / 60)분 \(seconds % 60)초 남음")
+        }
+        status.append(ready ? "납품 가능" : "품목 준비 중")
+        return status.joined(separator: ", ")
     }
 
     private func cell(_ order: SupplyOrder, departing: Bool, width: CGFloat) -> some View {
         let groups = requirements(order)
-        // 빈자리를 지키는 동안과 새 카드를 기다리는 동안 카드 폭이 출렁이지 않게 큰 쪽 개수로 잰다
-        let count = max(orders.count, slots.count)
-        let base = (width - (count > 3 ? 30 : 12)) / 3
-        let minimum: CGFloat = order.isDaily ? 118 : 94
-        let content = min(44, icon) + CGFloat(groups.count) * (icon + 6) + 10
+        let ready = departing || order.isReady(on: store.game.board)
+        let controls: CGFloat = ready ? 2 : 1
+        let room = width - 14 - controls * 44 - (controls + CGFloat(groups.count) - 1) * 6
+        let icon = min(68, height - 16, max(48, room / CGFloat(max(groups.count, 1))))
         let winding = windingUp.contains(order.id)
         let gone = launched.contains(order.id)
         let isFresh = fresh.contains(order.id)
         let motion = !reduced
-        return card(order, groups: groups, departing: departing)
+        let cardWidth = 14 + controls * 44 + CGFloat(groups.count) * icon
+            + (controls + CGFloat(groups.count) - 1) * 6
+        return GeometryReader { proxy in
+            card(order, groups: groups, icon: icon, ready: ready, departing: departing) {
+                deliver(order, frame: proxy.frame(in: .named("station")))
+            }
+        }
+            .frame(width: cardWidth, height: height)
             .overlay {
                 RoundedRectangle(cornerRadius: 14)
                     .strokeBorder(Theme.energy, lineWidth: 3)
@@ -166,7 +213,6 @@ struct OrderStrip: View {
                     .opacity(isFresh ? 1 : 0)
                     .allowsHitTesting(false)
             }
-            .frame(width: max(base, content, minimum))
             .contentShape(Rectangle())
             .scaleEffect(motion ? (gone ? 0.82 : winding ? 1.07 : 1) : 1, anchor: .bottom)
             .rotationEffect(.degrees(motion ? (gone ? -10 : winding ? -3 : 0) : 0), anchor: .bottom)
@@ -179,25 +225,19 @@ struct OrderStrip: View {
                 insertion: .modifier(active: Arrival(progress: 0), identity: Arrival(progress: 1)),
                 removal: .opacity
             ))
-            .simultaneousGesture(LongPressGesture().onEnded { _ in
-                if !departing, !hasModal { replacement = order }
-            })
-            .accessibilityAction(named: "주문 교체") {
-                if !departing, !hasModal { replacement = order }
-            }
             .accessibilityHidden(departing)
     }
 
     // MARK: 납품 연출
 
     /** 납품은 탭 즉시 한 번만 처리하고, 화면은 떠나는 카드 스냅샷으로 연출한다. */
-    private func deliver(_ order: SupplyOrder, buttonFrame: CGRect) {
+    private func deliver(_ order: SupplyOrder, frame: CGRect) {
         guard !hasModal, tasks[order.id] == nil,
               let index = slots.firstIndex(where: { $0.id == order.id && $0.leaving == nil }),
               let result = store.deliver(orderID: order.id) else { return }
         slots[index].leaving = order
         // 보상은 카드 한가운데로 날아와 줄 위로 떠오른다
-        delivered(result, CGPoint(x: buttonFrame.midX, y: buttonFrame.maxY - height / 2))
+        delivered(result, CGPoint(x: frame.midX, y: frame.midY))
         let leveledUp = result.leveledUp
         tasks[order.id] = Task { await depart(order.id, leveledUp: leveledUp) }
     }
@@ -259,100 +299,134 @@ struct OrderStrip: View {
         withTransaction(transaction) { slots = orders.map { Slot(id: $0.id) } }
     }
 
-    private func requirementButton(_ group: Requirement, orderID: Int, showCount: Bool, departing: Bool) -> some View {
+    private func requirementButton(_ group: Requirement, orderID: Int, icon: CGFloat, departing: Bool) -> some View {
         let item = group.item
-        // 떠나는 카드는 이미 납품한 상태 그대로 보여 준다
         let owned = departing ? group.quantity : store.game.board.count(of: item)
         let fulfilled = owned >= group.quantity
+        let discovered = store.game.discovered.contains(item)
         let request = RecipeRequest(orderID: orderID, item: item)
         return Button {
             guard !hasModal, !departing else { return }
             recipeOrigin = request
             recipeRequest = request
         } label: {
-            ItemArt(name: item.assetName).frame(width: icon, height: icon)
-                .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(alignment: .bottomTrailing) {
-                    if showCount {
-                        Text("\(owned)/\(group.quantity)")
-                            .font(.system(size: 10, weight: .heavy, design: .rounded))
-                            .foregroundStyle(fulfilled ? Theme.energy : Color.white)
-                            .padding(.horizontal, 3).background(.black.opacity(0.85), in: Capsule())
-                    }
+            ItemArt(name: item.assetName)
+                .frame(width: icon, height: icon)
+                .background(
+                    RadialGradient(colors: [item.chain.tint.opacity(0.28), Theme.boardFrame],
+                                   center: .center, startRadius: 2, endRadius: icon / 1.5),
+                    in: RoundedRectangle(cornerRadius: 11)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 11).strokeBorder(.white.opacity(0.16), lineWidth: 1)
                 }
-                .overlay(alignment: showCount ? .topTrailing : .bottomTrailing) {
+                .overlay(alignment: .topTrailing) {
                     if fulfilled {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.black, Theme.energy)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(Theme.boardFrame, Theme.energy)
                     }
                 }
+                .overlay(alignment: .topLeading) {
+                    if !discovered {
+                        Image(systemName: "questionmark.circle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white, Theme.boardFrame)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if group.quantity > 1 {
+                        Text("×\(group.quantity)")
+                            .font(.system(size: min(badgeSize, 19), weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .background(Theme.boardFrame, in: Capsule())
+                    }
+                }
+                .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .accessibilityLabel(item.name)
-        .accessibilityValue("필요 \(group.quantity)개, 보유 \(owned)개")
+        .accessibilityValue("필요 \(group.quantity)개, 보유 \(owned)개"
+                            + (fulfilled ? ", 준비 완료" : "") + (discovered ? "" : ", 미발견"))
         .accessibilityHint("만드는 방법 보기")
         .accessibilityFocused($focusedRequirement, equals: request)
     }
 
-    private func card(_ order: SupplyOrder, groups: [Requirement], departing: Bool) -> some View {
-        let now = store.now
-        let reward = store.game.station.reward(for: order, at: now)
-        let ready = departing || order.isReady(on: store.game.board)
-        let edge = ready ? Theme.energy : order.isDaily ? Theme.credit : Theme.panelEdge
-        let daily = order.isDaily ? "일일 " : ""
-        let title = groups.count == 1 ? groups[0].title : order.isMixed ? "혼합 주문" : "묶음 주문"
-        let status: String
-        if departing {
-            status = daily + "납품 완료!"
-        } else if order.isExpress(at: now), let until = order.expressUntil {
-            let seconds = Int(ceil(until.timeIntervalSince(now)))
-            status = daily + String(format: "급행 %d:%02d", seconds / 60, seconds % 60) + (ready ? " 완료" : "")
-        } else {
-            status = ready ? daily + "완료" : daily + title
-        }
-        return VStack(spacing: height < 98 ? 1 : 3) {
-            HStack(spacing: 6) {
-                GuestPortrait(name: order.guestName).frame(width: min(44, icon), height: min(44, icon))
-                ForEach(groups) { group in
-                    requirementButton(group, orderID: order.id, showCount: order.items.count > 1, departing: departing)
-                }
-            }
-            HStack(spacing: 3) {
-                Image("topbar-credit").resizable().frame(width: 15, height: 15).clipShape(Circle())
-                    .accessibilityHidden(true)
-                Text(String(reward.credits))
-                    .accessibilityLabel("금화 \(reward.credits)")
-                if reward.darkMatter > 0 {
-                    Image("topbar-darkmatter").resizable().frame(width: 14, height: 14).clipShape(Circle())
-                        .accessibilityHidden(true)
-                    Text(String(reward.darkMatter))
-                        .accessibilityLabel("다크 매터 \(reward.darkMatter)")
-                }
-            }
-            .frame(height: 16)
-            GeometryReader { geo in
-                if ready {
-                    Button {
-                        deliver(order, buttonFrame: geo.frame(in: .named("station")))
-                    } label: {
-                        Text(status).frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Theme.energy, in: Capsule()).foregroundStyle(Theme.boardFrame)
+    private func guestButton(_ order: SupplyOrder, ready: Bool) -> some View {
+        let portrait = GuestPortrait(name: order.guestName)
+        let express = order.isExpress(at: store.now)
+        let station = store.game.station
+        return Button {
+            if !hasModal { replacement = order }
+        } label: {
+            portrait
+                .frame(width: 36, height: 36)
+                .background(Theme.boardFrame, in: Circle())
+                .frame(width: 44, height: 44)
+                .overlay(alignment: .bottomTrailing) {
+                    if express || order.isDaily {
+                        Image(systemName: express ? "timer" : "calendar")
+                            .font(.system(size: 10, weight: .black))
+                            .foregroundStyle(Theme.boardFrame)
+                            .frame(width: 16, height: 16)
+                            .background(Theme.credit, in: Circle())
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 16, height: 16)
+                            .background(Theme.boardFrame, in: Circle())
                     }
-                    .accessibilityIdentifier("deliver-\(order.id)")
-                } else {
-                    Text(status)
-                        .foregroundStyle(order.isDaily ? Theme.credit : Theme.selection)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }
-            .frame(height: height < 98 ? 20 : 26)
+                .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
-        .lineLimit(1).minimumScaleFactor(0.7)
-        .font(.system(size: 12, weight: .heavy, design: .rounded))
+        .accessibilityLabel("\(portrait.displayName) 주문 상세 및 교체")
+        .accessibilityValue(orderStatus(order, ready: ready)
+                            + (station.affinityUnlocked ? ", 호감도 \(station.affinity.hearts(order.guest))단계" : ""))
+    }
+
+    private func card(_ order: SupplyOrder, groups: [Requirement], icon: CGFloat, ready: Bool, departing: Bool, deliver: @escaping () -> Void) -> some View {
+        let edge = ready ? Theme.credit : Theme.panelEdge
+        let shell = RoundedRectangle(cornerRadius: 14)
+        return HStack(spacing: 6) {
+            guestButton(order, ready: ready)
+            ForEach(groups) { group in
+                requirementButton(group, orderID: order.id, icon: icon, departing: departing)
+            }
+            if ready {
+                Button(action: deliver) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 17, weight: .black))
+                        .foregroundStyle(Theme.boardFrame)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            LinearGradient(colors: [.white, Theme.credit], startPoint: .top, endPoint: .bottom),
+                            in: Circle()
+                        )
+                        .shadow(color: .black.opacity(0.5), radius: 2, y: 2)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        .accessibilityHidden(true)
+                }
+                .accessibilityLabel("\(GuestPortrait(name: order.guestName).displayName)에게 납품")
+                .accessibilityIdentifier("deliver-\(order.id)")
+            }
+        }
         .buttonStyle(.plain)
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 7)
         .frame(height: height)
-        .background(LinearGradient(colors: [edge.opacity(0.55), Theme.panel], startPoint: .top, endPoint: .bottom),
-                    in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(edge, lineWidth: 2))
+        .background(
+            LinearGradient(colors: [edge.opacity(0.65), Theme.panel, Theme.boardFrame],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: shell
+        )
+        .overlay {
+            shell.strokeBorder(edge, lineWidth: ready ? 2 : 1)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 
