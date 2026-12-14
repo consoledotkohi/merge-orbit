@@ -16,7 +16,7 @@ struct MergeScreen: View {
     var body: some View {
         GeometryReader { proxy in
             let fullHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
-            let layout = StationLayout(size: proxy.size, compact: fullHeight < 740,
+            let layout = StationLayout(size: proxy.size, fullHeight: fullHeight,
                                        largeText: textSize.isAccessibilitySize)
             station(layout)
                 .frame(width: layout.width)
@@ -227,20 +227,27 @@ private struct StationLayout {
 
     let controls: CGFloat
 
-    init(size: CGSize, compact: Bool, largeText: Bool) {
+    init(size: CGSize, fullHeight: CGFloat, largeText: Bool) {
+        let compact = fullHeight < 740
         self.compact = compact
         self.largeText = largeText
-        let buttonHeight: CGFloat = compact ? (largeText ? 72 : 66) : (largeText ? 74 : 64)
-        controls = compact ? buttonHeight : Self.infoHeight + 8 + buttonHeight
         width = min(480, max(0, size.width - 24))
         let columns = CGFloat(BoardLayout.columns)
         let rows = CGFloat(BoardLayout.rows)
         // BoardView uses a 4pt rim on both sides and 2.5pt between cells.
         let inset: CGFloat = 2 * 4 - 2.5
-        let fullHeight = (width - inset) * rows / columns + inset
+        let fullBoardHeight = (width - inset) * rows / columns + inset
+        let minimumButtonHeight: CGFloat = compact ? (largeText ? 72 : 66) : (largeText ? 74 : 64)
+        let minimumControls = compact ? minimumButtonHeight : Self.infoHeight + 8 + minimumButtonHeight
         let available = size.height - Self.hudHeight - OrderStrip.preferredHeight
-            - Self.gaugeHeight - controls - Self.gap * 3 - 8
-        boardHeight = min(fullHeight, max(0, available))
+            - Self.gaugeHeight - minimumControls - Self.gap * 3 - 8
+        boardHeight = min(fullBoardHeight, max(0, available))
+
+        // Only spend height left over after fitting the original board and outer margins.
+        let extraButtonHeight = fullHeight >= 852
+            ? min(96 - minimumButtonHeight, max(0, available - boardHeight))
+            : 0
+        controls = minimumControls + extraButtonHeight
     }
 }
 
@@ -249,25 +256,37 @@ private struct OrderBatchGauge: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 2) {
-                ForEach(0..<progress.total, id: \.self) { index in
-                    let filled = index < progress.completed
-                    Image(systemName: filled ? "star.fill" : "star")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(filled ? Color(red: 0.56, green: 0.33, blue: 0.04) : ToyPlanetSurface.ink)
-                }
+            ForEach(0..<progress.total, id: \.self) { index in
+                bead(at: index)
+                    .frame(width: 8, height: 12)
             }
-            Text("\(progress.completed)/\(progress.total)")
-                .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(ToyPlanetSurface.ink)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
-        .background(ToyPlanetSurface.cream, in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("주문 묶음 진행")
         .accessibilityValue("\(progress.total)건 중 \(progress.completed)건 완료")
         .accessibilityIdentifier("order-batch-progress")
+    }
+
+    @ViewBuilder
+    private func bead(at index: Int) -> some View {
+        let gold = Color(red: 1, green: 0.79, blue: 0.30)
+        if index < progress.completed {
+            Circle().fill(gold)
+                .frame(width: 8, height: 8)
+                .overlay {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 5, weight: .black))
+                        .foregroundStyle(ToyPlanetSurface.ink)
+                }
+        } else if index < progress.completed + 3 {
+            Circle().fill(ToyPlanetSurface.cream)
+                .overlay(Circle().strokeBorder(ToyPlanetSurface.ink, lineWidth: 1.5))
+                .frame(width: 10, height: 10)
+        } else {
+            Circle().fill(Color(red: 0.86, green: 0.79, blue: 1))
+                .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
+                .frame(width: 8, height: 8)
+        }
     }
 }
 
@@ -290,11 +309,13 @@ private struct TopBar: View {
     var body: some View {
         HStack(spacing: narrow ? 2 : 5) {
             Button { page = .profile } label: {
-                Chip(narrow: narrow, icon: "star.fill", value: store.game.station.level)
+                Chip(narrow: narrow, icon: "toy-planet-hud-star", value: store.game.station.level)
                     .overlay(alignment: .bottom) {
                         ProgressView(value: Double(store.game.station.experience),
                                      total: Double(store.game.station.experiencePerLevel))
                             .tint(Theme.selection).padding(.horizontal, 12)
+                            .padding(.bottom, 4)
+                            .allowsHitTesting(false)
                     }
             }
             .frame(width: narrow ? 52 : 64)
@@ -305,7 +326,7 @@ private struct TopBar: View {
                 Button { store.isEnergyPanelOpen.toggle() } label: {
                     Chip(
                         narrow: narrow,
-                        icon: "topbar-energy",
+                        icon: "toy-planet-hud-bolt",
                         value: store.game.energy.current,
                         dimmed: store.game.energy.current == 0,
                         next: store.game.energy.timeUntilNext(now: store.now)
@@ -320,31 +341,36 @@ private struct TopBar: View {
                         Text("x\(store.game.multiplier.rawValue)")
                             .font(.system(size: 13, weight: .heavy, design: .rounded))
                             .foregroundStyle(ToyPlanetSurface.ink)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 44, height: Chip.faceHeight)
                             .background(ToyPlanetSurface.cream, in: Capsule())
+                            .frame(height: 44)
+                            .contentShape(Rectangle())
                     }
                 }
             }
 
-            Chip(narrow: narrow, icon: "topbar-credit", value: store.game.station.credits)
+            Chip(narrow: narrow, icon: "toy-planet-hud-coin", value: store.game.station.credits)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("금화 \(store.game.station.credits)")
             Button { page = .matter } label: {
-                Chip(narrow: narrow, icon: "topbar-darkmatter", value: store.game.station.darkMatter)
+                Chip(narrow: narrow, icon: "toy-planet-hud-darkmatter", value: store.game.station.darkMatter)
             }
             .accessibilityLabel("다크 매터 \(store.game.station.darkMatter)")
             Button { page = .shop } label: {
-                Image("btn-shop").resizable().frame(width: 36, height: 36)
+                Image(decorative: "toy-planet-hud-shop-bag").resizable()
+                    .frame(width: 40, height: 40)
                     .frame(width: 44, height: 44)
                     .background(ToyPlanetSurface.cream, in: Circle())
-                    .accessibilityLabel("상점")
+                    .contentShape(Rectangle())
             }
+            .accessibilityLabel("상점")
         }
         .buttonStyle(.plain)
     }
 }
 
 private struct Chip: View {
+    static let faceHeight: CGFloat = 36
     @Environment(\.accessibilityReduceMotion) private var reduced
     let narrow: Bool
     let icon: String
@@ -359,21 +385,11 @@ private struct Chip: View {
     }
 
     var body: some View {
-        let size: CGFloat = narrow ? 24 : 30
         HStack(spacing: narrow ? 1 : 3) {
-            Group {
-                if icon == "star.fill" {
-                    Image(systemName: icon)
-                        .font(.system(size: size * 0.67, weight: .heavy))
-                        .foregroundStyle(Color(red: 0.59, green: 0.35, blue: 0.04))
-                        .frame(width: size, height: size)
-                        .background(Color(red: 1, green: 0.86, blue: 0.47), in: Circle())
-                } else {
-                    Image(icon).resizable().frame(width: size, height: size)
-                }
-            }
-            .clipShape(Circle()).opacity(dimmed ? 0.4 : 1)
-            .accessibilityHidden(true)
+            Image(icon).resizable()
+                .frame(width: 32, height: 32)
+                .opacity(dimmed ? 0.4 : 1)
+                .accessibilityHidden(true)
             VStack(spacing: 0) {
                 Text(displayValue)
                     .font(.system(size: 15, weight: .heavy, design: .rounded))
@@ -395,10 +411,12 @@ private struct Chip: View {
         }
         .padding(.leading, 1)
         .padding(.trailing, narrow ? 2 : 4)
-        .frame(height: 44)
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 44, maxWidth: .infinity)
+        .frame(height: Self.faceHeight)
         .background(ToyPlanetSurface.cream, in: Capsule())
         .overlay(Capsule().strokeBorder(ToyPlanetSurface.edge))
+        .frame(height: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -517,40 +535,35 @@ private struct InfoBar: View {
     }
 
     private var hint: String {
-        guidance.text
-    }
-
-    private var guidance: (text: String, compact: String) {
         let game = store.game
         if game.station.orders.contains(where: { $0.isReady(on: game.board) }) {
-            return (isBeforeFirstDelivery ? Self.firstOrderHint : "완료를 눌러 납품해 봐!", "납품하기")
+            return isBeforeFirstDelivery ? Self.firstOrderHint : "완료를 눌러 납품해 봐!"
         }
         var seen = Set<Cell>()
         for piece in store.pieceList {
             if !seen.insert(piece.cell).inserted, MergeGame.merge(piece.cell, piece.cell) != nil {
-                return ("같은 물건을 겹쳐 봐!", "같은 물건 합치기")
+                return "같은 물건을 겹쳐 봐!"
             }
         }
         if game.board.emptyCount == 0 {
             return game.storage.count < game.storageCapacity
-                ? ("창고로 물건을 옮겨 봐!", "창고로 옮기기")
-                : ("보드와 창고가 꽉 찼어.", "보드·창고 가득 참")
+                ? "창고로 물건을 옮겨 봐!"
+                : "보드와 창고가 꽉 찼어."
         }
-        if game.energy.current < game.multiplier.energyCost { return (Self.energyHint, "에너지 누르기") }
+        if game.energy.current < game.multiplier.energyCost { return Self.energyHint }
         if isBeforeFirstDelivery && game.discovered.isEmpty {
-            return ("할머님 정거장이에요. 채굴기부터!", "채굴기 누르기")
+            return "할머님 정거장이에요. 채굴기부터!"
         }
         if game.chapter == 1, game.station.deliveries > 0,
            let gate = game.buildings.first(where: { $0.id == 11 && $0.stage == 0 }), let cost = gate.cost {
             return game.station.credits >= cost
-                ? ("마을에서 도킹 게이트에 불을 켜요!", "게이트 켜기")
-                : ("금화를 더 모아 게이트에 불을 켜요!", "금화 더 모으기")
+                ? "마을에서 도킹 게이트에 불을 켜요!"
+                : "금화를 더 모아 게이트에 불을 켜요!"
         }
         if let selected = store.selected, case .generator = game.board[selected] {
-            let productionHint = "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
-            return (productionHint, productionHint)
+            return "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
         }
-        return ("번개 표시 생성기를 눌러 봐!", "생성기 누르기")
+        return "번개 표시 생성기를 눌러 봐!"
     }
 
     var body: some View {
@@ -558,7 +571,7 @@ private struct InfoBar: View {
         Button {
             if let current {
                 if pending == nil && offer == current { pending = current }
-            } else if hint == Self.energyHint, showsHint {
+            } else if opensEnergy {
                 store.isEnergyPanelOpen = true
             } else {
                 openInfo()
@@ -587,14 +600,12 @@ private struct InfoBar: View {
         }
     }
 
-    private var showsHint: Bool {
+    private var opensEnergy: Bool {
         switch store.selected.map({ store.game.board[$0] }) {
         case .item, .special: false
-        default: true
+        default: hint == Self.energyHint
         }
     }
-
-    private static let defaultGuide = "흩어진 물건은 정리로 모아요."
 
     private var content: some View {
         let selection = store.selected.map { store.game.board[$0] }
@@ -613,7 +624,7 @@ private struct InfoBar: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary(selection))
-        .accessibilityHint(offer == nil ? "정보 열기" : "대기 건너뛰기")
+        .accessibilityHint(offer != nil ? "대기 건너뛰기" : opensEnergy ? "에너지 충전 열기" : "정보 열기")
         .foregroundStyle(ToyPlanetSurface.ink)
         .padding(.horizontal, compact ? 6 : 12)
         .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity, alignment: .leading)
@@ -638,10 +649,14 @@ private struct InfoBar: View {
     }
 
     private func infoText(_ selection: Cell?, large: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        let lineLimit = switch selection {
+        case .item, .generator, .special: large ? 2 : 1
+        default: 1
+        }
+        return VStack(alignment: .leading, spacing: 1) {
             title(selection)
                 .font(.system(.subheadline, design: .rounded, weight: .heavy))
-                .lineLimit(large ? 2 : 1)
+                .lineLimit(lineLimit)
                 .minimumScaleFactor(0.75)
             if !large || offer != nil {
                 detail(selection)
@@ -657,10 +672,7 @@ private struct InfoBar: View {
         case .item(let item): return Text("\(item.name) · Lv\(item.level)")
         case .generator(let generator): return Text("\(generator.name) · Lv\(generator.level)")
         case .special(let source): return Text(source.name)
-        default:
-            let message = guidance
-            let isDefault = message.text == "번개 표시 생성기를 눌러 봐!"
-            return Text(textSize.isAccessibilitySize && !isDefault ? message.compact : "보드 정리")
+        default: return Text("보드 정리")
         }
     }
 
@@ -669,7 +681,7 @@ private struct InfoBar: View {
         case .item(let item): "\(item.name) \(item.level)단계. \(item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")"
         case .generator(let generator): "\(generator.name) \(generator.level)단계. \(hint)"
         case .special(let source): "\(source.name). 남은 \(source.remaining(at: store.now))회"
-        default: guidance.text
+        default: "보드 정리. \(hint)"
         }
     }
 
@@ -699,12 +711,7 @@ private struct InfoBar: View {
                     .foregroundStyle(Theme.boardFrame)
                 }
             }
-        default:
-            let message = guidance
-            let isDefault = message.text == "번개 표시 생성기를 눌러 봐!"
-            let text = isDefault ? Self.defaultGuide : message.text
-            Text(textSize.isAccessibilitySize ? (isDefault ? text : message.compact) : text)
-                .accessibilityLabel(text)
+        default: EmptyView()
         }
     }
 }
