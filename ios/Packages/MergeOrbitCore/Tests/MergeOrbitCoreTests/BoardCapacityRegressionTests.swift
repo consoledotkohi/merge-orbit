@@ -99,35 +99,107 @@ private struct CapacityPlay {
 }
 
 struct BoardCapacityRegressionTests {
-    @Test func chapterSevenBatchIsProducibleWithBasicGeneratorsAndFreeEnergy() throws {
+    @Test(arguments: [2, 4, 7])
+    func fullBatchIsProducibleWithBasicGeneratorsAndFreeEnergy(chapter: Int) throws {
         var play = CapacityPlay()
         var board = Board()
-        for (position, chain) in zip(BoardLayout.allPositions, ItemChain.allCases) {
+        let unlocked = ItemChain.allCases.filter { $0.unlockChapter <= chapter }
+        for (position, chain) in zip(BoardLayout.allPositions, unlocked) {
             board[position] = .generator(Generator(chain: chain))
         }
-        play.game = MergeGame(board: board, energy: Energy(now: play.now), chapter: 7)
+        play.game = MergeGame(board: board, energy: Energy(now: play.now), chapter: chapter)
         let orders = play.game.station.orders
-        try #require(orders.count == 8)
-        #expect(orders.filter { $0.items.map(\.level) == [5, 5] }.count == 3)
+        let count = chapter == 2 ? 6 : chapter == 4 ? 7 : 8
+        try #require(orders.count == count)
         #expect(orders.allSatisfy { (1...3).contains($0.items.count) })
-        let baseDrops = orders.reduce(0) { $0 + $1.value }
+        #expect(orders.flatMap(\.items).allSatisfy { unlocked.contains($0.chain) })
+        if chapter == 7 {
+            #expect(orders.filter { $0.items.map(\.level) == [5, 5] }.count == 3)
+            let baseDrops = orders.reduce(0) { $0 + $1.value }
+            #expect(baseDrops < 5 * 4 * (1 << 7) + 3 * 2 * (1 << 4))
+        }
         var orderGold = 0
         var receivedGold = 0
-        for order in orders {
+        for (index, order) in orders.enumerated() {
             for item in order.items { _ = try play.make(item) }
             let receiptResult = play.game.deliver(orderID: order.id, now: play.now, using: &play.rng)
             let receipt = try #require(receiptResult)
             orderGold += receipt.reward.credits
             receivedGold += receipt.credits
+            let remaining = count - index - 1
+            #expect((receipt.completedOrderBatch != nil) == (remaining == 0))
             try play.reload()
+            #expect(play.game.station.orders.count == (remaining == 0 ? count : remaining))
+            #expect(play.game.deliver(orderID: order.id, now: play.now, using: &play.rng) == nil)
         }
         let batch = try #require(play.game.station.lastCompletedOrderBatch)
-        #expect(baseDrops < 5 * 4 * (1 << 7) + 3 * 2 * (1 << 4))
         #expect(batch.earnedCredits == orderGold)
         #expect(batch.bonusCredits == orderGold / 10)
         #expect(play.game.station.credits == receivedGold)
         #expect(play.game.station.orderBatch.number == 2)
-        #expect(play.game.station.orderBatch.total == 8)
+        #expect(play.game.station.orderBatch.total == count)
+        #expect(play.game.station.energyRefillsRemaining == StationProgress.dailyEnergyRefillLimit)
+    }
+
+    @Test(arguments: [6, 7])
+    func lastTwoHardOrdersHaveAFreeProductionRoute(chapter: Int) throws {
+        var play = CapacityPlay()
+        // 당시 보드에 놓인 생성기 체인만 주문할 수 있다.
+        var board = Board()
+        let unlocked: [ItemChain] = [.miner, .hydrofarm, .cometTank]
+        for (position, chain) in zip(BoardLayout.allPositions, unlocked) {
+            board[position] = .generator(Generator(chain: chain))
+        }
+        play.game = MergeGame(board: board, energy: Energy(now: play.now), chapter: chapter)
+        let orders = play.game.station.displayOrders
+        try #require(orders.count == 8)
+        #expect(orders.flatMap(\.items).allSatisfy { unlocked.contains($0.chain) })
+        let hardest = orders.sorted { $0.value > $1.value }
+        for order in hardest.dropFirst(2) {
+            for item in order.items { _ = try play.make(item) }
+            #expect(play.game.deliver(orderID: order.id, now: play.now, using: &play.rng) != nil)
+        }
+        try play.reload()
+        let hard = Array(hardest.prefix(2))
+        #expect(Set(play.game.station.orders.map(\.id)) == Set(hard.map(\.id)))
+        #expect(hard.allSatisfy { $0.value > 32 })
+        var earned = play.game.station.orderBatch.earnedCredits
+
+        for remaining in [2, 1] {
+            let order = try #require(play.game.station.orders.first)
+            let lockedAt = order.freeReplacementAt - 1
+            let lockedStation = play.game.station
+            #expect(order.replacementCost(at: lockedAt) == SupplyOrder.paidReplacementCost)
+            #expect(play.game.replaceOrder(id: order.id, now: lockedAt) == false)
+            #expect(play.game.station == lockedStation)
+            play.now = max(play.now, order.freeReplacementAt)
+            let progress = play.game.station.orderBatch
+            let balance = play.game.station.credits
+            let replaced = play.game.replaceOrder(id: order.id, now: play.now)
+            try #require(replaced)
+            let easy = try #require(play.game.station.orders.first)
+            #expect(easy.id != order.id)
+            #expect(easy.items.map(\.level) == [5, 5])
+            #expect(play.game.station.orderBatch == progress)
+            #expect(play.game.station.credits == balance)
+            #expect(play.game.station.orders.count == remaining)
+            #expect(play.game.deliver(orderID: order.id, now: play.now, using: &play.rng) == nil)
+            for item in easy.items { _ = try play.make(item) }
+            let result = play.game.deliver(orderID: easy.id, now: play.now, using: &play.rng)
+            let receipt = try #require(result)
+            earned += receipt.reward.credits
+            try play.reload()
+            #expect(play.game.deliver(orderID: easy.id, now: play.now, using: &play.rng) == nil)
+            if remaining == 1 {
+                #expect(receipt.completedOrderBatch == OrderBatchCompletion(number: 1, total: 8,
+                                                                             earnedCredits: earned, bonusCredits: earned / 10))
+                #expect(play.game.station.orderBatch.number == 2)
+                #expect(play.game.station.orders.count == 8)
+            } else {
+                #expect(receipt.completedOrderBatch == nil)
+                #expect(play.game.station.orders.count == 1)
+            }
+        }
         #expect(play.game.station.energyRefillsRemaining == StationProgress.dailyEnergyRefillLimit)
     }
 

@@ -150,6 +150,48 @@ struct OrderTests {
         #expect(batch.bonusCredits == earned / 10)
     }
 
+    @Test(arguments: [1, 2])
+    func lastReadyOrdersSurviveReloadAtDailyReset(remaining: Int) throws {
+        var game = try unlockedGame()
+        var rng = FixedRandom(value: .max)
+        var earned = 0
+        for _ in 0..<(game.station.orders.count - remaining) {
+            let order = try #require(game.station.orders.first { $0.isDaily } ?? game.station.orders.first)
+            let receipt = game.deliver(orderID: order.id, now: start, using: &rng)
+            let delivered = try #require(receipt)
+            earned += delivered.reward.credits
+            #expect(delivered.completedOrderBatch == nil)
+        }
+        let surviving = game.station.displayOrders
+        let progress = game.station.orderBatch
+        let reset = game.station.nextReset
+        game = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+        game.resume(now: reset)
+        #expect(game.station.dailyCompleted == 0)
+        #expect(game.station.orderBatch == progress)
+        #expect(game.station.displayOrders.map(\.id) == surviving.map(\.id))
+        #expect(game.station.displayOrders.map(\.items) == surviving.map(\.items))
+        #expect(game.station.displayOrders.map(\.freeReplacementAt) == surviving.map(\.freeReplacementAt))
+        #expect(game.station.displayOrders.filter(\.isDaily).count == 1)
+
+        for (index, order) in surviving.enumerated() {
+            let result = game.deliver(orderID: order.id, now: reset, using: &rng)
+            let receipt = try #require(result)
+            earned += receipt.reward.credits
+            if index + 1 == remaining {
+                #expect(receipt.completedOrderBatch == OrderBatchCompletion(number: 1, total: 5,
+                                                                             earnedCredits: earned, bonusCredits: earned / 10))
+            } else {
+                #expect(receipt.completedOrderBatch == nil)
+            }
+            let saved = game.station
+            game = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+            #expect(game.deliver(orderID: order.id, now: reset, using: &rng) == nil)
+            #expect(game.station == saved)
+        }
+        #expect(game.station.orderBatch == OrderBatchProgress(number: 2, total: 5, completed: 0, earnedCredits: 0))
+    }
+
     @Test func chapterTransitionUsesNewSizeAfterFinishingCurrentBatch() throws {
         var game = try funded(stockedGame(), credits: 12_000)
         let first = try #require(game.station.orders.first)
@@ -277,9 +319,9 @@ struct OrderTests {
         let midnight = game.station.nextReset
         game.refreshDay(now: midnight.addingTimeInterval(-1))
         #expect(game.station.orders == old)
-        #expect(game.deliver(orderID: old[0].id, now: midnight) == nil)
+        game.refreshDay(now: midnight)
         #expect(game.station.dailyCompleted == 0)
-        #expect(game.station.orders[0].isDaily)
+        #expect(game.station.orders[0] == old[0].withDailyStatus(true))
         #expect(game.station.orders.dropFirst() == old.dropFirst())
         #expect(game.station.darkMatter == 3)
     }

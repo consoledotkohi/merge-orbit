@@ -90,6 +90,7 @@ struct CompoundOrderTests {
             let range = limits[chapter - 1]
             #expect(orders.count == totals[chapter - 1])
             #expect(orders.allSatisfy { range.contains($0.items.count) })
+            #expect(orders.filter { $0.items.count == 3 }.allSatisfy { $0.item.level >= 6 })
             #expect(orders[0].items.count == range.lowerBound)
             if chapter > 1 { #expect(orders.contains { $0.isMixed }) }
         }
@@ -114,6 +115,30 @@ struct CompoundOrderTests {
             #expect((7...8).contains(order.item.level))
             #expect(order.items.allSatisfy { (6...8).contains($0.level) })
         }
+    }
+
+    @Test func legacyFourItemDailyOrderSurvivesFirstReset() throws {
+        let item = Item(chain: .miner, level: 5)
+        let order = SupplyOrder(id: 1, item: item, additionalItems: [item, item, item],
+                                isDaily: true, freeReplacementAt: now + 30, expressUntil: now + 90)
+        let saved = try game(order: order, stock: order.items, chapter: 7)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        var station = try #require(json["station"] as? [String: Any])
+        station.removeValue(forKey: "batch")
+        station["construction"] = ["stages": ["15": 2]]
+        station["nextReset"] = now.timeIntervalSinceReferenceDate
+        json["station"] = station
+
+        var restored = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: json))
+        restored.resume(now: now)
+        #expect(restored.station.orders.first == order)
+        #expect(restored.station.dailyCompleted == 0)
+        let result = restored.deliver(orderID: order.id, now: now)
+        let delivery = try #require(result)
+        #expect(delivery.positions.count == 4)
+        #expect(delivery.reward == order.reward(at: now))
+        #expect(restored.station.orderBatch.earnedCredits == delivery.reward.credits)
+        #expect(restored.deliver(orderID: order.id, now: now) == nil)
     }
 
     @Test func existingChapterSevenOrderChangesOnlyWhenReissued() throws {

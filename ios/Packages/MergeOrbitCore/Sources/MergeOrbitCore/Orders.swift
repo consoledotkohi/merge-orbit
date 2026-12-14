@@ -324,8 +324,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         case 1: return []
         case 2: size = slot == 0 ? 1 : 2
         case 3: size = 2
-        case 4, 5: size = easy ? 2 : 2 + (nextID % 2)
-        default: size = easy && !stuck ? 2 : 3
+        case 4, 5: size = !easy && first.level >= 6 ? 2 + (nextID % 2) : 2
+        default: size = stuck || (!easy && first.level >= 6) ? 3 : 2
         }
         guard size > 1 else { return [] }
         let bulk = projects.completed(Building.workshop) && slot == 3
@@ -356,11 +356,11 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     private mutating func issue(slot: Int, replacing index: Int? = nil, board: Board,
                                 chapter: Int, now: Date, isDaily: Bool = false,
-                                freeWithFullStorage: Bool = false) {
+                                freeWithFullStorage: Bool = false, easierTail: Bool = false) {
         let orderLevels = orderLevels(chapter: chapter)
         let lowest = orderLevels.lowerBound
         let isStuck = board.isStuck
-        let easy = slot == 0 || (chapter >= 3 && (slot == 3 || slot == 5))
+        let easy = easierTail || slot == 0 || (chapter >= 3 && (slot == 3 || slot == 5))
         let easyLevel = chapter >= 7 && !isStuck ? 5 : lowest
         let levels = easy ? easyLevel...easyLevel : (lowest + 1)...orderLevels.upperBound
         let active = board.generatorChains
@@ -378,7 +378,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             options = ready
         } else if !available.isEmpty {
             options = available
-        } else if !fallback.isEmpty {
+        } else if !easierTail && !fallback.isEmpty {
             let closestLevel = fallback[0].level
             options = easy ? fallback.filter { $0.level == closestLevel } : fallback
         } else {
@@ -490,7 +490,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
     private mutating func updateDailyOrder(board: Board, chapter: Int, now: Date, newDay: Bool = false) {
         guard let index = dailyOrderIndex else { return }
         let eligible = dailyCompleted < dailyLimit
-        if newDay && eligible {
+        // 마지막 카드나 구저장의 4품목 카드는 새 일일 횟수를 부여해도 요청을 보존한다.
+        if newDay && eligible && orders.count > 2 && orders[index].items.count <= 3 {
             issue(slot: batch?.slots[index] ?? index, replacing: index, board: board,
                   chapter: chapter, now: now, isDaily: true)
         } else if orders[index].isDaily != eligible {
@@ -586,9 +587,16 @@ public struct StationProgress: Codable, Equatable, Sendable {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return false }
         let price = orders[slot].replacementCost(at: now)
         guard price <= maxCost, spendCredits(price) else { return false }
+        // 후반 묶음에서 쉬운 주문이 모두 끝났으면 남은 카드도 무료 교체로 낮출 수 있다.
+        let easyLevel = chapter >= 7 ? 5 : orderLevels(chapter: chapter).lowerBound
+        let easyValue = 1 << easyLevel // 쉬운 주문 두 품목의 1단계 생산량
+        let easierTail = price == 0 && chapter >= 6 && orders.count <= 2 && !board.isStuck
+            && orders.indices.allSatisfy {
+                !orders[$0].isReady(on: board) && ($0 == slot || orders[$0].value > easyValue)
+            }
         issue(slot: batch?.slots[slot] ?? slot, replacing: slot, board: board,
               chapter: chapter, now: now, isDaily: orders[slot].isDaily,
-              freeWithFullStorage: price == 0 && storageFull)
+              freeWithFullStorage: price == 0 && storageFull, easierTail: easierTail)
         return true
     }
 
