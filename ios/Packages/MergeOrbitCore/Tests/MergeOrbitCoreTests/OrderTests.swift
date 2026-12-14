@@ -449,6 +449,7 @@ struct ChapterFlowTests {
         for chapter in 1...7 {
             #expect(game.chapter == chapter)
             let startingGold = game.station.credits
+            let easyOrder = game.station.orders[0]
             let buildings = game.buildings
             #expect(buildings.count == 6)
             #expect(buildings.reduce(0) { $0 + $1.maxStage } == stageCounts[chapter - 1])
@@ -467,6 +468,7 @@ struct ChapterFlowTests {
             let data = try JSONEncoder().encode(game)
             game = try JSONDecoder().decode(MergeGame.self, from: data)
             #expect(game.chapter == min(chapter + 1, 7))
+            #expect(game.station.orders[0] == easyOrder)
             #expect(startingGold - game.station.credits == chapterCosts[chapter - 1])
             let sources = BoardLayout.allPositions.compactMap { position -> SpecialGenerator? in
                 guard case .special(let source) = game.board[position] else { return nil }
@@ -490,7 +492,9 @@ struct ChapterFlowTests {
             #expect(Set(game.station.orders.map(\.item)).count == game.station.orders.count)
         }
         #expect(game.buildings.allSatisfy { $0.isComplete })
-        #expect(game.station.orders.allSatisfy { (6...8).contains($0.item.level) })
+        #expect(game.station.orders[0].items.map(\.level) == [5, 5])
+        #expect(game.station.orders[0].isMixed)
+        #expect(game.station.orders.dropFirst().allSatisfy { (7...8).contains($0.item.level) })
     }
 
     @Test func fullBoardDoesNotSpendGoldOrLoseGenerator() throws {

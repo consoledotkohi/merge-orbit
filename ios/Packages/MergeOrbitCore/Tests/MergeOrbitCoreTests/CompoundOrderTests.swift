@@ -7,10 +7,10 @@ struct CompoundOrderTests {
     let ore = Item(chain: .miner, level: 4)
     let berry = Item(chain: .hydrofarm, level: 5)
 
-    private func game(order: SupplyOrder, stock: [Item]) throws -> MergeGame {
+    private func game(order: SupplyOrder, stock: [Item], chapter: Int = 1) throws -> MergeGame {
         var board = Board()
         for (cell, item) in zip(BoardLayout.allPositions, stock) { board[cell] = .item(item) }
-        let game = MergeGame(board: board, energy: Energy(now: now))
+        let game = MergeGame(board: board, energy: Energy(now: now), chapter: chapter)
         let data = try JSONEncoder().encode(game)
         var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         var station = try #require(json["station"] as? [String: Any])
@@ -80,8 +80,8 @@ struct CompoundOrderTests {
     }
 
     @Test func chapterRulesAndEasySlot() {
-        let limits = [1...1, 1...2, 2...2, 2...3, 2...3, 3...3, 3...4]
-        for chapter in 1...7 {
+        let limits = [1...1, 1...2, 2...2, 2...3, 2...3, 3...3]
+        for chapter in 1...6 {
             let game = MergeGame(energy: Energy(now: now), chapter: chapter)
             let orders = game.station.orders
             let range = limits[chapter - 1]
@@ -89,5 +89,48 @@ struct CompoundOrderTests {
             #expect(orders[0].items.count == range.lowerBound)
             if chapter > 1 { #expect(orders.contains { $0.isMixed }) }
         }
+    }
+
+    @Test func chapterSevenIssuesShortMixedOrderOnlyInEasySlot() {
+        let game = MergeGame(energy: Energy(now: now), chapter: 7)
+        let orders = game.station.orders
+        #expect(orders[0].items.map(\.level) == [5, 5])
+        #expect(orders[0].isMixed)
+        #expect(orders[0].guest == .oldlumen)
+        #expect(orders[0].reward(at: now).credits == 144)
+        #expect(orders[1].guest == .nova)
+        for order in orders.dropFirst() {
+            #expect(order.items.count == 4)
+            #expect((7...8).contains(order.item.level))
+            #expect(order.items.allSatisfy { (6...8).contains($0.level) })
+        }
+    }
+
+    @Test func existingChapterSevenOrderChangesOnlyWhenReissued() throws {
+        let items = [ItemChain.miner, .hydrofarm, .cometTank].map { Item(chain: $0, level: 6) }
+        let old = SupplyOrder(id: 1, item: items[0], additionalItems: Array(items.dropFirst()),
+                              isDaily: false, freeReplacementAt: now.addingTimeInterval(StationProgress.freeWait),
+                              visitor: .oldlumen)
+        var loaded = try game(order: old, stock: items, chapter: 7)
+        loaded.refreshDay(now: now)
+        #expect(loaded.station.orders[0] == old)
+        var replaced = loaded
+        #expect(replaced.replaceOrder(id: old.id, now: old.freeReplacementAt) == true)
+        #expect(replaced.station.orders[0].items.map(\.level) == [5, 5])
+        #expect(replaced.station.orders[0].isMixed)
+        #expect(replaced.station.orders.dropFirst() == loaded.station.orders.dropFirst())
+
+        let receipt = loaded.deliver(orderID: old.id, now: now)
+        let delivery = try #require(receipt)
+        #expect(delivery.order == old)
+        #expect(delivery.reward.credits == 432)
+        let next = loaded.station.orders[0]
+        #expect(loaded.station.displayOrders.last?.id == next.id)
+        #expect(next.items.map(\.level) == [5, 5])
+        #expect(next.isMixed)
+
+        #expect(loaded.replaceOrder(id: next.id, now: next.freeReplacementAt) == true)
+        #expect(loaded.station.orders[0].items.map(\.level) == [5, 5])
+        #expect(loaded.station.orders[0].isMixed)
     }
 }

@@ -278,7 +278,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     /// 첫 슬롯은 최소 개수와 최저 단계로 만든다. 급행은 단일 체인으로 발급해 만료 시 일반 주문이 된다.
     private func requirements(first: Item, slot: Int, board: Board, chapter: Int,
-                              chains: [ItemChain], express: Bool) -> [Item] {
+                              chains: [ItemChain], express: Bool, shortEasyOrder: Bool) -> [Item] {
         let size: Int
         switch chapter {
         case 1: return []
@@ -286,12 +286,13 @@ public struct StationProgress: Codable, Equatable, Sendable {
         case 3: size = 2
         case 4, 5: size = slot == 0 ? 2 : 2 + (nextID % 2)
         case 6: size = 3
+        case 7 where shortEasyOrder: size = 2
         default: size = slot == 0 ? 3 : 4
         }
         guard size > 1 else { return [] }
         let bulk = projects.completed(Building.workshop) && slot == 3
         let story = projects.completed(Building.library) && slot == 2 && chains.contains(.relic)
-        let levels = orderLevels(chapter: chapter)
+        let levels = slot == 0 ? first.level...first.level : orderLevels(chapter: chapter)
         var requested = [first]
         for index in 1..<size {
             if bulk && index == 1 {
@@ -304,7 +305,6 @@ public struct StationProgress: Codable, Equatable, Sendable {
             if pool.isEmpty { pool = chains }
             let options = pool.flatMap { chain in
                 levels.compactMap { level -> Item? in
-                    if slot == 0 && level != levels.lowerBound { return nil }
                     let item = Item(chain: chain, level: level)
                     return requested.contains(item) ? nil : item
                 }
@@ -321,7 +321,10 @@ public struct StationProgress: Codable, Equatable, Sendable {
                                 freeWithFullStorage: Bool = false) {
         let orderLevels = orderLevels(chapter: chapter)
         let lowest = orderLevels.lowerBound
-        let levels = slot == 0 ? lowest...lowest : (lowest + 1)...orderLevels.upperBound
+        let isStuck = board.isStuck
+        let shortEasyOrder = chapter == 7 && slot == 0 && !isStuck
+        let easyLevel = shortEasyOrder ? 5 : lowest
+        let levels = slot == 0 ? easyLevel...easyLevel : (lowest + 1)...orderLevels.upperBound
         let active = board.generatorChains
         let chains = ItemChain.allCases.filter { active.contains($0) || $0.unlockChapter == 1 }
         let candidates = levels.flatMap { level in chains.map { Item(chain: $0, level: level) } }
@@ -342,8 +345,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         // 챕터 7에서는 올드 루멘과 노바가 체인과 상관없이 섞여 찾아온다.
         let visitor: GuestSpecies? = chapter >= 7 ? [.oldlumen, .nova, nil][nextID % 3] : nil
         var requested = [item] + requirements(first: item, slot: slot, board: board, chapter: chapter,
-                                              chains: chains, express: express)
-        if board.isStuck {
+                                              chains: chains, express: express, shortEasyOrder: shortEasyOrder)
+        if isStuck {
             if freeWithFullStorage {
                 if let item = rescueItem(on: board, levels: orderLevels) { requested = [item] }
             } else if !SupplyOrder.canFill(requested, on: board),

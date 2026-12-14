@@ -135,6 +135,22 @@ struct OrderReplacementTests {
         }
     }
 
+    @Test func chapterSevenKeepsStuckBoardRescueRules() throws {
+        let items = (3...5).map { Item(chain: .miner, level: $0) }
+        let open = openGame(chapter: 7)
+        let order = open.station.orders[0]
+        let full = Array(repeating: items[0], count: open.storageCapacity)
+        let board = stuckBoard(items)
+        var withRoom = try replacing(open, board: board)
+        var withoutRoom = try replacing(open, board: board, storage: full)
+        try #require(board.isStuck)
+        try #require(!hasReadyOrder(withRoom))
+        #expect(withRoom.replaceOrder(id: order.id, now: order.freeReplacementAt) == true)
+        #expect(withRoom.station.orders[0].items == items)
+        #expect(withoutRoom.replaceOrder(id: order.id, now: order.freeReplacementAt) == true)
+        #expect(withoutRoom.station.orders[0].items == [items[0]])
+    }
+
     @Test func mergeOrCapsuleMeansNotStuck() {
         var board = stuckBoard([Item(chain: .miner, level: 3), Item(chain: .miner, level: 3)])
         #expect(!board.isStuck)
