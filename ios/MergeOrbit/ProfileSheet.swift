@@ -428,6 +428,7 @@ private struct GuestList: View {
 
 /** 손님 칸을 누르면: 하트, 다음 하트까지, 열린 사연 목록 */
 private struct GuestStorySheet: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let guest: Guest
     let station: StationProgress
     let close: () -> Void
@@ -468,22 +469,33 @@ private struct GuestStorySheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             ForEach(Array(guest.species.stories.enumerated()), id: \.offset) { index, line in
                 let open = index < hearts
-                HStack(alignment: .top, spacing: 8) {
+                let layout = open && typeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                    : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+                let text = open ? line : "하트 \(index + 1)개가 되면 열려요"
+                layout {
                     Image(systemName: open ? "heart.fill" : "lock.fill")
                         .font(.subheadline)
                         .foregroundStyle(open ? ProfileColor.pink : ProfileColor.ink)
                         .fixedSize()
                         .accessibilityHidden(true)
-                    Text(open ? line : "하트 \(index + 1)개가 되면 열려요")
+                    Text(open ? keepingFinalPunctuationTogether(text) : text)
                         .font(.subheadline.weight(open ? .semibold : .regular))
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                        .accessibilityLabel(Text(text))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    private func keepingFinalPunctuationTogether(_ line: String) -> String {
+        guard let punctuation = line.last, punctuation.isPunctuation else { return line }
+        // A word joiner keeps the punctuation with the preceding character when wrapping.
+        return "\(line.dropLast())\u{2060}\(punctuation)"
     }
 
     @ViewBuilder
