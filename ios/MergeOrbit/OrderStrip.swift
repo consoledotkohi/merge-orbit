@@ -447,7 +447,7 @@ struct OrderStrip: View {
         } label: {
             portrait
                 .frame(width: layout.portraitDiameter, height: layout.portraitDiameter)
-                .overlay(alignment: .bottomTrailing) {
+                .overlay(alignment: .topTrailing) {
                     Group {
                         if express {
                             Image(decorative: "clay-timer").resizable().scaledToFit()

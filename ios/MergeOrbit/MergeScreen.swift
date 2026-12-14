@@ -17,8 +17,7 @@ struct MergeScreen: View {
         GeometryReader { proxy in
             let fullHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
             let layout = StationLayout(size: proxy.size, fullHeight: fullHeight,
-                                       largeText: textSize.isAccessibilitySize,
-                                       usesBasicBoard: Appearance.shared.board == "board-basic")
+                                       largeText: textSize.isAccessibilitySize)
             station(layout)
                 .frame(width: layout.width)
                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
@@ -234,12 +233,12 @@ private struct StationLayout {
 
     let controls: CGFloat
 
-    @MainActor init(size: CGSize, fullHeight: CGFloat, largeText: Bool, usesBasicBoard: Bool) {
+    @MainActor init(size: CGSize, fullHeight: CGFloat, largeText: Bool) {
         let compact = fullHeight < 740
         self.compact = compact
         width = min(480, max(0, size.width - 24))
         orderHeight = compact ? OrderStrip.compactHeight : OrderStrip.preferredHeight
-        let fullBoardHeight = BoardView.fittedHeight(for: width, usesBasicBoard: usesBasicBoard)
+        let fullBoardHeight = BoardView.fittedHeight(for: width)
         infoHeight = largeText ? 64 : (compact ? 44 : 56)
         let minimumButtonHeight: CGFloat = compact ? (largeText ? 70 : 64) : (largeText ? 78 : 76)
         let minimumControls = compact ? minimumButtonHeight : infoHeight + 4 + minimumButtonHeight

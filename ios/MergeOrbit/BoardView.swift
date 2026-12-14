@@ -20,12 +20,12 @@ struct BoardView: View {
     private static let spacing: CGFloat = 2.5
     private var spacing: CGFloat { Self.spacing }
 
-    static func fittedHeight(for width: CGFloat, usesBasicBoard: Bool) -> CGFloat {
-        let inset = 2 * rim(usesBasicBoard) - spacing
+    static func fittedHeight(for width: CGFloat) -> CGFloat {
+        let inset = 2 * rim - spacing
         return (width - inset) * CGFloat(BoardLayout.rows) / CGFloat(BoardLayout.columns) + inset
     }
 
-    private static func rim(_ usesBasicBoard: Bool) -> CGFloat { usesBasicBoard ? 15 : 4 }
+    private static let rim: CGFloat = 15
 
     private struct DragState: Equatable {
         let from: BoardPosition
@@ -39,9 +39,8 @@ struct BoardView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let usesBasicBoard = Appearance.shared.board == "board-basic"
-            let rim = Self.rim(usesBasicBoard)
-            let side = cellSide(for: proxy.size, rim: rim)
+            let side = cellSide(for: proxy.size)
+            let compact = proxy.size.width < 390
             let size = CGSize(
                 width: side * CGFloat(BoardLayout.columns) + spacing * CGFloat(BoardLayout.columns - 1),
                 height: side * CGFloat(BoardLayout.rows) + spacing * CGFloat(BoardLayout.rows - 1)
@@ -57,9 +56,8 @@ struct BoardView: View {
                     CellView(
                         cell: cell,
                         position: position,
-                        usesBasicBoard: usesBasicBoard,
                         isSelected: isSelected,
-                        isHint: usesBasicBoard && !isSelected && cell == hintCell,
+                        isHint: !isSelected && cell == hintCell,
                         isMergeTarget: isMergeTarget(position, hovered: hovered),
                         hidesContent: isDragSource
                     )
@@ -86,7 +84,7 @@ struct BoardView: View {
                 }
 
                 ForEach(store.pieceList) { piece in
-                    pieceView(piece, side: side, hovered: hovered, hintCell: usesBasicBoard ? nil : hintCell)
+                    pieceView(piece, side: side, hovered: hovered, compact: compact)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -105,29 +103,20 @@ struct BoardView: View {
                 }
             }
             .rattle(reduced ? 0 : store.boardShakeToken)
-            .padding(rim)
-            .background {
-                if usesBasicBoard {
-                    BasicBoardTray()
-                } else {
-                    let tray = RoundedRectangle(cornerRadius: 14)
-                    tray.fill(LinearGradient(colors: [Theme.panelEdge, Theme.boardFrame], startPoint: .top, endPoint: .bottom))
-                        .overlay(tray.stroke(Theme.selection.opacity(0.35)))
-                }
-            }
-            .shadow(color: usesBasicBoard ? .clear : .black.opacity(0.42), radius: 6, y: 5)
+            .padding(Self.rim)
+            .background { ClayBoardTray() }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
     // MARK: 말
 
-    private func pieceView(_ piece: Piece, side: CGFloat, hovered: BoardPosition?, hintCell: Cell?) -> some View {
+    private func pieceView(_ piece: Piece, side: CGFloat, hovered: BoardPosition?, compact: Bool) -> some View {
         let lifted = dragState?.from == piece.position
         let home = center(of: piece.position, side: side)
         let target: CGPoint = lifted ? (liftedPosition(hovered: hovered, side: side) ?? home) : home
         let idle = dragState == nil
-        let isHint = idle && hintCell != nil && piece.cell == hintCell && store.selected != piece.position
+        let seatedScale: CGFloat = if compact, case .item = piece.cell { 0.90 } else { 1 }
         return MovingPiece(
             piece: piece,
             stride: side + spacing,
@@ -137,10 +126,10 @@ struct BoardView: View {
             tilt: dragState?.tilt ?? 0,
             isMergeTarget: isMergeTarget(piece.position, hovered: hovered),
             breathes: idle && store.selected == piece.position && store.selectedMergePieceID != piece.id,
-            isHint: isHint
+            isHint: false
         )
         .frame(width: side, height: side)
-        .scaleEffect(lifted ? 1.2 : 1)
+        .scaleEffect(lifted ? 1.2 : seatedScale)
         .shadow(color: .black.opacity(lifted ? 0.55 : 0), radius: lifted ? 10 : 0, y: lifted ? 9 : 0)
         .animation(.spring(duration: 0.2, bounce: 0.5), value: lifted)
         .position(target)
@@ -232,8 +221,8 @@ struct BoardView: View {
 
     // MARK: 좌표 계산
 
-    private func cellSide(for size: CGSize, rim: CGFloat) -> CGFloat {
-        let available = CGSize(width: size.width - 2 * rim, height: size.height - 2 * rim)
+    private func cellSide(for size: CGSize) -> CGFloat {
+        let available = CGSize(width: size.width - 2 * Self.rim, height: size.height - 2 * Self.rim)
         let byWidth = (available.width - spacing * CGFloat(BoardLayout.columns - 1)) / CGFloat(BoardLayout.columns)
         let byHeight = (available.height - spacing * CGFloat(BoardLayout.rows - 1)) / CGFloat(BoardLayout.rows)
         return max(1, min(byWidth, byHeight))
@@ -259,7 +248,7 @@ struct BoardView: View {
     }
 }
 
-private struct BasicBoardTray: View {
+private struct ClayBoardTray: View {
     var body: some View {
         Image(decorative: "clay-board-tray")
             .resizable()
@@ -278,42 +267,41 @@ private struct BasicBoardTray: View {
 private struct CellView: View {
     let cell: Cell
     let position: BoardPosition
-    let usesBasicBoard: Bool
     let isSelected: Bool
     let isHint: Bool
     let isMergeTarget: Bool
     let hidesContent: Bool
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: usesBasicBoard && cell != .scrap ? 8 : 6) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: cell == .scrap ? 6 : 8) }
     private let gold = Color(red: 255 / 255, green: 201 / 255, blue: 77 / 255)
 
     var body: some View {
         ZStack {
-            if usesBasicBoard && cell != .scrap {
+            if cell != .scrap {
                 let tile = isMergeTarget ? "clay-board-target"
                     : isSelected && !hidesContent ? "clay-board-selected" : "clay-board-cell"
-                Image(decorative: tile).resizable()
+                Image(decorative: tile)
+                    .resizable()
+                    .overlay {
+                        if tile == "clay-board-cell", let tint = BoardTheme.tint(at: position) {
+                            tint.opacity(0.23)
+                                .mask { Image(decorative: tile).resizable() }
+                                .blendMode(.multiply)
+                        }
+                    }
             } else {
-                Image(cell == .scrap ? "cell-scrap" : "cell-empty")
+                Image(decorative: "cell-scrap")
                     .resizable()
                     // Scrap is baked into a 50-unit tile. The metal spans x=9...42.
-                    .scaleEffect(cell == .scrap ? 45.0 / 33 : 1)
+                    .scaleEffect(45.0 / 33)
                     .clipShape(shape)
-                    .accessibilityHidden(true)
             }
 
-            // 보드 테마: 빈칸 그림 위에 테마 색을 엷게 겹친다
-            if cell != .scrap, let tint = BoardTheme.tint(at: position) {
-                shape.fill(tint.opacity(0.42))
-                    .blendMode(.overlay)
-                    .accessibilityHidden(true)
-            }
-
-            if isMergeTarget && (!usesBasicBoard || cell == .scrap) {
+            if isMergeTarget && cell == .scrap {
                 shape
                     .stroke(Theme.energy, lineWidth: 3)
                     .shadow(color: Theme.energy, radius: 6)
-            } else if isSelected && !hidesContent && (!usesBasicBoard || cell == .scrap) {
-                shape.stroke(usesBasicBoard ? gold : Theme.selection, lineWidth: 2.5)
+            } else if isSelected && !hidesContent && cell == .scrap {
+                shape.stroke(gold, lineWidth: 2.5)
             } else if isHint && !isMergeTarget {
                 Image(decorative: "toy-planet-hud-star")
                     .resizable().scaledToFit()
