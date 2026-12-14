@@ -25,7 +25,9 @@ private struct OrderCounterLayout {
     static let touch: CGFloat = 44
     static let itemGap: CGFloat = 4
     static let compactArtwork: CGFloat = 30
-    static let compactGap: CGFloat = 1
+    static let roomyArtwork: CGFloat = 32
+    static let roomyPickerWidth: CGFloat = roomyArtwork * 3 + itemGap * 2 + 12
+    static let deliveryDiameter: CGFloat = 40
     static let ticketHeight: CGFloat = 38
     static let preferredHeight: CGFloat = touch * 2 + 4
 
@@ -41,15 +43,29 @@ private struct OrderCounterLayout {
     }
 
     var recipeWidth: CGFloat { stacksActions ? ticketWidth : ticketWidth - Self.touch * 2 }
+
+    var pickerArtwork: CGFloat { recipeWidth >= Self.roomyPickerWidth ? Self.roomyArtwork : Self.compactArtwork }
+    var pickerGap: CGFloat { min(Self.itemGap, (recipeWidth - 3 * pickerArtwork) / 2) }
 }
 
 private enum OrderCounterColor {
     static let ink = Color(red: 0.28, green: 0.16, blue: 0.40)
-    static let edge = Color(red: 0.74, green: 0.54, blue: 0.77)
+    static let edge = Color(red: 205.0 / 255, green: 184.0 / 255, blue: 1)
     static let cream = Color(red: 1, green: 0.97, blue: 0.90)
     static let rose = Color(red: 0.93, green: 0.79, blue: 0.89)
-    static let gold = Color(red: 0.94, green: 0.62, blue: 0.16)
-    static let green = Color(red: 0.08, green: 0.42, blue: 0.23)
+    static let gold = Color(red: 1, green: 201.0 / 255, blue: 77.0 / 255)
+    static let green = Color(red: 31.0 / 255, green: 168.0 / 255, blue: 90.0 / 255)
+    static let greenShade = Color(red: 26.0 / 255, green: 143.0 / 255, blue: 77.0 / 255)
+
+    static func portraitRing(for guest: GuestSpecies) -> Color {
+        switch guest {
+        case .tinkerbot, .sparky, .nova: Color(red: 1, green: 0.81, blue: 0.49)
+        case .porong, .lepto, .oldlumen: Color(red: 0.65, green: 0.87, blue: 0.71)
+        case .pengla, .fros, .lumiwhale: Color(red: 0.65, green: 0.82, blue: 0.97)
+        case .murimuri, .kkumul, .octo: Color(red: 0.98, green: 0.70, blue: 0.78)
+        case .echoling, .owlprof: edge
+        }
+    }
 }
 
 struct OrderStrip: View {
@@ -350,24 +366,6 @@ struct OrderStrip: View {
         return ItemArt(name: group.item.assetName)
             .frame(width: size, height: size)
             .shadow(color: OrderCounterColor.ink.opacity(0.5), radius: 0.7, y: 1)
-            .overlay(alignment: .bottomTrailing) {
-                if owned >= group.quantity {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 8, weight: .black))
-                        .frame(width: 13, height: 13)
-                        .foregroundStyle(.white)
-                        .background(OrderCounterColor.green, in: Circle())
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if !store.game.discovered.contains(group.item) {
-                    Image(systemName: "questionmark")
-                        .font(.system(size: 8, weight: .black))
-                        .frame(width: 12, height: 12)
-                        .foregroundStyle(.white)
-                        .background(OrderCounterColor.ink, in: Circle())
-                }
-            }
             .overlay(alignment: .top) {
                 if group.quantity > 1 {
                     Text("×\(group.quantity)")
@@ -378,16 +376,28 @@ struct OrderStrip: View {
                         .background(OrderCounterColor.ink, in: Capsule())
                 }
             }
+            .frame(height: OrderCounterLayout.touch)
+            .overlay(alignment: .bottomTrailing) {
+                if owned >= group.quantity {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .black))
+                        .frame(width: 16, height: 16)
+                        .foregroundStyle(.white)
+                        .background(OrderCounterColor.greenShade, in: Circle())
+                        .padding(.bottom, 1)
+                        .allowsHitTesting(false)
+                }
+            }
             .accessibilityHidden(true)
     }
 
-    private func requirementButton(_ group: Requirement, orderID: Int, departing: Bool) -> some View {
+    private func requirementButton(_ group: Requirement, orderID: Int, size: CGFloat, departing: Bool) -> some View {
         let request = RecipeRequest(orderID: orderID, item: group.item)
         return Button {
             guard !departing else { return }
             openRecipe(request, origin: request)
         } label: {
-            requirementArtwork(group, size: 36, departing: departing)
+            requirementArtwork(group, size: size, departing: departing)
                 .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                 .contentShape(Rectangle())
         }
@@ -397,7 +407,7 @@ struct OrderStrip: View {
         .accessibilityFocused($focusedRequirement, equals: request)
     }
 
-    private func recipePickerButton(_ groups: [Requirement], orderID: Int, departing: Bool) -> some View {
+    private func recipePickerButton(_ groups: [Requirement], orderID: Int, layout: OrderCounterLayout, departing: Bool) -> some View {
         let picker = RecipeRequest(orderID: orderID, item: nil)
         let visible = groups.count > 3 ? groups.prefix(2) : groups.prefix(3)
         let more = groups.count - visible.count
@@ -405,15 +415,15 @@ struct OrderStrip: View {
             guard !departing else { return }
             openRecipe(picker, origin: picker, groups: groups)
         } label: {
-            HStack(spacing: OrderCounterLayout.compactGap) {
+            HStack(spacing: layout.pickerGap) {
                 ForEach(visible) { group in
-                    requirementArtwork(group, size: OrderCounterLayout.compactArtwork, departing: departing)
+                    requirementArtwork(group, size: layout.pickerArtwork, departing: departing)
                 }
                 if more > 0 {
                     Text("+\(more)")
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .foregroundStyle(OrderCounterColor.ink)
-                        .frame(width: OrderCounterLayout.compactArtwork)
+                        .frame(width: layout.pickerArtwork)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -444,17 +454,24 @@ struct OrderStrip: View {
         let fraction = CGFloat(min(1, max(0, remaining / StationProgress.expressWindow)))
         let badge = express ? "timer" : order.isDaily ? "calendar" : "arrow.clockwise"
         let station = store.game.station
+        let ring = OrderCounterColor.portraitRing(for: order.guest)
         return Button {
             if !hasModal { replacement = order }
         } label: {
             portrait
-                .frame(width: 36, height: 36)
+                .frame(width: 34, height: 34)
+                .frame(width: 40, height: 40)
                 .background(
                     LinearGradient(colors: [.white, OrderCounterColor.rose],
                                    startPoint: .top, endPoint: .bottom),
                     in: Circle()
                 )
-                .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 2))
+                .overlay {
+                    Circle().strokeBorder(
+                        LinearGradient(colors: [ring.opacity(0.62), ring], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 3
+                    )
+                }
                 .overlay {
                     if express {
                         Circle().trim(from: 0, to: fraction)
@@ -487,13 +504,13 @@ struct OrderStrip: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 16, weight: .black))
                     .foregroundStyle(.white)
-                    .frame(width: 38, height: 36)
+                    .frame(width: OrderCounterLayout.deliveryDiameter, height: OrderCounterLayout.deliveryDiameter)
                     .background(
-                        LinearGradient(colors: [Color(red: 0.16, green: 0.58, blue: 0.31), OrderCounterColor.green],
+                        LinearGradient(colors: [OrderCounterColor.green, OrderCounterColor.greenShade],
                                        startPoint: .top, endPoint: .bottom),
                         in: Capsule()
                     )
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 1.5))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.65), lineWidth: 1.5))
                     .shadow(color: OrderCounterColor.ink.opacity(0.28), radius: 2, y: 2)
                     .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                     .contentShape(Rectangle())
@@ -545,12 +562,14 @@ struct OrderStrip: View {
             if groups.count <= 3, directWidth <= layout.recipeWidth {
                 HStack(spacing: OrderCounterLayout.itemGap) {
                     ForEach(groups) { group in
-                        requirementButton(group, orderID: order.id, departing: departing)
+                        requirementButton(group, orderID: order.id,
+                                          size: groups.count == 3 ? OrderCounterLayout.roomyArtwork : 36,
+                                          departing: departing)
                     }
                 }
                 .frame(maxWidth: .infinity)
             } else {
-                recipePickerButton(groups, orderID: order.id, departing: departing)
+                recipePickerButton(groups, orderID: order.id, layout: layout, departing: departing)
             }
         }
         .frame(width: layout.recipeWidth, height: OrderCounterLayout.touch)
@@ -560,7 +579,7 @@ struct OrderStrip: View {
                                startPoint: .top, endPoint: .bottom)
             )
             .overlay(shape.stroke(ready ? OrderCounterColor.gold : OrderCounterColor.edge,
-                                  lineWidth: ready ? 2 : 1))
+                                  lineWidth: ready ? 2 : 1.5))
             .frame(height: OrderCounterLayout.ticketHeight)
             .shadow(color: OrderCounterColor.ink.opacity(0.27), radius: 1, y: 1)
             .allowsHitTesting(false)
