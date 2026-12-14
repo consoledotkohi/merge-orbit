@@ -31,10 +31,24 @@ struct GuestPortrait: View {
 
     var displayName: String { Guest.named(name)?.name ?? name }
 
+    var hasBuiltInFrame: Bool { framedAsset != nil }
+
+    private var framedAsset: String? {
+        guard let guest = Guest.named(name) else { return nil }
+        return switch guest.species {
+        case .porong: "order-portrait-b01"
+        case .tinkerbot: "order-portrait-b03"
+        case .owlprof: "order-portrait-b05"
+        case .pengla: "order-portrait-b06"
+        case .oldlumen: "oldlumen-clay-face"
+        default: "\(guest.id)-face"
+        }
+    }
+
     var body: some View {
         Group {
-            if let guest = Guest.named(name) {
-                Image("\(guest.id)-face").resizable().scaledToFit()
+            if let framedAsset {
+                Image(framedAsset).resizable().scaledToFit()
             } else {
                 Image(systemName: "person.crop.circle").resizable().scaledToFit()
             }
