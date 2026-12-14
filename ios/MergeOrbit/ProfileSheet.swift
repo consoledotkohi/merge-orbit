@@ -1,6 +1,17 @@
 import SwiftUI
 import MergeOrbitCore
 
+private enum ProfileColor {
+    static let lavender = Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)
+    static let background = Color(red: 245 / 255, green: 232 / 255, blue: 252 / 255)
+    static let cream = Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255)
+    static let tile = Color(red: 241 / 255, green: 232 / 255, blue: 251 / 255)
+    static let ink = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
+    static let gold = Color(red: 255 / 255, green: 201 / 255, blue: 77 / 255)
+    static let mint = Color(red: 132 / 255, green: 219 / 255, blue: 183 / 255)
+    static let pink = Color(red: 225 / 255, green: 112 / 255, blue: 167 / 255)
+}
+
 /** S4 프로필 메뉴: 레벨 칸을 누르면 아래에서 올라오는 시트. 도감 / 손님 / 설정 */
 struct ProfileSheet: View {
     enum Tab: Hashable { case catalog, guests, wardrobe, settings }
@@ -9,55 +20,81 @@ struct ProfileSheet: View {
     @State var tab: Tab
     @State private var guest: Guest?
     @Environment(\.dismiss) private var dismiss
+    @ScaledMetric(relativeTo: .headline) private var nameSize = 18.0
+    @ScaledMetric(relativeTo: .caption) private var levelSize = 14.0
 
     var body: some View {
         let station = store.game.station
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 YuriPortrait(expression: .neutral).frame(width: 48, height: 48)
-                    .background(Theme.panel, in: Circle()).overlay(Circle().stroke(Theme.panelEdge, lineWidth: 2))
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("유리").font(.system(size: 18, weight: .heavy, design: .rounded))
-                        Text("Lv \(station.level)").font(.system(size: 14, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Theme.selection)
+                    .background(ProfileColor.tile, in: Circle())
+                    .overlay(Circle().strokeBorder(ProfileColor.lavender, lineWidth: 2))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            profileName.fixedSize()
+                            profileLevel(station.level).fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            profileName
+                            profileLevel(station.level)
+                        }
                     }
-                    HStack(spacing: 8) {
-                        ProgressView(value: Double(station.experience), total: Double(station.experiencePerLevel))
-                            .tint(Theme.selection)
-                        Text("\(station.experience.formatted()) / \(station.experiencePerLevel.formatted())")
-                            .font(.caption2.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    }
+                    ProgressView(value: Double(station.experience), total: Double(station.experiencePerLevel))
+                        .tint(ProfileColor.pink)
+                    Text("\(station.experience.formatted()) / \(station.experiencePerLevel.formatted())")
+                        .font(.caption.bold()).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("유리, 레벨 \(station.level), 경험치 \(station.experience) / \(station.experiencePerLevel)")
                 CloseButton(label: "프로필 닫기") { dismiss() }
             }
+            .padding(8)
+            .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 18))
             TabPills(tabs: [(.catalog, "도감"), (.guests, "손님"), (.wardrobe, "꾸미기"), (.settings, "설정")], selection: $tab)
             ScrollView {
-                switch tab {
-                case .catalog: Catalog(store: store)
-                case .guests: GuestList(store: store, selected: $guest)
-                case .wardrobe: WardrobePanel(store: store)
-                case .settings: SettingsPanel()
+                Group {
+                    switch tab {
+                    case .catalog: Catalog(store: store)
+                    case .guests: GuestList(store: store, selected: $guest)
+                    case .wardrobe: WardrobePanel(store: store)
+                    case .settings: SettingsPanel()
+                    }
                 }
+                .padding(.bottom, 12)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(tab == .settings ? .automatic : .hidden)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(ProfileColor.ink)
         .padding(.horizontal, 10)
         .padding(.top, 16)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(Palette.panel)
-        .preferredColorScheme(.dark)
+        .presentationBackground {
+            LinearGradient(colors: [ProfileColor.lavender, ProfileColor.background],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .preferredColorScheme(.light)
+        .accessibilityHidden(guest != nil)
         .overlay {
             if let guest {
                 GuestStorySheet(guest: guest, station: store.game.station) { self.guest = nil }
                     .accessibilityAddTraits(.isModal)
             }
         }
+    }
+
+    private var profileName: some View {
+        Text("유리").font(.system(size: nameSize, weight: .heavy, design: .rounded))
+    }
+
+    private func profileLevel(_ level: Int) -> some View {
+        Text("Lv \(level)")
+            .font(.system(size: max(12, levelSize), weight: .heavy, design: .rounded))
     }
 }
 
@@ -80,95 +117,47 @@ private struct Catalog: View {
     var body: some View {
         let discovered = store.game.discovered
         let known = (1...ItemChain.maxLevel).filter { discovered.contains(Item(chain: chain, level: $0)) }
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(ItemChain.allCases, id: \.self) { option in
-                    Button {
-                        withAnimation(reduced ? nil : .snappy) { chain = option }
-                    } label: {
-                        Image("base-\(option.assetBase)")
-                            .resizable().scaledToFit().padding(3)
-                            .frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
-                            .background(chain == option ? Palette.pink.opacity(0.35) : .black.opacity(0.3),
-                                        in: RoundedRectangle(cornerRadius: 10))
-                            .overlay(RoundedRectangle(cornerRadius: 10)
-                                .stroke(chain == option ? Palette.pink : .clear, lineWidth: 2))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Generator(chain: option).name)
-                    .accessibilityAddTraits(chain == option ? .isSelected : [])
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    chainButtons
+                }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
+                    chainButtons
                 }
             }
             ViewThatFits(in: .horizontal) {
-                HStack {
-                    Text(Generator(chain: chain).name).font(.headline.bold()).lineLimit(1)
-                    Text("\(known.count) / \(ItemChain.maxLevel)").font(.subheadline.bold()).foregroundStyle(Theme.selection)
-                    Spacer()
-                    Text("전체 \(discovered.count) / 61").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(chain.generatorName).font(.headline.bold()).fixedSize()
+                    Text("\(known.count) / \(ItemChain.maxLevel)").font(.subheadline.bold()).fixedSize()
+                    Spacer(minLength: 0)
+                    Text("전체 \(discovered.count) / 61").font(.caption.bold()).fixedSize()
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Generator(chain: chain).name).font(.headline.bold())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(chain.generatorName).font(.headline.bold())
                     Text("\(known.count) / \(ItemChain.maxLevel) · 전체 \(discovered.count) / 61")
-                        .font(.subheadline.bold()).foregroundStyle(Theme.selection)
+                        .font(.subheadline.bold())
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: large ? 1 : 4), spacing: 6) {
+            LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(1...ItemChain.maxLevel, id: \.self) { level in
-                    let item = Item(chain: chain, level: level)
-                    let isKnown = known.contains(level)
-                    let hint = hint(level: level, known: known)
-                    let art = ItemArt(name: item.assetName)
-                        .padding(4)
-                        .frame(width: large ? 64 : nil, height: large ? 64 : nil)
-                        .frame(maxWidth: large ? nil : .infinity).aspectRatio(large ? nil : 1, contentMode: .fit)
-                        .background(Color(red: 0.16, green: 0.19, blue: 0.40), in: RoundedRectangle(cornerRadius: 9))
-                        .brightness(isKnown ? 0 : -1).opacity(isKnown ? 1 : 0.55)
-                        .overlay(alignment: .topLeading) {
-                            Text("Lv\(level)").font(.system(size: 9, weight: .heavy, design: .rounded))
-                                .foregroundStyle(.white).padding(4)
-                        }
-                    Group {
-                        if large {
-                            HStack(spacing: 12) {
-                                art
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(isKnown ? item.name : "???").font(.headline.bold())
-                                    Text(isKnown ? "발견함" : "미발견").font(.subheadline.bold())
-                                        .foregroundStyle(isKnown ? Color(red: 0.12, green: 0.42, blue: 0.62) : Palette.cardEdge)
-                                    if !isKnown { Text(hint).font(.subheadline).lineLimit(1).minimumScaleFactor(0.7) }
-                                }
-                                Spacer(minLength: 0)
-                            }
-                        } else {
-                            VStack(spacing: 3) {
-                                art
-                                Text(isKnown ? item.name : "???").font(.system(size: 11, weight: .bold, design: .rounded))
-                                    .lineLimit(1).minimumScaleFactor(0.7)
-                            }
-                        }
-                    }
-                    .padding(5)
-                    .lightCard(radius: 11)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(isKnown ? "Lv\(level) \(item.name), 발견함" : "Lv\(level) 미발견")
-                    .accessibilityValue(isKnown ? "" : hint)
+                    stageCard(Item(chain: chain, level: level), known: known)
                 }
             }
             .id(chain)
             if let next = (1...ItemChain.maxLevel).first(where: { !known.contains($0) }) {
-                HStack(spacing: 10) {
-                    Image(systemName: "questionmark.circle.fill").font(.title2).foregroundStyle(Theme.panelEdge)
+                Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("다음 발견").font(.caption).foregroundStyle(.white.opacity(0.7))
-                        Text(next == 1 ? "\(Generator(chain: chain).name)를 눌러 봐"
-                             : "\(Item(chain: chain, level: next - 1).name) 두 개를 합쳐 봐")
-                            .font(.subheadline.bold())
+                        Text("다음 발견").font(.caption)
+                        Text(hint(level: next, known: known)).font(.subheadline.bold())
                     }
-                    Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "questionmark.circle.fill").accessibilityHidden(true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.panelEdge.opacity(0.6)))
+                .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 14))
                 .accessibilityElement(children: .combine)
             }
         }
@@ -176,20 +165,98 @@ private struct Catalog: View {
             if let selected = store.selected, case .item(let item) = store.game.board[selected] { chain = item.chain }
         }
     }
-}
 
-private extension ItemChain {
-    /** 생성기 그림 이름: base-<체인> */
-    var assetBase: String {
-        switch self {
-        case .miner: "miner"
-        case .hydrofarm: "hydrofarm"
-        case .cometTank: "comet-tank"
-        case .sporeFarm: "spore-farm"
-        case .cargoDock: "cargo-dock"
-        case .plasma: "plasma"
-        case .relic: "relic"
+    private var columns: [GridItem] {
+        let count = large ? 1 : typeSize >= .xxLarge ? 2 : 4
+        return Array(repeating: GridItem(.flexible(), spacing: 6), count: count)
+    }
+
+    private var chainButtons: some View {
+        ForEach(ItemChain.allCases, id: \.self) { option in
+            chainButton(option)
         }
+    }
+
+    private func chainButton(_ option: ItemChain) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12)
+        return Button {
+            withAnimation(reduced ? nil : .snappy) { chain = option }
+        } label: {
+            Image("base-\(option.rawValue)")
+                .resizable().scaledToFit()
+                .frame(width: 34, height: 34)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                .background(ProfileColor.tile, in: shape)
+                .overlay {
+                    if chain == option {
+                        shape.strokeBorder(ProfileColor.gold, lineWidth: 3)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if chain == option {
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(ProfileColor.gold)
+                            .shadow(color: ProfileColor.ink.opacity(0.7), radius: 1)
+                            .padding(2)
+                    }
+                }
+                .contentShape(shape)
+                .accessibilityHidden(true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.generatorName)
+        .accessibilityAddTraits(chain == option ? .isSelected : [])
+    }
+
+    private func stageCard(_ item: Item, known: [Int]) -> some View {
+        let discovered = known.contains(item.level)
+        let hint = hint(level: item.level, known: known)
+        let art = Group {
+            if discovered {
+                ItemArt(name: item.assetName)
+            } else {
+                ProfileColor.ink.mask { ItemArt(name: item.assetName) }
+            }
+        }
+        .frame(width: 46, height: 46)
+        .frame(width: large ? 64 : nil, height: 62)
+        .frame(maxWidth: large ? nil : .infinity)
+        .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .topLeading) {
+            Text("Lv\(item.level)")
+                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .padding(.horizontal, 4).padding(.vertical, 2)
+                .background(ProfileColor.cream, in: Capsule())
+                .padding(2)
+        }
+        return Group {
+            if large {
+                HStack(alignment: .top, spacing: 10) {
+                    art
+                    VStack(alignment: .leading, spacing: 3) {
+                        if discovered { Text(item.name).font(.headline.bold()) }
+                        Text(discovered ? "발견함" : "미발견").font(.subheadline.bold())
+                        if !discovered { Text(hint).font(.subheadline) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                VStack(spacing: 4) {
+                    art
+                    Text(discovered ? item.name : "미발견")
+                        .font(.caption.bold()).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity)
+        .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(discovered ? "Lv\(item.level) \(item.name), 발견함" : "Lv\(item.level) 미발견")
+        .accessibilityValue(discovered ? "" : hint)
     }
 }
 
@@ -198,14 +265,18 @@ private extension ItemChain {
 private struct GuestList: View {
     let store: GameStore
     @Binding var selected: Guest?
+    @Environment(\.dynamicTypeSize) private var typeSize
     /** 사연을 닫으면 눌렀던 카드로 VoiceOver 초점을 돌려준다 */
     @AccessibilityFocusState private var focused: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            let heading = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 8))
+            heading {
                 Text("손님 호감도").font(.headline.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Text("입주 \(store.game.station.residents.count) / \(Guest.all.count)").font(.caption.bold())
             }
             if !store.game.station.affinityUnlocked {
@@ -226,8 +297,9 @@ private struct GuestList: View {
     }
 
     private func hint(_ text: String) -> some View {
-        Label(text, systemImage: "info.circle.fill").font(.caption.bold()).foregroundStyle(.white.opacity(0.8))
+        Label(text, systemImage: "info.circle.fill").font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /** 현재 상태 칩 하나: 입주 > 다음 하트까지 > 만렙 안내 */
@@ -262,7 +334,7 @@ private struct GuestList: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-            .modifier(GuestTileStyle(met: met))
+            .background(met ? ProfileColor.cream : ProfileColor.tile, in: RoundedRectangle(cornerRadius: 14))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -276,24 +348,23 @@ private struct GuestList: View {
 
     private func info(_ guest: Guest, met: Bool, hearts: Int, chip: (text: String, resident: Bool)) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(met ? guest.name : "???").font(.system(size: 16, weight: .heavy, design: .rounded))
+            Text(met ? guest.name : "???").font(.headline.bold())
             if met {
                 Hearts(stage: hearts, size: 13)
-                Text(chip.text).font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                Text(chip.text).font(.caption.bold())
                     .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(chip.resident ? Palette.pink : Theme.panelEdge, in: Capsule())
+                    .background(chip.resident ? ProfileColor.mint : ProfileColor.tile, in: Capsule())
             } else {
-                Text("챕터 \(guest.chapter) 마을에서 만나요").font(.caption).foregroundStyle(.white.opacity(0.7))
-                    .fixedSize(horizontal: false, vertical: true)
+                Text("챕터 \(guest.chapter) 마을에서 만나요").font(.caption)
             }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var storyButton: some View {
-        Text("사연 보기").font(.system(size: 13, weight: .heavy, design: .rounded)).foregroundStyle(Palette.ink)
+        Text("사연 보기").font(.subheadline.bold())
             .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
-            .background(Color(red: 0.93, green: 0.94, blue: 1.0), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.cardEdge.opacity(0.6)))
+            .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -306,34 +377,52 @@ private struct GuestStorySheet: View {
     var body: some View {
         let affinity = station.affinity
         let hearts = affinity.hearts(guest.species)
-        OverlayCard(dismiss: close) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    GuestFullBody(guest: guest).frame(width: 78, height: 100)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(guest.name).font(.system(size: 19, weight: .heavy, design: .rounded))
-                        Hearts(stage: hearts, size: 16)
-                        Text(status(affinity, hearts: hearts)).font(.caption.bold()).foregroundStyle(Palette.cardEdge)
-                    }
-                }
-                ForEach(Array(guest.species.stories.enumerated()), id: \.offset) { index, line in
-                    let open = index < hearts
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: open ? "heart.fill" : "lock.fill")
-                            .foregroundStyle(open ? Palette.pink : Palette.cardEdge).frame(width: 18)
-                        Text(open ? line : "하트 \(index + 1)개가 되면 열려요")
-                            .font(.system(size: 14, weight: open ? .semibold : .regular, design: .rounded))
-                            .foregroundStyle(open ? Palette.ink : Palette.cardEdge)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(10)
-                    .background(Color(red: 0.93, green: 0.94, blue: 1.0), in: RoundedRectangle(cornerRadius: 12))
-                    .accessibilityElement(children: .combine)
+        ZStack {
+            Color.black.opacity(0.42).ignoresSafeArea()
+                .onTapGesture { close() }
+                .accessibilityHidden(true)
+            VStack(spacing: 8) {
+                CloseButton(action: close)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                ViewThatFits(in: .vertical) {
+                    stories(affinity, hearts: hearts).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { stories(affinity, hearts: hearts) }
                 }
             }
-            .foregroundStyle(Palette.ink)
+            .padding(14)
+            .frame(maxWidth: 340)
+            .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 24))
+            .padding(12)
+            .accessibilityAction(.escape) { close() }
+        }
+    }
+
+    private func stories(_ affinity: Affinity, hearts: Int) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                GuestFullBody(guest: guest).frame(width: 72, height: 92)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(guest.name).font(.headline.bold()).accessibilityAddTraits(.isHeader)
+                    Hearts(stage: hearts, size: 16)
+                    Text(status(affinity, hearts: hearts)).font(.caption.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ForEach(Array(guest.species.stories.enumerated()), id: \.offset) { index, line in
+                let open = index < hearts
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: open ? "heart.fill" : "lock.fill")
+                        .foregroundStyle(open ? ProfileColor.pink : ProfileColor.ink).frame(width: 18)
+                    Text(open ? line : "하트 \(index + 1)개가 되면 열려요")
+                        .font(.subheadline.weight(open ? .semibold : .regular))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 
@@ -345,18 +434,6 @@ private struct GuestStorySheet: View {
             return "다음 하트까지 납품 \(progress.needed - progress.current)번"
         }
         return "나무 위 숙소를 고치면 입주해요"
-    }
-}
-
-private struct GuestTileStyle: ViewModifier {
-    let met: Bool
-    func body(content: Content) -> some View {
-        if met {
-            content.lightCard(radius: 14)
-        } else {
-            content.background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.panelEdge.opacity(0.5)))
-        }
     }
 }
 
@@ -380,6 +457,7 @@ struct Hearts: View {
 
 private struct WardrobePanel: View {
     let store: GameStore
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let owned = store.game.station.wardrobe.ownedItems
@@ -387,17 +465,59 @@ private struct WardrobePanel: View {
             ForEach(CosmeticKind.allCases, id: \.self) { kind in
                 let items = owned.filter { $0.kind == kind }
                 if !items.isEmpty {
-                    Text(kind.title).font(.system(size: 15, weight: .heavy, design: .rounded))
+                    Text(kind.title).font(.headline.bold())
                         .accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                        ForEach(items) { CosmeticTile(item: $0, store: store) }
+                    let count = typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: count), spacing: 8) {
+                        ForEach(items) { tile($0) }
                     }
                 }
             }
-            Text("새 꾸미기는 상점에서 살 수 있어요").font(.caption).foregroundStyle(.white.opacity(0.7))
+            Text("새 꾸미기는 상점에서 살 수 있어요").font(.caption)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 6)
         }
+    }
+
+    private func tile(_ item: CosmeticItem) -> some View {
+        let equipped = store.game.station.wardrobe.isEquipped(item.id)
+        return VStack(spacing: 6) {
+            item.icon
+                .padding(6)
+                .frame(width: 72, height: 60)
+                .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityHidden(true)
+            Text(item.name).font(.subheadline.bold())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if item.kind.isEquippable {
+                Button {
+                    store.equipCosmetic(item.id)
+                } label: {
+                    wardrobeStatus(equipped ? "착용 중" : "착용", fill: equipped ? ProfileColor.tile : ProfileColor.mint)
+                }
+                .buttonStyle(.plain)
+                .disabled(equipped)
+                .accessibilityLabel(equipped ? "\(item.name), 착용 중" : "\(item.name) 착용")
+            } else {
+                wardrobeStatus("보유 중", fill: ProfileColor.tile)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity)
+        .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(item.kind.title) \(item.name)")
+    }
+
+    private func wardrobeStatus(_ text: String, fill: Color) -> some View {
+        Text(text).font(.caption.bold())
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(fill, in: Capsule())
+            .contentShape(Capsule())
     }
 }
 
@@ -411,40 +531,73 @@ private struct SettingsPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            row("배경음") { Slider(value: $music, in: 0...1).frame(width: 170).accessibilityLabel("배경음") }
+            row("배경음") { volumeSlider("배경음", value: $music) }
             row("효과음") {
-                Slider(value: $effects, in: 0...1).frame(width: 170).accessibilityLabel("효과음")
+                volumeSlider("효과음", value: $effects)
                     .onChange(of: effects) { Sound.shared.volume = Float(effects) }
             }
-            row("진동") { Toggle("진동", isOn: $haptics).labelsHidden().tint(Theme.energy) }
-            row("알림") { Toggle("알림", isOn: $notifications).labelsHidden().tint(Theme.energy) }
+            row("진동") { settingToggle("진동", isOn: $haptics) }
+            row("알림") { settingToggle("알림", isOn: $notifications) }
             row("언어") { value("한국어") }
             row("계정 연결") { value("준비 중") }
-            row("클라우드 저장", detail: "이 기기에 자동 저장 중") { value("준비 중") }
+            row("자동 저장") { value("이 기기에만 저장") }
             Text("버전 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                .font(.caption).foregroundStyle(.white.opacity(0.6)).padding(.top, 14)
+                .font(.caption)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 12)
         }
         .padding(.horizontal, 14)
-        .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.panelEdge.opacity(0.6)))
+        .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 18))
+    }
+
+    private func volumeSlider(_ title: String, value: Binding<Double>) -> some View {
+        let volume = value.wrappedValue
+        let readout = volume == 0 ? "음소거"
+            : volume < 0.01 ? "1% 미만" : volume.formatted(.percent.precision(.fractionLength(0)))
+        return VStack(alignment: .leading, spacing: 0) {
+            Slider(value: value, in: 0...1)
+                .tint(ProfileColor.pink)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+                .accessibilityLabel(title)
+                .accessibilityValue(readout)
+            Text(readout).font(.body.bold())
+                .accessibilityHidden(true)
+        }
+        .frame(width: 156, alignment: .leading)
+    }
+
+    private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        Toggle(title, isOn: isOn)
+            .labelsHidden()
+            .tint(ProfileColor.mint)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
     }
 
     private func value(_ text: String) -> some View {
-        Text(text).font(.subheadline.bold()).foregroundStyle(.white.opacity(0.7))
+        Text(text).font(.body.bold())
+            .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func row(_ title: String, detail: String? = nil, @ViewBuilder control: () -> some View) -> some View {
+    private func row(_ title: String, @ViewBuilder control: () -> some View) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 15, weight: .heavy, design: .rounded))
-                    if let detail { Text(detail).font(.caption2).foregroundStyle(.white.opacity(0.6)) }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Text(title).font(.body.weight(.semibold)).fixedSize()
+                    Spacer(minLength: 0)
+                    control().fixedSize(horizontal: true, vertical: false)
                 }
-                Spacer()
-                control()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.body.weight(.semibold))
+                    control()
+                }
             }
-            .frame(minHeight: 56)
-            Divider().overlay(Theme.panelEdge.opacity(0.5))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 12)
+            Divider().overlay(ProfileColor.lavender)
         }
         .accessibilityElement(children: .combine)
     }
