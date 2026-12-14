@@ -264,6 +264,24 @@ private struct Catalog: View {
 
 // MARK: - 손님 호감도
 
+private let affinityLockedMessage = "손님 라운지를 고치면 호감도가 쌓여요"
+
+private struct AffinityCountdown: View {
+    let remaining: Int
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text("다음 하트까지 납품 \(remaining)번").fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+                Text("다음 하트까지")
+                Text("납품 \(remaining)번")
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("다음 하트까지 납품 \(remaining)번")
+    }
+}
+
 private struct GuestList: View {
     let store: GameStore
     @Binding var selected: Guest?
@@ -282,7 +300,7 @@ private struct GuestList: View {
                 Text("입주 \(store.game.station.residents.count) / \(Guest.all.count)").font(.caption.bold())
             }
             if !store.game.station.affinityUnlocked {
-                hint("마을의 손님 라운지를 고치면 호감도가 쌓여요")
+                hint(affinityLockedMessage)
             } else if !store.game.station.residencyUnlocked {
                 hint("하트 5개 손님은 나무 위 숙소(버던)를 고치면 입주해요")
             }
@@ -305,14 +323,15 @@ private struct GuestList: View {
     }
 
     /** 현재 상태 칩 하나: 입주 > 다음 하트까지 > 만렙 안내 */
-    private func status(_ guest: Guest) -> (text: String, resident: Bool) {
+    private func status(_ guest: Guest) -> (text: String, resident: Bool, remaining: Int?) {
         let station = store.game.station
-        if station.isResident(guest.species) { return ("입주", true) }
+        guard station.affinityUnlocked else { return (affinityLockedMessage, false, nil) }
+        if station.isResident(guest.species) { return ("입주", true, nil) }
         if let progress = station.affinity.progress(guest.species) {
-            if !station.affinityUnlocked { return ("라운지를 고치면 시작", false) }
-            return ("다음 하트까지 \(progress.needed - progress.current)번", false)
+            let remaining = progress.needed - progress.current
+            return ("다음 하트까지 \(remaining)번", false, remaining)
         }
-        return (station.residencyUnlocked ? "입주 준비 완료" : "숙소를 고치면 입주", false)
+        return (station.residencyUnlocked ? "입주 준비 완료" : "숙소를 고치면 입주", false, nil)
     }
 
     @ViewBuilder
@@ -323,7 +342,7 @@ private struct GuestList: View {
             Button {
                 selected = guest
             } label: {
-                cardLabel(guest, story: (hearts, chip.text, chip.resident))
+                cardLabel(guest, story: (hearts, chip.text, chip.resident, chip.remaining))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(guest.name), 하트 \(Affinity.maxHearts)개 중 \(hearts)개")
@@ -338,43 +357,65 @@ private struct GuestList: View {
         }
     }
 
-    private func cardLabel(_ guest: Guest, story: (hearts: Int, status: String, resident: Bool)?) -> some View {
+    private func cardLabel(_ guest: Guest, story: (hearts: Int, status: String, resident: Bool, remaining: Int?)?) -> some View {
         let face = Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 52, height: 52)
             .brightness(story == nil ? -1 : 0).opacity(story == nil ? 0.4 : 1)
             .accessibilityHidden(true)
-        let details = info(guest, story: story)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                face
-                details
-                Spacer(minLength: 0)
-                if story != nil { storyBadge }
+        let title = VStack(alignment: .leading, spacing: 2) {
+            Text(story == nil ? "아직 못 만난 손님" : guest.name).font(.headline.bold())
+            if story == nil {
+                Text("챕터 \(guest.chapter) 마을에서 만나요").font(.caption)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) { face; details }
-                if story != nil { storyBadge }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        return Group {
+            if let story {
+                let details = VStack(alignment: .leading, spacing: typeSize.isAccessibilitySize ? 8 : 4) {
+                    Hearts(stage: story.hearts, size: 13).accessibilityHidden(true)
+                    Group {
+                        if let remaining = story.remaining {
+                            AffinityCountdown(remaining: remaining)
+                        } else {
+                            Text(story.status)
+                        }
+                    }
+                    .font(.caption.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(story.resident ? ProfileColor.mint : ProfileColor.tile,
+                                in: RoundedRectangle(cornerRadius: 12))
+                }
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 10) { face; title }
+                        details
+                        storyBadge
+                    }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 10) {
+                            face
+                            VStack(alignment: .leading, spacing: 4) { title; details }
+                            Spacer(minLength: 0)
+                            storyBadge
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .top, spacing: 10) {
+                                face
+                                VStack(alignment: .leading, spacing: 4) { title; details }
+                            }
+                            storyBadge
+                        }
+                    }
+                }
+            } else {
+                HStack(alignment: .top, spacing: 10) { face; title }
             }
         }
         .padding(8)
         .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
         .background(story == nil ? ProfileColor.tile : ProfileColor.cream, in: RoundedRectangle(cornerRadius: 14))
         .contentShape(Rectangle())
-    }
-
-    private func info(_ guest: Guest, story: (hearts: Int, status: String, resident: Bool)?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let story {
-                Text(guest.name).font(.headline.bold())
-                Hearts(stage: story.hearts, size: 13).accessibilityHidden(true)
-                Text(story.status).font(.caption.bold())
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(story.resident ? ProfileColor.mint : ProfileColor.tile, in: Capsule())
-            } else {
-                Text("아직 못 만난 손님").font(.headline.bold())
-                Text("챕터 \(guest.chapter) 마을에서 만나요").font(.caption)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var storyBadge: some View {
@@ -419,18 +460,19 @@ private struct GuestStorySheet: View {
             HStack(alignment: .top, spacing: 10) {
                 GuestFullBody(guest: guest).frame(width: 72, height: 92)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(guest.name).font(.headline.bold()).accessibilityAddTraits(.isHeader)
-                    Hearts(stage: hearts, size: 16)
-                    Text(status(affinity, hearts: hearts)).font(.caption.bold())
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(guest.name).font(.headline.bold()).accessibilityAddTraits(.isHeader)
             }
+            Hearts(stage: hearts, size: 16)
+            status(affinity)
+                .font(.caption.bold())
+                .fixedSize(horizontal: false, vertical: true)
             ForEach(Array(guest.species.stories.enumerated()), id: \.offset) { index, line in
                 let open = index < hearts
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: open ? "heart.fill" : "lock.fill")
-                        .foregroundStyle(open ? ProfileColor.pink : ProfileColor.ink).frame(width: 18)
+                        .font(.subheadline)
+                        .foregroundStyle(open ? ProfileColor.pink : ProfileColor.ink)
+                        .fixedSize()
                         .accessibilityHidden(true)
                     Text(open ? line : "하트 \(index + 1)개가 되면 열려요")
                         .font(.subheadline.weight(open ? .semibold : .regular))
@@ -444,14 +486,17 @@ private struct GuestStorySheet: View {
         }
     }
 
-    private func status(_ affinity: Affinity, hearts: Int) -> String {
-        if station.isResident(guest.species) {
-            return "마을에 입주 · 주문 금화 +\(Affinity.residentBonusPercent)%"
+    @ViewBuilder
+    private func status(_ affinity: Affinity) -> some View {
+        if !station.affinityUnlocked {
+            Text(affinityLockedMessage)
+        } else if station.isResident(guest.species) {
+            Text("마을에 입주 · 주문 금화 +\(Affinity.residentBonusPercent)%")
+        } else if let progress = affinity.progress(guest.species) {
+            AffinityCountdown(remaining: progress.needed - progress.current)
+        } else {
+            Text("나무 위 숙소를 고치면 입주해요")
         }
-        if let progress = affinity.progress(guest.species) {
-            return "다음 하트까지 납품 \(progress.needed - progress.current)번"
-        }
-        return "나무 위 숙소를 고치면 입주해요"
     }
 }
 
@@ -461,9 +506,10 @@ struct Hearts: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(0..<5, id: \.self) { index in
-                Image(systemName: "heart.fill").font(.system(size: size))
-                    .foregroundStyle(index < stage ? Palette.pink : Color(red: 0.24, green: 0.27, blue: 0.52))
+            ForEach(0..<Affinity.maxHearts, id: \.self) { index in
+                let earned = index < stage
+                Image(systemName: earned ? "heart.fill" : "heart").font(.system(size: size, weight: .semibold))
+                    .foregroundStyle(earned ? Color(red: 186 / 255, green: 75 / 255, blue: 139 / 255) : ProfileColor.ink)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -546,8 +592,8 @@ private struct SettingsPanel: View {
     @AppStorage(Settings.effectsKey) private var effects = 0.85
     @AppStorage(Settings.hapticsKey) private var haptics = true
     @AppStorage(Settings.notificationsKey) private var notifications = true
-    private let volumeAccent = Color(red: 186 / 255, green: 75 / 255, blue: 139 / 255)
-    private let volumeTrack = Color(red: 140 / 255, green: 115 / 255, blue: 161 / 255)
+    private let volumeAccent = Color(red: 255 / 255, green: 209 / 255, blue: 232 / 255)
+    private let controlTrack = Color(red: 120 / 255, green: 93 / 255, blue: 140 / 255)
     private let toggleAccent = Color(red: 56 / 255, green: 131 / 255, blue: 105 / 255)
     private let captionInk = Color(red: 110 / 255, green: 90 / 255, blue: 129 / 255)
 
@@ -584,9 +630,8 @@ private struct SettingsPanel: View {
                 .tint(volumeAccent)
                 .frame(minHeight: 44)
                 .background {
-                    Capsule().fill(volumeTrack)
-                        .frame(height: 4)
-                        .padding(.horizontal, 2)
+                    Capsule().fill(controlTrack)
+                        .frame(height: 28)
                         .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
@@ -604,8 +649,14 @@ private struct SettingsPanel: View {
         Toggle(title, isOn: isOn)
             .labelsHidden()
             .tint(toggleAccent)
-            .environment(\.colorScheme, .dark)
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(minWidth: 64, minHeight: 44)
+            .background {
+                if !isOn.wrappedValue {
+                    Capsule().fill(controlTrack)
+                        .frame(width: 64, height: 32)
+                        .accessibilityHidden(true)
+                }
+            }
             .contentShape(Rectangle())
     }
 
