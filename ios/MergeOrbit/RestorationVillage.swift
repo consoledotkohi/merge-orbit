@@ -32,6 +32,21 @@ struct RestorationVillageArt {
         Image("restoration-\(chapter)-\(complete ? "complete" : "ruin")")
     }
 
+    // Ground positions on both paintings, in lantern, pot, flag, picnic order.
+    var decorationFeet: [CGPoint] {
+        let anchors: [(CGFloat, CGFloat)]
+        switch chapter {
+        case 1: anchors = [(39, 213), (349, 216), (351, 177), (123, 245)]
+        case 2: anchors = [(39, 201), (350, 214), (344, 184), (137, 265)]
+        case 3: anchors = [(33, 207), (355, 216), (347, 170), (125, 246)]
+        case 4: anchors = [(34, 205), (351, 224), (349, 166), (131, 247)]
+        case 5: anchors = [(31, 205), (355, 216), (349, 168), (132, 246)]
+        case 6: anchors = [(30, 206), (350, 221), (349, 174), (139, 247)]
+        default: anchors = [(34, 214), (350, 232), (345, 173), (132, 254)]
+        }
+        return anchors.map { CGPoint(x: $0.0, y: $0.1) }
+    }
+
     static func chapter(_ chapter: Int) -> Self? {
         switch chapter {
         case 1: orbit
@@ -121,12 +136,38 @@ private struct RestorationProgress {
     var patch: Path {
         guard !complete else { return site.outline }
         let bounds = site.outline.boundingRect
-        // Reveal connected bands from the foundation. Both versions retain the same
-        // coordinate system, and no full-building translucent copy is drawn.
-        let firstRow = bounds.maxY - bounds.height * CGFloat(stage) / CGFloat(maximum)
-        let band = Path(CGRect(x: bounds.minX, y: firstRow, width: bounds.width, height: bounds.maxY - firstRow))
-        return site.outline.intersection(band)
+        if site.id == 11 {
+            let runway = Path { path in
+                path.move(to: CGPoint(x: 169, y: 152))
+                path.addQuadCurve(to: CGPoint(x: 181, y: 141), control: CGPoint(x: 174, y: 146))
+                path.addQuadCurve(to: CGPoint(x: 225, y: 141), control: CGPoint(x: 204, y: 136))
+                path.addQuadCurve(to: CGPoint(x: 237, y: 152), control: CGPoint(x: 232, y: 147))
+                path.addQuadCurve(to: CGPoint(x: 169, y: 152), control: CGPoint(x: 203, y: 163))
+                path.closeSubpath()
+            }
+            if stage == 1 { return site.outline.intersection(runway) }
+            let doorway = Path { path in
+                path.move(to: CGPoint(x: 162, y: 148))
+                path.addQuadCurve(to: CGPoint(x: 204, y: 103), control: CGPoint(x: 164, y: 103))
+                path.addQuadCurve(to: CGPoint(x: 244, y: 148), control: CGPoint(x: 241, y: 103))
+                path.addQuadCurve(to: CGPoint(x: 162, y: 148), control: CGPoint(x: 203, y: 158))
+                path.closeSubpath()
+            }
+            return site.outline.intersection(runway.union(doorway))
+        }
+
+        let floor = Path(ellipseIn: CGRect(x: bounds.minX + bounds.width * 0.09,
+                                           y: bounds.maxY - bounds.height * 0.40,
+                                           width: bounds.width * 0.82, height: bounds.height * 0.39))
+        guard stage > 1 else { return site.outline.intersection(floor) }
+        let reveal = CGFloat(stage) / CGFloat(maximum)
+        let body = Path(ellipseIn: CGRect(x: bounds.minX + bounds.width * (0.20 - reveal * 0.13),
+                                          y: bounds.minY + bounds.height * (0.58 - reveal * 0.56),
+                                          width: bounds.width * (0.60 + reveal * 0.26),
+                                          height: bounds.height * (0.40 + reveal * 0.45)))
+        return site.outline.intersection(floor.union(body))
     }
+
 }
 
 private struct RestorationPanel: View {
@@ -174,6 +215,14 @@ struct RestorationVillageScene<Foreground: View>: View {
             }
             ZStack {
                 RestorationPanel(art: art, progress: progress)
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .white, location: art.chapter == 7 ? 0.025 : 0.07),
+                            .init(color: .white, location: art.chapter == 7 ? 0.96 : 0.92),
+                            .init(color: .clear, location: 1)
+                        ], startPoint: .top, endPoint: .bottom)
+                    }
                     .accessibilityHidden(true)
                 foreground()
                     .allowsHitTesting(false)
@@ -215,7 +264,6 @@ struct RestorationVillageScene<Foreground: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: art.chapter == 1 ? 0 : 16))
         }
     }
 }
@@ -238,8 +286,15 @@ struct RestorationThumbnail: View {
                                               tx: viewport.minX - crop.minX * scale,
                                               ty: viewport.minY - crop.minY * scale * heightFactor)
             let panel = CGRect(x: 0, y: 0, width: 390, height: 320).applying(transform)
+            let subject = art.sites.filter { $0.id != site.id }.reduce(site.outline) { outline, neighbor in
+                outline.subtracting(neighbor.outline)
+            }
             var cropContext = context
-            cropContext.clip(to: Path(roundedRect: viewport, cornerRadius: 6))
+            cropContext.clip(to: Path(roundedRect: viewport, cornerRadius: 8))
+            cropContext.clipToLayer { mask in
+                mask.addFilter(.blur(radius: 1.9))
+                mask.fill(subject.applying(transform), with: .color(.white))
+            }
             cropContext.draw(art.image(false), in: panel)
             if stage > 0 {
                 let progress = RestorationProgress(site: site, stage: stage, maximum: maximum)

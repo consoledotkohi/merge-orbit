@@ -252,7 +252,8 @@ struct BuildCompleteOverlay: View {
             }
             if let unlock = notice.unlock {
                 HStack(spacing: 10) {
-                    Image(systemName: "lock.open.fill")
+                    VillageClayIcon("clay-check", symbol: "lock.open.fill")
+                        .frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("해금").font(.caption.bold())
                         Text(unlock).font(.subheadline.bold())
@@ -460,7 +461,7 @@ struct AffinityOverlay: View {
     var body: some View {
         OverlayCard(dismiss: nil) {
             VStack(spacing: 12) {
-                Image("\(guest.id)-face").resizable().scaledToFit().frame(width: 104, height: 104)
+                GuestPortrait(name: guest.name).frame(width: 104, height: 104)
                     .background(ToyPlanetPanels.lavender, in: Circle())
                     .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
                     .accessibilityHidden(true)
@@ -592,12 +593,16 @@ struct WarpMap: View {
                                                  center: .topLeading, startRadius: 2, endRadius: size))
                         .shadow(color: tints[index].opacity(current ? 0.9 : 0.4), radius: current ? 18 : 6)
                     if cleared {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.energy)
-                            .background(Circle().fill(.white)).offset(x: size * 0.36, y: -size * 0.36)
+                        VillageClayIcon("clay-check", symbol: "checkmark.circle.fill")
+                            .foregroundStyle(Theme.energy)
+                            .frame(width: 22, height: 22)
+                            .offset(x: size * 0.36, y: -size * 0.36)
                     }
                 } else {
                     Circle().fill(Theme.panel).overlay(Circle().stroke(Theme.panelEdge, lineWidth: 2))
-                    Image(systemName: "lock.fill").foregroundStyle(.white.opacity(0.8))
+                    VillageClayIcon("clay-lock", symbol: "lock.fill")
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 20, height: 20)
                 }
             }
             .frame(width: size, height: size)
