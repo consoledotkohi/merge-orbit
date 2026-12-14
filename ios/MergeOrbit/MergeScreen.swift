@@ -11,7 +11,6 @@ struct MergeScreen: View {
     @ScaledMetric(relativeTo: .caption) private var batchGaugeHeight: CGFloat = 24
     @State private var page: StationPage?
     @State private var storageFrame: CGRect = .zero
-    @State private var drawerFrame: CGRect = .zero
     @State private var dragLocation: CGPoint?
     @State private var bottomBarHeight: CGFloat = 0
 
@@ -88,17 +87,6 @@ struct MergeScreen: View {
             }
         }
         .coordinateSpace(name: "station")
-        .overlay(alignment: .bottom) {
-            ZStack {
-                if store.isStorageOpen {
-                    StorageDrawer(store: store)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { drawerFrame = $0 }
-                        .padding(.bottom, max(layout.controls, bottomBarHeight))
-                        .transition(reduced ? .opacity : .scale(scale: 0.96, anchor: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(reduced ? nil : .smooth(duration: 0.24), value: store.isStorageOpen)
-        }
         .overlay(alignment: .top) {
             ZStack {
                 if let item = store.discoveryBanner, !store.isEnergyPanelOpen {
@@ -171,6 +159,11 @@ struct MergeScreen: View {
         }
         .sheet(item: sheetPage) { StationSheet(store: store, page: $0) }
         .fullScreenCover(item: coverPage) { StationCover(store: store, page: $0) }
+        .fullScreenCover(isPresented: Binding(get: { store.isStorageOpen }, set: { store.isStorageOpen = $0 })) {
+            StoragePopup(store: store) { store.isStorageOpen = false }
+                .presentationBackground(.clear)
+                .interactiveDismissDisabled()
+        }
         // 마을이 열려 있으면 마을 화면이 컷신을 띄운다
         .fullScreenCover(item: Binding(get: { page == nil ? store.cutscene : nil }, set: { store.cutscene = $0 })) { scene in
             CutscenePlayer(scene: scene) { store.finishCutscene(scene) }
@@ -214,7 +207,6 @@ struct MergeScreen: View {
 
     private func isOverStorage(_ point: CGPoint) -> Bool {
         storageFrame.insetBy(dx: -8, dy: -8).contains(point)
-            || (store.isStorageOpen && drawerFrame.contains(point))
     }
 }
 
@@ -779,50 +771,6 @@ private struct InfoBar: View {
             let text = isDefault ? Self.defaultGuide : message.text
             Text(textSize.isAccessibilitySize ? (isDefault ? text : message.compact) : text)
                 .accessibilityLabel(text)
-        }
-    }
-}
-
-// MARK: - 창고 서랍
-
-private struct StorageDrawer: View {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    let store: GameStore
-
-    var body: some View {
-        VStack {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5)) {
-                ForEach(0..<store.game.storageCapacity, id: \.self) { slot in
-                    let item = slot < store.game.storage.count ? store.game.storage[slot] : nil
-                    Button { store.retrieve(slot: slot) } label: {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 8).fill(Theme.cell)
-                            if let item {
-                                ItemArt(name: item.assetName)
-                                    .id(item)
-                                    .transition(reduced ? .opacity : .scale(scale: 0.76).combined(with: .opacity))
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .frame(width: 52, height: 52)
-                        .animation(reduced ? nil : .smooth(duration: 0.2), value: item)
-                        .accessibilityHidden(true)
-                    }
-                    .accessibilityLabel(item.map { "\($0.name) \($0.level)단계" } ?? "빈 칸")
-                    .disabled(slot >= store.game.storage.count)
-                }
-            }
-            StorageExpansion(store: store)
-        }
-        .buttonStyle(.plain)
-        .padding(8)
-        .background(Theme.boardFrame, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.panelEdge, lineWidth: 1.5))
-        .overlay(alignment: .topLeading) {
-            Text("탭해서 꺼내기 · 보드에서 끌어다 넣기")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.7))
-                .offset(x: 4, y: -18)
         }
     }
 }
