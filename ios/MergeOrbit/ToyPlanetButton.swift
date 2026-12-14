@@ -22,16 +22,16 @@ struct ToyPlanetButton: View {
             }
         }
 
-        fileprivate var bodyAsset: String {
+        fileprivate var face: Color {
             switch self {
-            case .storage: "clay-control-mint"
-            case .tidy: "clay-control-yellow"
-            case .village: "clay-control-pink"
+            case .storage: Color(red: 0.58, green: 0.91, blue: 0.67)
+            case .tidy: Color(red: 1, green: 0.84, blue: 0.39)
+            case .village: Color(red: 0.99, green: 0.63, blue: 0.78)
             }
         }
     }
 
-    @ScaledMetric(relativeTo: .caption) private var labelSize = 14.0
+    @ScaledMetric(relativeTo: .caption) private var labelSize = 16.0
     let kind: Kind
     var compact = false
     var badge: String? = nil
@@ -43,15 +43,15 @@ struct ToyPlanetButton: View {
             let pointSize = min(labelSize, 20)
             GeometryReader { proxy in
                 let labelHeight = ceil(pointSize * 1.25)
-                let artHeight = max(0, proxy.size.height - labelHeight - 11)
-                let canvas = min(proxy.size.width * 0.88, artHeight / 0.77, compact ? 57 : 76)
+                let artHeight = max(0, proxy.size.height - labelHeight - 13)
+                let canvas = min(proxy.size.width * 0.88, artHeight / 0.74, compact ? 70 : 83)
                 VStack(spacing: 0) {
                     Color.clear.frame(height: artHeight)
                         .overlay {
-                        Image(kind.asset)
-                            .resizable()
-                            .frame(width: canvas, height: canvas)
-                            .accessibilityHidden(true)
+                            Image(kind.asset)
+                                .resizable().scaledToFit()
+                                .frame(width: canvas, height: canvas)
+                                .accessibilityHidden(true)
                         }
                     Text(kind.title)
                         .font(.system(size: pointSize, weight: .heavy, design: .rounded))
@@ -60,17 +60,33 @@ struct ToyPlanetButton: View {
                         .frame(height: labelHeight)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .offset(y: -1)
             }
             .foregroundStyle(ToyPlanetSurface.ink)
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .background {
-                Image(decorative: kind.bodyAsset)
-                    .resizable(capInsets: EdgeInsets(top: 16, leading: 17, bottom: 16, trailing: 17))
+                let shape = RoundedRectangle(cornerRadius: compact ? 19 : 22)
+                shape.fill(kind.face)
+                    .overlay {
+                        shape.fill(.linearGradient(colors: [.white.opacity(0.46), .clear],
+                                                   startPoint: .top, endPoint: .bottom))
+                    }
+                    .overlay {
+                        shape.strokeBorder(
+                            .linearGradient(colors: [.white.opacity(0.72), .clear,
+                                                     ToyPlanetSurface.ink.opacity(0.19)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 5
+                        )
+                        .blur(radius: 3)
+                        .clipShape(shape)
+                    }
                     .overlay {
                         if highlighted {
-                            RoundedRectangle(cornerRadius: 18).strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
+                            shape.strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
                         }
                     }
+                    .shadow(color: ToyPlanetSurface.ink.opacity(0.16), radius: 3, y: 3)
             }
             .overlay(alignment: .topTrailing) {
                 if let badge {

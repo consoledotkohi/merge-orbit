@@ -1,31 +1,52 @@
 import SwiftUI
 import MergeOrbitCore
 
+/// The same rectangular grid drives hit testing, artwork, animation and receipts.
+struct BoardGrid {
+    private let frame: CGRect
+    let cellSize: CGSize
+    let pitch: CGSize
+
+    init(frame: CGRect, displayScale: CGFloat) {
+        self.frame = frame
+        let scale = max(1, displayScale)
+        let gap = ceil(scale * 0.65) / scale
+        let columns = CGFloat(BoardLayout.columns)
+        let rows = CGFloat(BoardLayout.rows)
+        cellSize = CGSize(width: max(0, (frame.width - gap * (columns - 1)) / columns),
+                          height: max(0, (frame.height - gap * (rows - 1)) / rows))
+        pitch = CGSize(width: cellSize.width + gap, height: cellSize.height + gap)
+    }
+
+    var artSide: CGFloat { min(cellSize.width, cellSize.height) }
+
+    func center(of position: BoardPosition) -> CGPoint {
+        CGPoint(x: frame.minX + CGFloat(position.column) * pitch.width + cellSize.width / 2,
+                y: frame.minY + CGFloat(position.row) * pitch.height + cellSize.height / 2)
+    }
+
+    func position(at point: CGPoint) -> BoardPosition? {
+        guard frame.contains(point), artSide > 0 else { return nil }
+        let column = Int((point.x - frame.minX + (pitch.width - cellSize.width) / 2) / pitch.width)
+        let row = Int((point.y - frame.minY + (pitch.height - cellSize.height) / 2) / pitch.height)
+        let position = BoardPosition(column: column, row: row)
+        return BoardLayout.contains(position) ? position : nil
+    }
+}
+
 /** 보드 7×9 (화면 설계서 M7). 탭, 드래그(합치기/이동/자리 바꾸기)를 처리한다 */
 struct BoardView: View {
     let store: GameStore
     @Binding var boardFrame: CGRect
 
-    static func center(of position: BoardPosition, in frame: CGRect) -> CGPoint {
-        let stride = (frame.width + spacing) / CGFloat(BoardLayout.columns)
-        return CGPoint(x: frame.minX + (CGFloat(position.column) + 0.5) * stride - spacing / 2,
-                       y: frame.minY + (CGFloat(position.row) + 0.5) * stride - spacing / 2)
-    }
     /** 보드 밖에 놓았을 때 (전역 좌표). 창고에 넣기 등에 쓴다 */
     var onDropOutside: (BoardPosition, CGPoint) -> Void = { _, _ in }
     /** 드래그 중 손가락 위치 (전역 좌표). 창고 버튼 강조 등에 쓴다 */
     var onDragMove: (CGPoint?) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private static let spacing: CGFloat = 2.5
-    private var spacing: CGFloat { Self.spacing }
-
-    static func fittedHeight(for width: CGFloat) -> CGFloat {
-        let inset = 2 * rim - spacing
-        return (width - inset) * CGFloat(BoardLayout.rows) / CGFloat(BoardLayout.columns) + inset
-    }
-
-    private static let rim: CGFloat = 15
+    @Environment(\.displayScale) private var displayScale
+    private static let rim: CGFloat = 7
 
     private struct DragState: Equatable {
         let from: BoardPosition
@@ -39,13 +60,11 @@ struct BoardView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let side = cellSide(for: proxy.size)
-            let compact = proxy.size.width < 390
-            let size = CGSize(
-                width: side * CGFloat(BoardLayout.columns) + spacing * CGFloat(BoardLayout.columns - 1),
-                height: side * CGFloat(BoardLayout.rows) + spacing * CGFloat(BoardLayout.rows - 1)
-            )
-            let hovered = dragState.flatMap { cellPosition(at: $0.location, side: side) }
+            let rim = Self.rim
+            let size = CGSize(width: max(0, proxy.size.width - 2 * rim),
+                              height: max(0, proxy.size.height - 2 * rim))
+            let grid = BoardGrid(frame: CGRect(origin: .zero, size: size), displayScale: displayScale)
+            let hovered = dragState.flatMap { grid.position(at: $0.location) }
             let hintCell = dragState == nil ? selectedItemCell : nil
 
             ZStack(alignment: .topLeading) {
@@ -61,47 +80,41 @@ struct BoardView: View {
                         isMergeTarget: isMergeTarget(position, hovered: hovered),
                         hidesContent: isDragSource
                     )
-                    .frame(width: side, height: side)
+                    .frame(width: grid.cellSize.width, height: grid.cellSize.height)
                     .contentShape(Rectangle())
-                    .gesture(dragGesture(from: position, side: side))
+                    .gesture(dragGesture(from: position, grid: grid))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("\(position.row + 1)행 \(position.column + 1)열, \(cellDescription(cell))"))
                     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                     .accessibilityAction { store.tap(position) }
-                    .position(center(of: position, side: side))
+                    .position(grid.center(of: position))
                     .zIndex(isDragSource ? 1 : 0)
                 }
 
                 // 들어 올린 자리에 남는 흐린 그림자
                 if let dragState, store.game.board[dragState.from].isMovable {
                     CellContent(cell: store.game.board[dragState.from])
-                        .frame(width: side, height: side)
+                        .frame(width: grid.artSide, height: grid.artSide)
                         .opacity(0.22)
                         .saturation(0)
-                        .position(center(of: dragState.from, side: side))
+                        .position(grid.center(of: dragState.from))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
 
                 ForEach(store.pieceList) { piece in
-                    pieceView(piece, side: side, hovered: hovered, compact: compact)
+                    pieceView(piece, grid: grid, hovered: hovered)
                 }
             }
             .frame(width: size.width, height: size.height)
             .overlay {
                 if !reduced && !store.effects.isEmpty {
-                    EffectsLayer(effects: store.effects, side: side, stride: side + spacing)
+                    EffectsLayer(effects: store.effects, grid: grid)
                 }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("station")) } action: { boardFrame = $0 }
             .coordinateSpace(name: "board")
-            .background {
-                GeometryReader { board in
-                    Color.clear
-                        .onAppear { boardOrigin = board.frame(in: .global).origin }
-                        .onChange(of: board.frame(in: .global).origin) { _, origin in boardOrigin = origin }
-                }
-            }
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { boardOrigin = $0 }
             .rattle(reduced ? 0 : store.boardShakeToken)
             .padding(Self.rim)
             .background { ClayBoardTray() }
@@ -111,15 +124,14 @@ struct BoardView: View {
 
     // MARK: 말
 
-    private func pieceView(_ piece: Piece, side: CGFloat, hovered: BoardPosition?, compact: Bool) -> some View {
+    private func pieceView(_ piece: Piece, grid: BoardGrid, hovered: BoardPosition?) -> some View {
         let lifted = dragState?.from == piece.position
-        let home = center(of: piece.position, side: side)
-        let target: CGPoint = lifted ? (liftedPosition(hovered: hovered, side: side) ?? home) : home
+        let home = grid.center(of: piece.position)
+        let target: CGPoint = lifted ? (liftedPosition(hovered: hovered, grid: grid) ?? home) : home
         let idle = dragState == nil
-        let seatedScale: CGFloat = if compact, case .item = piece.cell { 0.90 } else { 1 }
         return MovingPiece(
             piece: piece,
-            stride: side + spacing,
+            pitch: grid.pitch,
             pulse: store.squishTokens[piece.id, default: 0],
             shake: store.shakeTokens[piece.id, default: 0],
             lifted: lifted,
@@ -128,8 +140,8 @@ struct BoardView: View {
             breathes: idle && store.selected == piece.position && store.selectedMergePieceID != piece.id,
             isHint: false
         )
-        .frame(width: side, height: side)
-        .scaleEffect(lifted ? 1.2 : seatedScale)
+        .frame(width: grid.artSide, height: grid.artSide)
+        .scaleEffect(lifted ? 1.2 : 1)
         .shadow(color: .black.opacity(lifted ? 0.55 : 0), radius: lifted ? 10 : 0, y: lifted ? 9 : 0)
         .animation(.spring(duration: 0.2, bounce: 0.5), value: lifted)
         .position(target)
@@ -152,7 +164,7 @@ struct BoardView: View {
         }
     }
 
-    private func dragGesture(from position: BoardPosition, side: CGFloat) -> some Gesture {
+    private func dragGesture(from position: BoardPosition, grid: BoardGrid) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("board"))
             .onChanged { value in
                 guard store.game.board[position].isMovable else { return }
@@ -160,8 +172,8 @@ struct BoardView: View {
                     Haptics.prepare()
                     Haptics.pickup()
                 }
-                if let target = cellPosition(at: value.location, side: side),
-                   target != dragState.flatMap({ cellPosition(at: $0.location, side: side) }),
+                if let target = grid.position(at: value.location),
+                   target != dragState.flatMap({ grid.position(at: $0.location) }),
                    dragState != nil,
                    MergeGame.merge(store.game.board[position], store.game.board[target]) != nil,
                    target != position {
@@ -181,7 +193,7 @@ struct BoardView: View {
                     return
                 }
                 guard dragState?.from == position else { return }
-                if let target = cellPosition(at: value.location, side: side) {
+                if let target = grid.position(at: value.location) {
                     store.drag(from: position, to: target)
                 } else {
                     onDropOutside(position, global(value.location))
@@ -196,12 +208,12 @@ struct BoardView: View {
     }
 
     /** 들고 있는 말 위치: 합칠 수 있는 칸 위면 그 칸 쪽으로 자석처럼 끌린다 */
-    private func liftedPosition(hovered: BoardPosition?, side: CGFloat) -> CGPoint? {
+    private func liftedPosition(hovered: BoardPosition?, grid: BoardGrid) -> CGPoint? {
         guard let dragState else { return nil }
         guard let hovered, isMergeTarget(hovered, hovered: hovered) else { return dragState.location }
-        let magnet = center(of: hovered, side: side)
+        let magnet = grid.center(of: hovered)
         return CGPoint(x: dragState.location.x * 0.55 + magnet.x * 0.45,
-                       y: dragState.location.y * 0.55 + magnet.y * 0.45 - side * 0.12)
+                       y: dragState.location.y * 0.55 + magnet.y * 0.45 - grid.artSide * 0.12)
     }
 
     /** 놓은 뒤 제자리로: 통통 튀는 스프링. 정리 중에는 위에서부터 파도처럼 시차 */
@@ -221,28 +233,6 @@ struct BoardView: View {
 
     // MARK: 좌표 계산
 
-    private func cellSide(for size: CGSize) -> CGFloat {
-        let available = CGSize(width: size.width - 2 * Self.rim, height: size.height - 2 * Self.rim)
-        let byWidth = (available.width - spacing * CGFloat(BoardLayout.columns - 1)) / CGFloat(BoardLayout.columns)
-        let byHeight = (available.height - spacing * CGFloat(BoardLayout.rows - 1)) / CGFloat(BoardLayout.rows)
-        return max(1, min(byWidth, byHeight))
-    }
-
-    private func center(of position: BoardPosition, side: CGFloat) -> CGPoint {
-        CGPoint(
-            x: CGFloat(position.column) * (side + spacing) + side / 2,
-            y: CGFloat(position.row) * (side + spacing) + side / 2
-        )
-    }
-
-    private func cellPosition(at point: CGPoint, side: CGFloat) -> BoardPosition? {
-        let column = Int(floor(point.x / (side + spacing)))
-        let row = Int(floor(point.y / (side + spacing)))
-        let position = BoardPosition(column: column, row: row)
-        guard point.x >= 0, point.y >= 0, BoardLayout.contains(position) else { return nil }
-        return position
-    }
-
     private func global(_ local: CGPoint) -> CGPoint {
         CGPoint(x: local.x + boardOrigin.x, y: local.y + boardOrigin.y)
     }
@@ -250,13 +240,10 @@ struct BoardView: View {
 
 private struct ClayBoardTray: View {
     var body: some View {
-        Image(decorative: "clay-board-tray")
-            .resizable()
-            .background {
-                RoundedRectangle(cornerRadius: 19)
-                    .fill(ToyPlanetPanels.lavender)
-                    .padding(8)
-            }
+        RoundedRectangle(cornerRadius: 19)
+            .fill(.linearGradient(colors: [ToyPlanetSurface.cream, Color(red: 1, green: 0.91, blue: 0.84)],
+                                  startPoint: .top, endPoint: .bottom))
+            .shadow(color: ToyPlanetSurface.ink.opacity(0.16), radius: 5, y: 3)
             .accessibilityHidden(true)
             .allowsHitTesting(false)
     }
@@ -279,20 +266,25 @@ private struct CellView: View {
             if cell != .scrap {
                 let tile = isMergeTarget ? "clay-board-target"
                     : isSelected && !hidesContent ? "clay-board-selected" : "clay-board-cell"
-                Image(decorative: tile)
-                    .resizable()
-                    .overlay {
-                        if tile == "clay-board-cell", let tint = BoardTheme.tint(at: position) {
-                            tint.opacity(0.23)
-                                .mask { Image(decorative: tile).resizable() }
+                if tile == "clay-board-cell" {
+                    Image(decorative: tile)
+                        .resizable()
+                        .scaleEffect(1.27)
+                        .saturation(0.67)
+                        .overlay {
+                            (BoardTheme.tint(at: position) ?? ToyPlanetPanels.lavender)
+                                .opacity(0.27)
                                 .blendMode(.multiply)
                         }
-                    }
+                        .clipShape(shape)
+                } else {
+                    Image(decorative: tile).resizable().scaleEffect(1.07)
+                }
             } else {
                 Image(decorative: "cell-scrap")
                     .resizable()
-                    // Scrap is baked into a 50-unit tile. The metal spans x=9...42.
-                    .scaleEffect(45.0 / 33)
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipShape(shape)
             }
 

@@ -8,7 +8,7 @@ import MergeOrbitCore
  */
 struct MovingPiece: View {
     let piece: Piece
-    let stride: CGFloat
+    let pitch: CGSize
     let pulse: Int
     let shake: Int
     let lifted: Bool
@@ -24,7 +24,7 @@ struct MovingPiece: View {
     var body: some View {
         CellContent(cell: piece.cell)
             .modifier(Flight(progress: arrived || reduced || lifted ? 1 : 0,
-                             entrance: piece.entrance, target: piece.position, stride: stride))
+                             entrance: piece.entrance, target: piece.position, pitch: pitch))
             .pulse(pulse + landToken)
             .rattle(shake)
             .modifier(Wiggle(active: isMergeTarget && !reduced))
@@ -62,7 +62,7 @@ private struct Flight: AnimatableModifier {
     var progress: CGFloat
     let entrance: Piece.Entrance
     let target: BoardPosition
-    let stride: CGFloat
+    let pitch: CGSize
 
     nonisolated var animatableData: CGFloat {
         get { progress }
@@ -80,11 +80,11 @@ private struct Flight: AnimatableModifier {
                 .brightness(0.9 * Double(max(0, 1 - progress * 1.4)))
         case .fly(let origin):
             let p = min(max(progress, 0), 1)
-            let dx = CGFloat(origin.column - target.column) * stride
-            let dy = CGFloat(origin.row - target.row) * stride
+            let dx = CGFloat(origin.column - target.column) * pitch.width
+            let dy = CGFloat(origin.row - target.row) * pitch.height
             let distance = hypot(dx, dy)
             // 거리에 비례한 포물선 높이 (가까워도 최소한 톡 튀게)
-            let hop = max(stride * 0.8, distance * 0.45) * 4 * p * (1 - p)
+            let hop = max(min(pitch.width, pitch.height) * 0.8, distance * 0.45) * 4 * p * (1 - p)
             content
                 .scaleEffect(0.35 + 0.65 * p)
                 .rotationEffect(.degrees(Double(1 - p) * (dx >= 0 ? -200 : 200)))

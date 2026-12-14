@@ -20,39 +20,29 @@ private enum DeliveryTiming {
 }
 
 private struct OrderCounterLayout {
-    static let margin: CGFloat = 6
-    static let spacing: CGFloat = 8
+    static let margin: CGFloat = 4
+    static let spacing: CGFloat = 4
     static let touch: CGFloat = 44
     static let itemGap: CGFloat = 4
     static let compactArtwork: CGFloat = 30
     static let roomyArtwork: CGFloat = 32
     static let roomyPickerWidth: CGFloat = roomyArtwork * 3 + itemGap * 2 + 12
     static let deliveryDiameter: CGFloat = 50
-    static let compactHeight: CGFloat = 112
-    static let preferredHeight: CGFloat = 184
+    static let compactHeight: CGFloat = 160
+    static let preferredHeight: CGFloat = 192
 
     let width: CGFloat
     let height: CGFloat
 
-    var stacksActions: Bool { height >= Self.compactHeight }
-    var usesInlineDelivery: Bool { stacksActions && height < Self.preferredHeight }
-
-    var portraitRowHeight: CGFloat {
-        guard stacksActions else { return Self.touch }
-        return height - (usesInlineDelivery ? Self.touch : 2 * Self.touch)
-    }
+    var portraitRowHeight: CGFloat { height - 2 * Self.touch }
     var portraitDiameter: CGFloat {
-        stacksActions ? min(portraitRowHeight + 10, ticketWidth * 0.82) : 40
+        min(portraitRowHeight + (height == Self.compactHeight ? 34 : 28), ticketWidth * 0.97)
     }
-    var ticketHeight: CGFloat { usesInlineDelivery ? 52 : 62 }
+    var ticketHeight: CGFloat { height < Self.preferredHeight ? 56 : 64 }
 
     var ticketWidth: CGFloat {
-        let minimum = Self.touch * 2 + Self.itemGap
-        guard stacksActions else { return Self.touch * 2 + minimum }
-        return max(minimum, (width - 2 * (Self.margin + Self.spacing)) / 3)
+        max(Self.touch * 2 + Self.itemGap, (width - 2 * (Self.margin + Self.spacing)) / 3)
     }
-
-    var recipeWidth: CGFloat { stacksActions ? ticketWidth : ticketWidth - Self.touch * 2 }
 
 }
 
@@ -469,9 +459,7 @@ struct OrderStrip: View {
                             }
                         }
                 }
-                .frame(minWidth: OrderCounterLayout.touch, minHeight: OrderCounterLayout.touch)
-                .offset(y: layout.stacksActions ? 4 : 0)
-                .frame(height: layout.portraitRowHeight, alignment: .bottom)
+                .frame(width: layout.ticketWidth, height: layout.portraitRowHeight, alignment: .top)
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
         }
@@ -481,13 +469,14 @@ struct OrderStrip: View {
     }
 
     @ViewBuilder
-    private func deliveryButton(_ order: SupplyOrder, ready: Bool, action: @escaping () -> Void) -> some View {
+    private func deliveryButton(_ order: SupplyOrder, ready: Bool, compact: Bool,
+                                action: @escaping () -> Void) -> some View {
         if ready {
             Button(action: action) {
                 Image(decorative: "clay-check")
                     .resizable().scaledToFit()
                     .frame(width: OrderCounterLayout.deliveryDiameter, height: OrderCounterLayout.deliveryDiameter)
-                    .offset(y: -4)
+                    .offset(y: compact ? -6 : -3)
                     .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                     .contentShape(Rectangle())
                     .accessibilityHidden(true)
@@ -505,34 +494,24 @@ struct OrderStrip: View {
     private func card(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
                       layout: OrderCounterLayout, deliver: @escaping () -> Void) -> some View {
         let guest = guestButton(order, ready: ready, layout: layout)
-        let ticket = ticket(order, groups: groups, ready: ready, departing: departing, layout: layout,
-                            inlineDeliver: layout.usesInlineDelivery && ready ? deliver : nil)
-        let check = deliveryButton(order, ready: ready, action: deliver)
-        return Group {
-            if layout.stacksActions {
-                VStack(spacing: 0) {
-                    guest.frame(width: layout.ticketWidth, height: layout.portraitRowHeight, alignment: .bottom)
-                    ticket
-                    if !layout.usesInlineDelivery { check }
-                }
-            } else {
-                HStack(spacing: 0) {
-                    guest
-                    ticket
-                    check
-                }
-            }
+        let ticket = ticket(order, groups: groups, ready: ready, departing: departing, layout: layout)
+        let check = deliveryButton(order, ready: ready, compact: layout.height == OrderCounterLayout.compactHeight,
+                                   action: deliver)
+        return VStack(spacing: 0) {
+            guest
+            ticket
+            check
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .contain)
     }
 
     private func ticket(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
-                        layout: OrderCounterLayout, inlineDeliver: (() -> Void)?) -> some View {
+                        layout: OrderCounterLayout) -> some View {
         let directWidth = CGFloat(groups.count) * (OrderCounterLayout.touch + OrderCounterLayout.itemGap)
             - OrderCounterLayout.itemGap
-        let width = layout.recipeWidth - (inlineDeliver == nil ? 0 : OrderCounterLayout.touch)
-        return HStack(spacing: 0) {
+        let width = layout.ticketWidth
+        return Group {
             Group {
                 if groups.count <= 3, directWidth <= width {
                     HStack(spacing: OrderCounterLayout.itemGap) {
@@ -548,11 +527,8 @@ struct OrderStrip: View {
                 }
             }
             .frame(width: width, height: OrderCounterLayout.touch)
-            if let inlineDeliver {
-                deliveryButton(order, ready: true, action: inlineDeliver)
-            }
         }
-        .frame(width: layout.recipeWidth, height: OrderCounterLayout.touch)
+        .frame(width: width, height: OrderCounterLayout.touch)
         .background {
             Image(decorative: ready ? "clay-order-ready" : "clay-order-ticket")
                 .resizable()

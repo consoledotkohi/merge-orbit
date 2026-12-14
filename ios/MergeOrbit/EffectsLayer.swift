@@ -9,8 +9,8 @@ import SwiftUI
  */
 struct EffectsLayer: View {
     let effects: [BoardEffect]
-    let side: CGFloat
-    let stride: CGFloat
+    let grid: BoardGrid
+    private var side: CGFloat { grid.artSide }
 
     var body: some View {
         TimelineView(.animation) { timeline in
@@ -18,8 +18,7 @@ struct EffectsLayer: View {
                 for effect in effects {
                     let elapsed = timeline.date.timeIntervalSince(effect.start)
                     guard elapsed >= 0, elapsed < effect.duration else { continue }
-                    let center = CGPoint(x: CGFloat(effect.position.column) * stride + side / 2,
-                                         y: CGFloat(effect.position.row) * stride + side / 2)
+                    let center = grid.center(of: effect.position)
                     switch effect.kind {
                     case .merge(let chain, let tier):
                         drawMerge(&context, at: center, t: elapsed, tint: chain.tint, tier: tier, seed: effect.id)
