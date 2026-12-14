@@ -221,7 +221,12 @@ struct BuildCompleteOverlay: View {
 
     private var celebration: some View {
         VStack(spacing: 12) {
-            if let art = notice.art(stage: notice.stage) {
+            if let art = RestorationVillageArt.chapter(notice.chapter),
+               let site = art.sites.first(where: { $0.id == notice.buildingID }) {
+                RestorationThumbnail(art: art, site: site, stage: notice.stage, maximum: notice.maxStage)
+                    .frame(width: 120, height: 120)
+                    .accessibilityHidden(true)
+            } else if let art = notice.art(stage: notice.stage) {
                 Image(art).resizable().scaledToFit()
                     .frame(width: 120, height: 120)
                     .accessibilityHidden(true)
@@ -269,6 +274,7 @@ struct BuildNotice: Identifiable, Equatable {
     let buildingID: Int
     let name: String
     let stage: Int
+    let maxStage: Int
     let unlock: String?
 
     func art(stage: Int) -> String? {

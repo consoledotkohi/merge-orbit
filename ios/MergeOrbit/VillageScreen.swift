@@ -97,24 +97,34 @@ struct VillageScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
                 .background(Self.cream, in: RoundedRectangle(cornerRadius: 24))
+                let restoration = RestorationVillageArt.chapter(viewedChapter)
                 GeometryReader { proxy in
-                    if let prefix = VillageSite.layeredPrefix(chapter: viewedChapter, isRevisiting: isRevisiting) {
-                        LayeredVillageScene(store: store, width: proxy.size.width, chapter: viewedChapter,
-                                            prefix: prefix, buildings: buildings, isRevisiting: isRevisiting) { id in
-                            if id == penguinMarketID {
-                                showsPenguinMarket = true
-                                return
-                            }
+                    let select: (Int) -> Void = { id in
+                        if id == penguinMarketID {
+                            showsPenguinMarket = true
+                        } else {
                             withAnimation(reduced ? nil : .easeInOut(duration: 0.25)) {
                                 scroll.scrollTo(id, anchor: .top)
                             }
                         }
+                    }
+                    if let restoration {
+                        RestorationVillageScene(art: restoration, buildings: buildings, isRevisiting: isRevisiting,
+                                                selectBuilding: select) {
+                            let scale = proxy.size.width / 390
+                            Decorations(items: game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale)
+                            Residents(guests: villageResidents(game: game, chapter: viewedChapter), scale: scale, reduced: reduced)
+                        }
+                    } else if let prefix = VillageSite.layeredPrefix(chapter: viewedChapter, isRevisiting: isRevisiting) {
+                        LayeredVillageScene(store: store, width: proxy.size.width, chapter: viewedChapter,
+                                            prefix: prefix, buildings: buildings, isRevisiting: isRevisiting,
+                                            selectBuilding: select)
                     } else {
                         VillageScene(store: store, width: proxy.size.width, chapter: viewedChapter, buildings: buildings,
                                      openPenguinMarket: isRevisiting ? nil : { showsPenguinMarket = true })
                     }
                 }
-                .aspectRatio(390.0 / 320, contentMode: .fit)
+                .aspectRatio(restoration?.aspectRatio ?? 390.0 / 320, contentMode: .fit)
                 buildList(buildings, chapter: viewedChapter, isRevisiting: isRevisiting)
             }
             .padding(.horizontal, Self.horizontalInset)
@@ -267,7 +277,9 @@ struct VillageScreen: View {
             : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             Group {
-                if let site {
+                if let art = RestorationVillageArt.chapter(chapter), let spot = art.sites.first(where: { $0.id == building.id }) {
+                    RestorationThumbnail(art: art, site: spot, stage: building.stage, maximum: building.maxStage)
+                } else if let site {
                     Image(site.art(chapter: chapter, stage: building.stage, isRevisiting: isRevisiting))
                         .resizable().scaledToFit()
                 } else {
@@ -358,7 +370,7 @@ struct VillageScreen: View {
         guard store.build(building) else { return }
         let finishes = building.stage + 1 == building.maxStage
         notice = BuildNotice(chapter: chapter, buildingID: building.id, name: building.name,
-                             stage: building.stage + 1, unlock: finishes ? VillageSite.unlock(for: building.name) : nil)
+                             stage: building.stage + 1, maxStage: building.maxStage, unlock: finishes ? VillageSite.unlock(for: building.name) : nil)
     }
 }
 
@@ -422,10 +434,12 @@ private struct PenguinMarketSheet: View {
     private var marketSummary: some View {
         marketCard {
             VStack(spacing: 8) {
-                Image("frostia-penguin-market-3")
-                    .resizable().scaledToFit()
-                    .frame(width: 86, height: 70)
-                    .accessibilityHidden(true)
+                if let art = RestorationVillageArt.chapter(2),
+                   let site = art.sites.first(where: { $0.id == penguinMarketID }) {
+                    RestorationThumbnail(art: art, site: site, stage: 3, maximum: 3)
+                        .frame(width: 86, height: 70)
+                        .accessibilityHidden(true)
+                }
                 PenguinMarketBalance(credits: store.game.station.credits)
                 Text("같은 레벨의 생성기끼리 합치면 강화돼요.")
                     .font(.subheadline)
