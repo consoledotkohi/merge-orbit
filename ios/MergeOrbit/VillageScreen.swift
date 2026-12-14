@@ -510,7 +510,7 @@ private struct LayeredVillageScene: View {
         }
     }
 
-    // 두 행성의 배치 규격은 동일하다. CSV의 z 오름차순으로 좌표와 건물 키를 연결한다.
+    // 레이어 전경은 같은 배치 규격을 쓴다. CSV의 z 오름차순으로 좌표와 건물 키를 연결한다.
     private static let placements = [
         Placement(contact: CGPoint(x: 198, y: 184), touch: CGPoint(x: 198, y: 150),
                   size: CGSize(width: 142, height: 180), contactOffset: CGPoint(x: 71, y: 154.8)),
@@ -520,8 +520,11 @@ private struct LayeredVillageScene: View {
         Placement(contact: CGPoint(x: 166, y: 258), touch: CGPoint(x: 166, y: 234)),
         Placement(contact: CGPoint(x: 262, y: 260), touch: CGPoint(x: 262, y: 236))
     ]
-    private static let orbit7Keys = ["gate", "greenhouse", "storage", "attic", "lounge", "control"]
-    private static let frostiaKeys = ["ice-dock", "comet-mine", "aurora-spa", "ice-cave", "boiler-room", "penguin-market"]
+    private static let keysByChapter = [
+        1: ["gate", "greenhouse", "storage", "attic", "lounge", "control"],
+        2: ["ice-dock", "comet-mine", "aurora-spa", "ice-cave", "boiler-room", "penguin-market"],
+        3: ["mushroom-pad", "spore-farm", "caravan-camp", "grandma-hut", "treehouse", "glow-garden"]
+    ]
 
     let store: GameStore
     let width: CGFloat
@@ -537,7 +540,7 @@ private struct LayeredVillageScene: View {
         let byKey = Dictionary(uniqueKeysWithValues: buildings.compactMap { building in
             VillageSite.site(for: building.name).map { ($0.key, building) }
         })
-        let keys = chapter == 1 ? Self.orbit7Keys : Self.frostiaKeys
+        let keys = Self.keysByChapter[chapter, default: []]
         let sites = Array(zip(keys, Self.placements))
         let touchWidth = max(44, 56 * scale)
         // 가장 가까운 터치 중심의 세로 차이는 56이다.
@@ -777,6 +780,7 @@ struct VillageSite {
         switch chapter {
         case 1 where !isRevisiting: "orbit7"
         case 2: "frostia"
+        case 3: "verdan"
         default: nil
         }
     }
