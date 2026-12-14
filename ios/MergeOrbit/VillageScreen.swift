@@ -20,6 +20,12 @@ struct VillageScreen: View {
     private static let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
 
     var body: some View {
+        ScrollViewReader { scroll in
+            village(scroll: scroll)
+        }
+    }
+
+    private func village(scroll: ScrollViewProxy) -> some View {
         let game = store.game
         let revisitedBuildings = visitingChapter.flatMap { game.revisitBuildings(in: $0) }
         let viewedChapter = revisitedBuildings == nil ? game.chapter : visitingChapter ?? game.chapter
@@ -27,7 +33,7 @@ struct VillageScreen: View {
         let isRevisiting = revisitedBuildings != nil
         let done = buildings.reduce(0) { $0 + $1.stage }
         let total = buildings.reduce(0) { $0 + $1.maxStage }
-        ScrollView {
+        return ScrollView {
             VStack(spacing: 8) {
                 if isRevisiting {
                     Button { visitingChapter = nil } label: {
@@ -87,8 +93,16 @@ struct VillageScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 GeometryReader { proxy in
-                    VillageScene(store: store, width: proxy.size.width, chapter: viewedChapter, buildings: buildings,
-                                 openPenguinMarket: isRevisiting ? nil : { showsPenguinMarket = true })
+                    if viewedChapter == 1, !isRevisiting {
+                        Orbit7Scene(store: store, width: proxy.size.width, buildings: buildings) { id in
+                            withAnimation(reduced ? nil : .easeInOut(duration: 0.25)) {
+                                scroll.scrollTo(id, anchor: .top)
+                            }
+                        }
+                    } else {
+                        VillageScene(store: store, width: proxy.size.width, chapter: viewedChapter, buildings: buildings,
+                                     openPenguinMarket: isRevisiting ? nil : { showsPenguinMarket = true })
+                    }
                 }
                 .aspectRatio(390.0 / 320, contentMode: .fit)
                 buildList(buildings, chapter: viewedChapter, isRevisiting: isRevisiting)
@@ -214,7 +228,10 @@ struct VillageScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("펭귄 마켓 상세")
             }
-            ForEach(ordered) { row($0, chapter: chapter, isRevisiting: isRevisiting) }
+            ForEach(ordered) { building in
+                row(building, chapter: chapter, isRevisiting: isRevisiting)
+                    .id(building.id)
+            }
         }
         .padding(8)
         .background(Palette.panel, in: RoundedRectangle(cornerRadius: 18))
@@ -237,8 +254,9 @@ struct VillageScreen: View {
         return layout {
             Group {
                 if let site {
-                    Image("village-ch\(chapter)-\(site.key)-\(min(building.stage + (building.isComplete ? 0 : 1), building.maxStage))")
-                        .resizable().scaledToFit()
+                    let previewStage = min(building.stage + 1, building.maxStage)
+                    let prefix = chapter == 1 && !isRevisiting ? "orbit7" : "village-ch\(chapter)"
+                    Image("\(prefix)-\(site.key)-\(previewStage)").resizable().scaledToFit()
                 } else {
                     Image(systemName: "building.2")
                 }
@@ -463,6 +481,85 @@ private struct PenguinMarketSheet: View {
 }
 
 // MARK: - 행성 전경과 주민
+
+private struct Orbit7Scene: View {
+    private struct Site {
+        let key: String
+        let contact: CGPoint
+        let touch: CGPoint
+
+        var size: CGSize {
+            key == "gate" ? CGSize(width: 142, height: 180) : CGSize(width: 120, height: 120)
+        }
+
+        var center: CGPoint {
+            let offsetY: CGFloat = key == "gate" ? 154.8 : 98
+            return CGPoint(x: contact.x, y: contact.y - offsetY + size.height / 2)
+        }
+    }
+
+    // CSV의 z 오름차순. 저장 단계는 건설 배열 순서와 관계없이 건물 키로 찾는다.
+    private static let sites = [
+        Site(key: "gate", contact: CGPoint(x: 198, y: 184), touch: CGPoint(x: 198, y: 150)),
+        Site(key: "greenhouse", contact: CGPoint(x: 96, y: 204), touch: CGPoint(x: 96, y: 172)),
+        Site(key: "storage", contact: CGPoint(x: 302, y: 208), touch: CGPoint(x: 302, y: 180)),
+        Site(key: "attic", contact: CGPoint(x: 94, y: 252), touch: CGPoint(x: 94, y: 230)),
+        Site(key: "lounge", contact: CGPoint(x: 166, y: 258), touch: CGPoint(x: 166, y: 234)),
+        Site(key: "control", contact: CGPoint(x: 262, y: 260), touch: CGPoint(x: 262, y: 236))
+    ]
+
+    let store: GameStore
+    let width: CGFloat
+    let buildings: [Building]
+    let showRepairRow: (Int) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        let scale = width / 390
+        let byKey = Dictionary(uniqueKeysWithValues: buildings.compactMap { building in
+            VillageSite.site(for: building.name).map { ($0.key, building) }
+        })
+        let touchWidth = max(44, 56 * scale)
+        // 창고와 관제실 중심의 세로 차이는 56이다. 램프와 겹치는 위치에 4.5pt 여유를 둔다.
+        let touchHeight = max(44, min(52 * scale, 56 * scale - 4.5))
+        ZStack(alignment: .topLeading) {
+            Image("orbit7-background")
+                .resizable()
+                .frame(width: width, height: 320 * scale)
+                .accessibilityHidden(true)
+            ForEach(Self.sites, id: \.key) { site in
+                if let building = byKey[site.key] {
+                    Image("orbit7-\(site.key)-\(building.stage)")
+                        .resizable()
+                        .frame(width: site.size.width * scale, height: site.size.height * scale)
+                        .position(x: site.center.x * scale, y: site.center.y * scale)
+                        .accessibilityHidden(true)
+                }
+            }
+            Decorations(items: store.game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale)
+            Residents(guests: residents, scale: scale, reduced: reduced)
+            ForEach(Self.sites, id: \.key) { site in
+                if let building = byKey[site.key] {
+                    Button { showRepairRow(building.id) } label: {
+                        Color.clear
+                            .frame(width: touchWidth, height: touchHeight)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(building.name), \(building.stage) / \(building.maxStage)단계")
+                    .accessibilityHint("수리 목록에서 이 건물 보기")
+                    .position(x: site.touch.x * scale, y: site.touch.y * scale)
+                }
+            }
+        }
+        .frame(width: width, height: 320 * scale)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var residents: [Guest] {
+        store.game.station.residents.filter { $0.chapter == 1 }.prefix(6).map(Guest.init(species:))
+    }
+}
 
 private struct VillageScene: View {
     let store: GameStore
