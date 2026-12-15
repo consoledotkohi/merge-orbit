@@ -368,7 +368,7 @@ public struct MergeGame: Codable, Sendable {
 
     // MARK: 보관함
 
-    public static let maximumStorageCapacity = 10
+    public static let maximumStorageCapacity = 20
     public var storageExpansionPrice: StoragePrice? { .next(after: storageCapacity) }
     public var storageExpansionCost: Int? { storageExpansionPrice?.amount }
     public var canExpandStorage: Bool { storageExpansionPrice.map(station.canPay) ?? false }

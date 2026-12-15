@@ -388,8 +388,10 @@ struct OrderTests {
 
 struct ProgressionTests {
     @Test func expansionChargesGoldForOneSlotAtEachPrice() throws {
-        var game = try funded(stockedGame(), credits: 38_500, dark: 200)
-        for (offset, cost) in [1_000, 2_500, 5_000, 10_000, 10_000, 10_000].enumerated() {
+        let costs = [1_000, 2_500, 5_000, 10_000, 10_000, 10_000]
+            + Array(repeating: 10_000, count: 10)
+        var game = try funded(stockedGame(), credits: 148_500, dark: 200)
+        for (offset, cost) in costs.enumerated() {
             let capacity = 4 + offset
             let credits = game.station.credits
             #expect(game.storageCapacity == capacity)
@@ -401,16 +403,17 @@ struct ProgressionTests {
             #expect(game.station.credits == credits - cost)
             #expect(game.station.darkMatter == 200)
         }
-        #expect(game.station.credits == 0)
-        #expect(game.storageCapacity == 10)
+        #expect(game.station.credits == 10_000)
+        #expect(game.storageCapacity == 20)
         #expect(game.storageExpansionPrice == nil)
         #expect(!game.canExpandStorage)
         #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == false)
+        #expect(game.station.credits == 10_000)
     }
 
-    @Test(arguments: [4, 5, 6, 7, 8, 9])
+    @Test(arguments: [4, 5, 6, 7, 8, 9, 10, 19])
     func expansionRequiresEnoughGoldAndRejectsStaleQuotes(_ capacity: Int) throws {
-        var original = try funded(stockedGame(), credits: 38_500, dark: 2_000)
+        var original = try funded(stockedGame(), credits: 138_500, dark: 2_000)
         for _ in 4..<capacity {
             try #require(original.expandStorage(quotedCapacity: original.storageCapacity) == true)
         }
@@ -474,9 +477,9 @@ struct ProgressionTests {
         #expect(resumed.station.orders.filter(\.isDaily).count == 1)
     }
 
-    @Test(arguments: [4, 7, 8, 9, 10])
+    @Test(arguments: [4, 7, 8, 9, 10, 19, 20])
     func branchAddsOneSlotOnce(at capacity: Int) throws {
-        var game = try funded(stockedGame(), credits: 52_000, dark: 200, chapter: 4)
+        var game = try funded(stockedGame(), credits: 152_000, dark: 200, chapter: 4)
         for _ in 4..<capacity { #expect(game.expandStorage(quotedCapacity: game.storageCapacity) == true) }
         for site in 41...45 { try finish(site, in: &game) }
         let before = game.station
@@ -492,10 +495,10 @@ struct ProgressionTests {
         let finalCost = try #require(last.cost)
         #expect(game.build(last, now: start) == true)
         #expect(game.chapter == 5)
-        #expect(game.storageCapacity == min(capacity + 1, 10))
+        #expect(game.storageCapacity == min(capacity + 1, 20))
         #expect(game.station.credits == before.credits - constructionSpent - finalCost)
         #expect(game.station.darkMatter == before.darkMatter + 30)
-        #expect(game.storageExpansionPrice == StoragePrice.next(after: min(capacity + 1, 10)))
+        #expect(game.storageExpansionPrice == StoragePrice.next(after: min(capacity + 1, 20)))
         #expect(finalCost == 360)
         let completed = game.station
         let slots = game.storageCapacity

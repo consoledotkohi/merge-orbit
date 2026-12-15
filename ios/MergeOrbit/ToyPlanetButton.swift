@@ -121,6 +121,8 @@ struct ToyPlanetButton: View {
                 if let badge {
                     Text(badge)
                         .font(.system(size: 10, weight: .heavy, design: .rounded).monospacedDigit())
+                        .lineLimit(kind == .storage ? 1 : nil)
+                        .minimumScaleFactor(kind == .storage ? 0.8 : 1)
                         .foregroundStyle(ToyPlanetSurface.ink)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 2)

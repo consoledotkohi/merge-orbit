@@ -5,7 +5,6 @@ struct StoragePopup: View {
     let store: GameStore
     let close: () -> Void
 
-    @Environment(\.dynamicTypeSize) private var textSize
     @AccessibilityFocusState private var titleFocused: Bool
     @ScaledMetric(relativeTo: .caption2) private var priceSize: CGFloat = 12
     @State private var quote: ExpansionQuote?
@@ -17,6 +16,7 @@ struct StoragePopup: View {
         let cost: Int
     }
 
+    private static let columnCount = 5
     private static let spacing: CGFloat = 4
     private static let panelInset: CGFloat = 12
 
@@ -63,10 +63,9 @@ struct StoragePopup: View {
     }
 
     private func panel(width: CGFloat) -> some View {
-        let availableWidth = width - 2 * Self.panelInset
-        let columnCount = textSize.isAccessibilitySize ? 2 : min(5, max(1, Int((availableWidth + Self.spacing) / (44 + Self.spacing))))
-        let slot = min(textSize.isAccessibilitySize ? 72 : 60,
-                       floor((availableWidth - CGFloat(columnCount - 1) * Self.spacing) / CGFloat(columnCount)))
+        let columnCount = Self.columnCount
+        let availableWidth = max(0, width - 2 * Self.panelInset - CGFloat(columnCount - 1) * Self.spacing)
+        let slot = min(60, floor(availableWidth / CGFloat(columnCount)))
         return VStack(spacing: 8) {
             header
 
@@ -75,23 +74,6 @@ struct StoragePopup: View {
                 ForEach(0..<MergeGame.maximumStorageCapacity, id: \.self) { index in
                     cell(at: index, side: slot)
                 }
-            }
-
-            if let cost = game.storageExpansionCost {
-                let balance = game.station.credits
-                VStack(spacing: 2) {
-                    Text("보유 금화 \(balance.formatted())")
-                        .accessibilityIdentifier("storage.balance")
-                    if !game.canExpandStorage {
-                        Text("금화 \((cost - balance).formatted()) 부족")
-                            .bold()
-                            .foregroundStyle(Color(red: 0.54, green: 0.24, blue: 0.16))
-                            .accessibilityIdentifier("storage.shortage")
-                    }
-                }
-                .font(.footnote)
-                .monospacedDigit()
-                .multilineTextAlignment(.center)
             }
 
             if let position = store.selected, case .item(let item) = game.board[position] {
@@ -121,6 +103,7 @@ struct StoragePopup: View {
                     .contentShape(Rectangle())
                 }
                 .disabled(isStorageFull)
+                .accessibilityValue(isStorageFull ? "창고가 가득 찼어요" : "")
                 .accessibilityIdentifier("storage.deposit")
             }
         }
@@ -141,27 +124,25 @@ struct StoragePopup: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 4) {
+        HStack(spacing: 4) {
             Color.clear.frame(width: 44, height: 1)
                 .accessibilityHidden(true)
-            VStack(spacing: 2) {
-                Text("화물 창고")
-                    .font(.jua(.title2))
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityFocused($titleFocused)
-                Text("\(game.storage.count)/\(game.storageCapacity)칸 사용 중")
-                    .font(.subheadline)
-                    .monospacedDigit()
-                    .accessibilityLabel("\(game.storageCapacity)칸 중 \(game.storage.count)칸 사용 중")
-                    .accessibilityIdentifier("storage.usage")
-                if isStorageFull {
-                    Text("창고가 가득 찼어요").font(.footnote.bold())
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .multilineTextAlignment(.center)
+            Text("화물 창고")
+                .font(.jua(.title2))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(storageStatus)
+                .accessibilityFocused($titleFocused)
             closeButton
         }
+    }
+
+    private var storageStatus: String {
+        let usage = "\(game.storageCapacity)칸 중 \(game.storage.count)칸 사용 중"
+        if isStorageFull { return "\(usage), 창고가 가득 찼어요" }
+        if game.storageExpansionPrice == nil { return "\(usage), 최대 용량" }
+        return usage
     }
 
     @ViewBuilder
@@ -186,13 +167,17 @@ struct StoragePopup: View {
         } else if index < game.storageCapacity {
             inactiveCell(at: index, side: side, locked: false)
         } else if index == game.storageCapacity, let cost = game.storageExpansionCost {
+            let canExpand = game.canExpandStorage
+            let shortage = canExpand ? "" : ", 금화 \((cost - game.station.credits).formatted()) 부족"
             Button {
                 quote = ExpansionQuote(capacity: index, cost: cost)
                 confirmsExpansion = true
             } label: {
                 VStack(spacing: 2) {
                     HStack(spacing: 3) {
-                        Image(decorative: game.canExpandStorage ? "clay-plus" : "clay-lock").resizable().scaledToFit()
+                        Image(decorative: "clay-plus")
+                            .resizable().scaledToFit()
+                            .saturation(canExpand ? 1 : 0)
                             .frame(width: 17, height: 17)
                         Image(decorative: "toy-planet-hud-coin").resizable().scaledToFit()
                             .frame(width: 19, height: 19)
@@ -200,16 +185,17 @@ struct StoragePopup: View {
                     Text(cost.formatted())
                         .font(.system(size: min(max(priceSize, 13), side * 0.27), weight: .bold, design: .rounded))
                         .monospacedDigit()
+                        .foregroundStyle(canExpand ? ToyPlanetSurface.ink : Color(red: 0.54, green: 0.24, blue: 0.16))
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
                         .padding(.horizontal, 3)
                 }
                 .frame(width: side, height: side)
-                .background { tile(expansion: true) }
+                .background { tile(expansionAvailable: canExpand) }
                 .contentShape(Rectangle())
             }
-            .disabled(!game.canExpandStorage)
-            .accessibilityLabel("\(index + 1)번 칸 확장, 금화 \(cost.formatted())")
+            .disabled(!canExpand)
+            .accessibilityLabel("\(index + 1)번 칸 확장, 금화 \(cost.formatted())\(shortage)")
             .accessibilityIdentifier("storage.expand")
         } else {
             inactiveCell(at: index, side: side, locked: true)
@@ -223,7 +209,7 @@ struct StoragePopup: View {
             if locked {
                 Image(decorative: "clay-lock")
                     .resizable().scaledToFit()
-                    .frame(width: side * 0.47, height: side * 0.47)
+                    .frame(width: side * 0.34, height: side * 0.34)
             }
             Color.clear
                 .accessibilityElement(children: .ignore)
@@ -233,16 +219,23 @@ struct StoragePopup: View {
         .frame(width: side, height: side)
     }
 
-    private func tile(locked: Bool = false, expansion: Bool = false) -> some View {
+    private func tile(locked: Bool = false, expansionAvailable: Bool? = nil) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8)
         return Image(decorative: "clay-board-cell").resizable()
             .scaleEffect(1.27)
             .saturation(locked ? 0.35 : 0.67)
             .clipShape(shape)
             .overlay {
-                if expansion {
-                    shape.fill(Color(red: 1, green: 0.91, blue: 0.67).opacity(0.50))
-                    shape.strokeBorder(Color(red: 0.76, green: 0.48, blue: 0.16).opacity(0.65))
+                if locked {
+                    shape.fill(Color(red: 0.74, green: 0.66, blue: 0.85).opacity(0.34))
+                        .blendMode(.multiply)
+                } else if let expansionAvailable {
+                    let tint = expansionAvailable ? Color(red: 0.77, green: 0.94, blue: 0.72)
+                        : Color(red: 0.94, green: 0.87, blue: 0.74)
+                    let edge = expansionAvailable ? Color(red: 0.37, green: 0.63, blue: 0.36)
+                        : Color(red: 0.67, green: 0.57, blue: 0.44)
+                    shape.fill(tint.opacity(0.65))
+                    shape.strokeBorder(edge.opacity(0.65))
                 }
             }
     }
