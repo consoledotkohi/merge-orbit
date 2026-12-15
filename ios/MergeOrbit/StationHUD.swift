@@ -25,11 +25,12 @@ struct StationHUD: View {
             control(onProfile) {
                 Chip(icon: .level, value: store.game.station.level,
                      width: layout.counterWidth, iconSlot: layout.iconSlot,
+                     portrait: store.game.station.profilePortrait,
                      experience: Double(store.game.station.experience) /
                         Double(max(1, store.game.station.experiencePerLevel)))
             }
             .accessibilityLabel("레벨 \(store.game.station.level)")
-            .accessibilityValue("경험치 \(store.game.station.experience) / \(store.game.station.experiencePerLevel)")
+            .accessibilityValue("\(store.game.station.profilePortrait.name), 경험치 \(store.game.station.experience) / \(store.game.station.experiencePerLevel)")
 
             // M2 에너지 칸 + M2a 배수 토글
             HStack(spacing: 0) {
@@ -97,9 +98,9 @@ struct StationHUD: View {
 private enum HUDIcon {
     case level, energy, credits, diamonds
 
-    var asset: String {
+    var asset: String? {
         switch self {
-        case .level: "toy-planet-hud-star"
+        case .level: nil
         case .energy: "toy-planet-hud-bolt"
         case .credits: Currency.credits.icon
         case .diamonds: Currency.darkMatter.icon
@@ -129,7 +130,7 @@ private enum HUDIcon {
 
     var opticalOffset: CGSize {
         switch self {
-        case .level: CGSize(width: -0.2, height: -0.9)
+        case .level: .zero
         case .energy: CGSize(width: 0, height: 0.8)
         case .credits: CGSize(width: -0.1, height: -0.3)
         case .diamonds: CGSize(width: 0, height: -0.4)
@@ -178,6 +179,7 @@ private struct Chip: View {
     let value: Int
     let width: CGFloat
     let iconSlot: CGFloat
+    var portrait: ProfilePortrait?
     var experience: Double?
     var dimmed = false
     var next: TimeInterval?
@@ -198,24 +200,30 @@ private struct Chip: View {
     var body: some View {
         let artScale = iconSlot / 26
         HStack(spacing: Self.gap) {
-            Image(icon.asset)
-                .resizable().scaledToFit()
-                .frame(width: icon.artworkSide * artScale, height: icon.artworkSide * artScale)
-                .offset(x: icon.opticalOffset.width * artScale, y: icon.opticalOffset.height * artScale)
-                .frame(width: iconSlot, height: iconSlot)
-                .overlay {
-                    if let experience {
-                        Circle()
-                            .stroke(ToyPlanetSurface.edge.opacity(0.45), lineWidth: 1)
-                        Circle()
-                            .trim(from: 0, to: min(1, max(0, experience)))
-                            .stroke(Color(red: 0.68, green: 0.44, blue: 0.19),
-                                    style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                    }
+            Group {
+                if let portrait {
+                    ProfilePortraitArt(portrait: portrait, side: iconSlot)
+                } else if let asset = icon.asset {
+                    Image(asset)
+                        .resizable().scaledToFit()
+                        .frame(width: icon.artworkSide * artScale, height: icon.artworkSide * artScale)
+                        .offset(x: icon.opticalOffset.width * artScale, y: icon.opticalOffset.height * artScale)
                 }
-                .opacity(dimmed ? 0.4 : 1)
-                .accessibilityHidden(true)
+            }
+            .frame(width: iconSlot, height: iconSlot)
+            .overlay {
+                if let experience {
+                    Circle()
+                        .stroke(ToyPlanetSurface.edge.opacity(0.45), lineWidth: 1)
+                    Circle()
+                        .trim(from: 0, to: min(1, max(0, experience)))
+                        .stroke(Color(red: 0.68, green: 0.44, blue: 0.19),
+                                style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+            }
+            .opacity(dimmed ? 0.4 : 1)
+            .accessibilityHidden(true)
             VStack(spacing: 1) {
                 Text(display)
                     .font(Font(Self.numberFont))

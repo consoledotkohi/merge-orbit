@@ -57,6 +57,50 @@ struct GuestPortrait: View {
     }
 }
 
+/// Crops the existing square artwork around the face for both avatar sizes.
+struct ProfilePortraitArt: View {
+    let portrait: ProfilePortrait
+    let side: CGFloat
+
+    private var asset: String {
+        switch portrait {
+        case .yuri: "yuri-face-smile"
+        case .bibo: "vivo-face-joy"
+        case .guest(.oldlumen): "oldlumen-clay-face"
+        case .guest(let species): "\(species.rawValue)-face"
+        }
+    }
+
+    // Normalized artwork coordinates and crop width, centered on the facial features.
+    private var crop: (x: CGFloat, y: CGFloat, width: CGFloat) {
+        switch portrait {
+        case .yuri: (0.50, 0.58, 0.74)
+        case .bibo: (0.48, 0.50, 0.66)
+        case .guest(.tinkerbot): (0.51, 0.55, 0.76)
+        case .guest(.porong): (0.49, 0.63, 0.76)
+        case .guest(.pengla): (0.48, 0.62, 0.72)
+        case .guest(.owlprof): (0.49, 0.58, 0.76)
+        case .guest(.kkumul): (0.48, 0.50, 0.77)
+        case .guest(.lumiwhale): (0.40, 0.61, 0.77)
+        case .guest(.oldlumen): (0.41, 0.45, 0.75)
+        case .guest: (0.50, 0.50, 0.84)
+        }
+    }
+
+    var body: some View {
+        let crop = crop
+        let artworkSide = side / crop.width
+        Image(asset)
+            .resizable()
+            .frame(width: artworkSide, height: artworkSide)
+            .offset(x: (0.5 - crop.x) * artworkSide, y: (0.5 - crop.y) * artworkSide)
+            .frame(width: side, height: side)
+            .background(Palette.card)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+}
+
 /** 착용 중인 꾸미기. GameStore가 불러올 때와 갈아입을 때 맞춘다. 초상, 말풍선, 보드가 읽는다 */
 @MainActor
 @Observable

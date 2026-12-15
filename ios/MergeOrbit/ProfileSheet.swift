@@ -24,6 +24,8 @@ struct ProfileSheet: View {
         _tab = State(initialValue: tab)
     }
     @State private var guest: Guest?
+    @State private var showsPortraits = false
+    @AccessibilityFocusState private var portraitFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .headline) private var nameSize = 18.0
     @ScaledMetric(relativeTo: .caption) private var levelSize = 14.0
@@ -32,10 +34,22 @@ struct ProfileSheet: View {
         let station = store.game.station
         VStack(spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                YuriPortrait(expression: .neutral).frame(width: 48, height: 48)
-                    .background(ProfileColor.tile, in: Circle())
-                    .overlay(Circle().strokeBorder(ProfileColor.lavender, lineWidth: 2))
-                    .accessibilityHidden(true)
+                Button { showsPortraits = true } label: {
+                    ProfilePortraitArt(portrait: station.profilePortrait, side: 48)
+                        .overlay(Circle().strokeBorder(ProfileColor.lavender, lineWidth: 2))
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 9, weight: .bold))
+                                .frame(width: 17, height: 17)
+                                .background(ProfileColor.cream, in: Circle())
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(ClayPressStyle(depth: 0))
+                .accessibilityLabel("프로필 초상 변경")
+                .accessibilityValue(station.profilePortrait.name)
+                .accessibilityFocused($portraitFocused)
                 VStack(alignment: .leading, spacing: 6) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
@@ -55,7 +69,7 @@ struct ProfileSheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("유리, 레벨 \(station.level), 경험치 \(station.experience) / \(station.experiencePerLevel)")
+                .accessibilityLabel("프로필, 레벨 \(station.level), 경험치 \(station.experience) / \(station.experiencePerLevel)")
                 CloseButton(label: "프로필 닫기") { dismiss() }
             }
             .padding(8)
@@ -84,6 +98,10 @@ struct ProfileSheet: View {
             LinearGradient(colors: [ProfileColor.lavender, ProfileColor.background],
                            startPoint: .top, endPoint: .bottom)
         }
+        .sheet(isPresented: $showsPortraits, onDismiss: { portraitFocused = true }) {
+            ProfilePortraitPicker(store: store)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
         .preferredColorScheme(.light)
         .accessibilityHidden(guest != nil)
         .overlay {
@@ -95,12 +113,100 @@ struct ProfileSheet: View {
     }
 
     private var profileName: some View {
-        Text("유리").font(.jua(nameSize))
+        Text("프로필").font(.jua(nameSize))
     }
 
     private func profileLevel(_ level: Int) -> some View {
         Text("Lv \(level)")
             .font(.system(size: max(12, levelSize), weight: .heavy, design: .rounded))
+    }
+}
+
+private struct ProfilePortraitPicker: View {
+    let store: GameStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let station = store.game.station
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
+        VStack(spacing: 10) {
+            HStack {
+                Text("프로필 사진").font(.jua(.title2)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                CloseButton(label: "초상 선택 닫기") { dismiss() }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(station.affinityUnlocked ? "손님 호감도 첫 하트로 사진을 열어요"
+                                                   : "손님 라운지 수리 후 첫 하트로 사진을 열어요")
+                        .font(.footnote.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(ProfilePortrait.all, id: \.self) { portrait in
+                            portraitCard(portrait, station: station)
+                        }
+                    }
+                }
+                .padding(.bottom, 12)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 16)
+        .foregroundStyle(ProfileColor.ink)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(ProfileColor.background)
+    }
+
+    @ViewBuilder
+    private func portraitCard(_ portrait: ProfilePortrait, station: StationProgress) -> some View {
+        let lock = portrait.lockedProgress(in: station.affinity)
+        let selected = portrait == station.profilePortrait
+        let shape = RoundedRectangle(cornerRadius: 14)
+        let card = VStack(spacing: 3) {
+            ProfilePortraitArt(portrait: portrait, side: 58)
+                .opacity(lock == nil ? 1 : 0.6)
+                .overlay(alignment: .bottomTrailing) {
+                    if lock != nil || selected {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "lock.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(width: 20, height: 20)
+                            .background(selected ? ProfileColor.mint : ProfileColor.cream, in: Circle())
+                    }
+                }
+            Text(portrait.name)
+                .font(.jua(13))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if let lock {
+                Label("\(lock.current)/\(lock.needed)", systemImage: "heart.fill")
+                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(ProfileColor.ink)
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity, minHeight: 101)
+        .background(selected ? ProfileColor.cream : ProfileColor.tile, in: shape)
+        .overlay(shape.strokeBorder(selected ? ProfileColor.gold : ProfileColor.lavender,
+                                    lineWidth: selected ? 2 : 1))
+        .contentShape(shape)
+
+        if let lock {
+            card.accessibilityElement(children: .ignore)
+                .accessibilityLabel(portrait.name)
+                .accessibilityValue("잠김, 호감도 첫 하트 필요, 납품 \(lock.current)/\(lock.needed)")
+        } else {
+            Button {
+                store.selectProfilePortrait(portrait)
+            } label: {
+                card
+            }
+            .buttonStyle(ClayPressStyle(depth: 0))
+            .accessibilityLabel(portrait.name)
+            .accessibilityValue(selected ? "선택됨" : "")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
     }
 }
 
