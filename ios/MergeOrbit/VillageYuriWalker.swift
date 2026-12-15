@@ -40,7 +40,7 @@ private struct VillageWalkStop: Equatable {
     let approach: [CGPoint]
 
     func position(for actor: VillageWalker, on road: YuriWalkRoute) -> YuriWalkPosition {
-        let ground = CGPoint(x: door.x + (actor == .yuri ? -12 : 12), y: door.y)
+        let ground = CGPoint(x: door.x + (actor == .yuri ? -20 : 20), y: door.y)
         let junction = road.nearestDistance(to: approach.first ?? ground)
         guard let spur = YuriWalkRoute([road.point(at: junction)] + approach + [ground]) else {
             return .init(roadDistance: junction)
@@ -462,35 +462,69 @@ private struct VillageWalkFrame: View {
             guard size.width > 0, size.height > 0 else { return }
             var art = context
             art.scaleBy(x: size.width / 390, y: size.height / artHeight)
-            drawShadow(at: yuri.ground, width: height(at: yuri.ground) * 0.48, in: art)
-            drawShadow(at: bibo.ground, width: height(at: bibo.ground) * 0.39, in: art)
-            if bibo.ground.y < yuri.ground.y {
-                drawBibo(in: art)
-                drawYuri(in: art)
+            let yuriHeight = height(at: yuri.ground, in: size)
+            let biboHeight = height(at: bibo.ground, in: size)
+            let biboGround = passingPosition(yuriHeight: yuriHeight, biboHeight: biboHeight)
+            drawShadow(at: yuri.ground, height: yuriHeight, widthRatio: 0.46, in: art)
+            drawShadow(at: biboGround, height: biboHeight, widthRatio: 0.40, in: art)
+            if biboGround.y < yuri.ground.y {
+                drawBibo(at: biboGround, besideHeight: biboHeight, in: art)
+                drawYuri(height: yuriHeight, in: art)
             } else {
-                drawYuri(in: art)
-                drawBibo(in: art)
+                drawYuri(height: yuriHeight, in: art)
+                drawBibo(at: biboGround, besideHeight: biboHeight, in: art)
             }
         }
     }
 
-    private func height(at ground: CGPoint) -> CGFloat {
-        let depth = min(1, max(0, (ground.y / artHeight - 0.35) / 0.55))
-        return 28 + 7 * depth
+    private func height(at ground: CGPoint, in size: CGSize) -> CGFloat {
+        if artHeight == 320 {
+            let depth = min(1, max(0, (ground.y / artHeight - 0.35) / 0.55))
+            return 28 + 7 * depth
+        }
+        let depth = min(1, max(0, (ground.y / artHeight - 0.26) / 0.66))
+        // Portrait art fits inside the HUD and navigation. Base the physical height on
+        // the fitted painting width, then convert back into the painting's coordinates.
+        let widthProgress = min(1, max(0, (size.width - 311) / 129))
+        let screenHeight = 36 + 5 * widthProgress + 6 * depth
+        return screenHeight * artHeight / size.height
     }
 
-    private func drawShadow(at ground: CGPoint, width: CGFloat, in art: GraphicsContext) {
-        let shadow = CGRect(x: ground.x - width / 2, y: ground.y - 1.5, width: width, height: 3)
-        art.fill(Path(ellipseIn: shadow), with: .color(.black.opacity(0.16)))
+    private func passingPosition(yuriHeight: CGFloat, biboHeight: CGFloat) -> CGPoint {
+        let dx = bibo.ground.x - yuri.ground.x
+        let dy = bibo.ground.y - yuri.ground.y
+        let clearance = 0.35 * (yuriHeight + biboHeight)
+        let proximity = min(1, max(0, (1.55 * clearance - hypot(dx, dy)) / (0.65 * clearance)))
+        guard proximity > 0 else { return bibo.ground }
+
+        // Bibo yields beside the travel line. For a horizontal stretch, it floats
+        // forward in depth so Yuri's feet can keep following the painted trail.
+        let moving = bibo.weight > 0 ? bibo : yuri
+        let travelX = abs(moving.after.x - moving.before.x)
+        let travelY = abs(moving.after.y - moving.before.y)
+        let magnitude = hypot(travelX, travelY)
+        let sideX = magnitude > 0.001 ? travelY / magnitude : 1
+        let sideY = magnitude > 0.001 ? travelX / magnitude : 0
+        let along = dx * sideY - dy * sideX
+        let across = dx * sideX + dy * sideY
+        let needed = sqrt(max(0, clearance * clearance - along * along))
+        let push = min(clearance, max(0, needed - across)) * proximity * proximity * (3 - 2 * proximity)
+        return CGPoint(x: bibo.ground.x + sideX * push, y: bibo.ground.y + sideY * push)
     }
 
-    private func drawBibo(in art: GraphicsContext) {
-        let ground = bibo.ground
-        let yuriHeight = height(at: ground)
+    private func drawShadow(at ground: CGPoint, height: CGFloat, widthRatio: CGFloat, in art: GraphicsContext) {
+        let width = height * widthRatio
+        let thickness = height * 0.075
+        let shadow = CGRect(x: ground.x - width / 2, y: ground.y - thickness / 2,
+                            width: width, height: thickness)
+        art.fill(Path(ellipseIn: shadow), with: .color(.black.opacity(0.15)))
+    }
+
+    private func drawBibo(at ground: CGPoint, besideHeight: CGFloat, in art: GraphicsContext) {
         let bob = sin(time * 2.5) * 1.15
-        let scale = yuriHeight * 0.61 / paint.content.height
+        let scale = besideHeight * 0.68 / paint.content.height
         var sprite = art
-        sprite.translateBy(x: ground.x, y: ground.y - yuriHeight * 0.43 + bob)
+        sprite.translateBy(x: ground.x, y: ground.y - besideHeight * 0.43 + bob)
         sprite.rotate(by: .degrees(Double(bibo.facing * bibo.weight * 5 + sin(time * 2.5) * 2)))
         sprite.scaleBy(x: scale, y: scale)
         sprite.draw(art.resolve(Image(paint.asset)),
@@ -498,10 +532,9 @@ private struct VillageWalkFrame: View {
                                width: paint.source.width, height: paint.source.height))
     }
 
-    private func drawYuri(in art: GraphicsContext) {
+    private func drawYuri(height: CGFloat, in art: GraphicsContext) {
         let pose = YuriWalkPose(yuri)
         let ground = yuri.ground
-        let height = height(at: ground)
         let image = art.resolve(Image(rig.asset))
         let source = CGRect(x: 0, y: 0, width: 460, height: rig.imageHeight)
         let scale = height / (rig.sole - rig.top)
