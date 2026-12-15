@@ -384,6 +384,16 @@ final class GameStore {
         writeSave()
     }
 
+    func claimAllCatalogRewards() -> CatalogRewardClaimResult {
+        now = .now
+        let result = game.claimAllCatalogRewards(now: now)
+        if case .claimed = result {
+            energyBumpToken += 1
+            writeSave()
+        }
+        return result
+    }
+
     // MARK: 시즌 패스
 
     /** 무료 트랙 보상 받기. 캡슐은 저장할 때 빈칸에 놓인다 */

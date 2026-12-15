@@ -215,6 +215,7 @@ private struct ProfilePortraitPicker: View {
 private struct Catalog: View {
     let store: GameStore
     @State private var chain = ItemChain.miner
+    @State private var receivedEnergy: Int?
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
     private var large: Bool { typeSize.isAccessibilitySize }
@@ -228,14 +229,19 @@ private struct Catalog: View {
 
     var body: some View {
         let discovered = store.game.discovered
-        let known = (1...ItemChain.maxLevel).filter { discovered.contains(Item(chain: chain, level: $0)) }
+        let levels = 1...ItemChain.maxLevel
+        let known = levels.filter { discovered.contains(Item(chain: chain, level: $0)) }
+        let total = ItemChain.allCases.count * levels.count
+        let basicCount = discovered.count { levels.contains($0.level) }
+        let rewards = store.game.catalogRewards(now: store.now)
         VStack(alignment: .leading, spacing: 10) {
+            claimBar(rewards)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 4) {
-                    chainButtons
+                    chainButtons(rewards)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
-                    chainButtons
+                    chainButtons(rewards)
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -243,17 +249,21 @@ private struct Catalog: View {
                     Text(chain.generatorName).font(.jua(.headline)).fixedSize()
                     Text("\(known.count) / \(ItemChain.maxLevel)").font(.subheadline.bold()).fixedSize()
                     Spacer(minLength: 0)
-                    Text("전체 \(discovered.count) / 61").font(.caption.bold()).fixedSize()
+                    Text("전체 \(basicCount) / \(total)").font(.caption.bold()).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(chain.generatorName).font(.jua(.headline))
-                    Text("\(known.count) / \(ItemChain.maxLevel) · 전체 \(discovered.count) / 61")
+                    Text("\(known.count) / \(ItemChain.maxLevel) · 전체 \(basicCount) / \(total)")
                         .font(.subheadline.bold())
                 }
             }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { completionRewards(rewards) }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 4) { completionRewards(rewards) }
+            }
             LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(1...ItemChain.maxLevel, id: \.self) { level in
-                    stageCard(Item(chain: chain, level: level), known: known)
+                ForEach(levels, id: \.self) { level in
+                    stageCard(Item(chain: chain, level: level), known: known, rewards: rewards)
                 }
             }
             .id(chain)
@@ -283,13 +293,81 @@ private struct Catalog: View {
         return Array(repeating: GridItem(.flexible(), spacing: 6), count: count)
     }
 
-    private var chainButtons: some View {
-        ForEach(ItemChain.allCases, id: \.self) { option in
-            chainButton(option)
+    private func claimBar(_ rewards: CatalogRewards) -> some View {
+        let summary: String
+        if let receivedEnergy, rewards.pendingTotal == 0 {
+            summary = "에너지 +\(receivedEnergy) 받았어요"
+        } else {
+            summary = "받을 에너지 \(rewards.pendingTotal)"
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Label(summary, systemImage: "bolt.fill")
+                    .font(.subheadline.weight(.heavy))
+                    .accessibilityIdentifier("catalog-pending-energy")
+                    .accessibilityAddTraits(.updatesFrequently)
+                Spacer(minLength: 4)
+                Button("모두 받기") {
+                    if case .claimed(let amount) = store.claimAllCatalogRewards() {
+                        receivedEnergy = amount
+                    }
+                }
+                .buttonStyle(ClayActionStyle(tone: .action, height: 44, radius: 12))
+                .frame(width: 96)
+                .disabled(!rewards.canClaimAll)
+            }
+            if rewards.pendingTotal > 0 && !rewards.canClaimAll {
+                Text("보유 한도 \(Energy.capacity). 에너지를 쓰면 보상을 모두 받을 수 있어요.")
+                    .font(.footnote.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background { ClaySurface(radius: 14) }
+    }
+
+    @ViewBuilder
+    private func completionRewards(_ rewards: CatalogRewards) -> some View {
+        rewardLabel("계열 완성", energy: CatalogRewards.sectionEnergy, status: rewards.sectionStatus(chain))
+        rewardLabel("전체 완성", energy: CatalogRewards.completionEnergy, status: rewards.completionStatus)
+    }
+
+    private func rewardLabel(_ title: String? = nil, energy: Int, status: CatalogRewardStatus) -> some View {
+        let symbol = switch status {
+        case .locked: "lock.fill"
+        case .pending: "bolt.fill"
+        case .claimed: "checkmark"
+        }
+        return HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .frame(width: 12, height: 15)
+                .accessibilityHidden(true)
+            Text(title.map { "\($0) +\(energy)" } ?? "+\(energy)")
+        }
+        .font(.caption2.weight(.semibold).monospacedDigit())
+        .padding(.horizontal, 5)
+        .padding(.vertical, 3)
+        .background(status == .pending ? ProfileColor.gold : ProfileColor.lavender, in: Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title ?? "발견 보상") 에너지 \(energy), \(rewardStatus(status))")
+    }
+
+    private func rewardStatus(_ status: CatalogRewardStatus) -> String {
+        switch status {
+        case .locked: "미해금"
+        case .pending: "받을 수 있음"
+        case .claimed: "받음"
         }
     }
 
-    private func chainButton(_ option: ItemChain) -> some View {
+    private func chainButtons(_ rewards: CatalogRewards) -> some View {
+        ForEach(ItemChain.allCases, id: \.self) { option in
+            chainButton(option, hasPendingReward: rewards.hasPendingRewards(in: option))
+        }
+    }
+
+    private func chainButton(_ option: ItemChain, hasPendingReward: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12)
         return Button {
             withAnimation(reduced ? nil : .snappy) { chain = option }
@@ -313,16 +391,28 @@ private struct Catalog: View {
                             .padding(2)
                     }
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if hasPendingReward {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 8, weight: .heavy))
+                            .frame(width: 14, height: 14)
+                            .background(ProfileColor.gold, in: Circle())
+                            .padding(2)
+                    }
+                }
                 .contentShape(shape)
                 .accessibilityHidden(true)
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel(option.generatorName)
+        .accessibilityValue(hasPendingReward ? "받을 보상 있음" : "")
         .accessibilityAddTraits(chain == option ? .isSelected : [])
     }
 
-    private func stageCard(_ item: Item, known: [Int]) -> some View {
+    private func stageCard(_ item: Item, known: [Int], rewards: CatalogRewards) -> some View {
         let discovered = known.contains(item.level)
+        let status = rewards.itemStatus(item)
+        let energy = CatalogRewards.itemEnergy(item)
         let hint = hint(level: item.level, known: known)
         let art = Group {
             if discovered {
@@ -350,6 +440,7 @@ private struct Catalog: View {
                         if discovered { Text(item.name).font(.jua(.headline)) }
                         Text(discovered ? "발견함" : "미발견").font(.subheadline.bold())
                         if !discovered { Text(hint).font(.subheadline) }
+                        rewardLabel(energy: energy, status: status)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -361,6 +452,7 @@ private struct Catalog: View {
                     Text(discovered ? item.name : "미발견")
                         .font(discovered ? .jua(.caption) : .caption.bold()).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                    rewardLabel(energy: energy, status: status)
                 }
             }
         }
@@ -369,7 +461,7 @@ private struct Catalog: View {
         .background { ClaySurface(radius: 12) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(discovered ? "Lv\(item.level) \(item.name), 발견함" : "Lv\(item.level) 미발견")
-        .accessibilityValue(discovered ? "" : hint)
+        .accessibilityValue("에너지 보상 \(energy), \(rewardStatus(status))" + (discovered ? "" : ", \(hint)"))
     }
 }
 
