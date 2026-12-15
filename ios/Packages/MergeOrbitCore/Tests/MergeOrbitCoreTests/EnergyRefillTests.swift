@@ -294,7 +294,7 @@ struct EnergyRefillTests {
     }
 
     @Test func legacyMidnightSaveDoesNotResetTwice() throws {
-        // 이전 버전: 자정 갱신, 광고·보급 횟수와 갱신 방식 필드 없음, 다크 매터 2회 사용
+        // 이전 버전: 자정 갱신, 광고·보급 횟수와 갱신 방식 필드 없음, 다이아 2회 사용
         var current = try game(energy: 0, dark: 100, at: local(day: 10, hour: 23))
         _ = try refill(&current, .darkMatter, at: local(day: 10, hour: 23))
         current = try with(current, energy: 0, at: local(day: 10, hour: 23))
@@ -333,7 +333,7 @@ struct EnergyRefillTests {
         #expect(game.board == current.board)
     }
 
-    /// 이전 버전 저장: 갱신 방식 필드와 광고·보급 횟수가 없고, 다크 매터 2회와 일일 주문 3개를 이미 썼다.
+    /// 이전 버전 저장: 갱신 방식 필드와 광고·보급 횟수가 없고, 다이아 2회와 일일 주문 3개를 이미 썼다.
     private func legacySave(savedAt: Date) throws -> MergeGame {
         var current = try game(energy: 0, dark: 100, at: savedAt)
         _ = try refill(&current, .darkMatter, at: savedAt).get()

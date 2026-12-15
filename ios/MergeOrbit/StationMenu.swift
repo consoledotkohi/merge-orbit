@@ -2,7 +2,7 @@ import SwiftUI
 
 /** 머지 화면에서 여는 곳. 마을, 지도, 상점은 화면 전체를 덮고 프로필은 아래에서 올라오는 시트 */
 enum StationPage: String, Identifiable, CaseIterable {
-    case village = "마을", map = "워프 지도", shop = "상점", matter = "다크 매터"
+    case village = "마을", map = "워프 지도", shop = "상점", matter = "다이아"
     case profile = "프로필", catalog = "도감", guests = "손님"
     var id: String { rawValue }
     var isFullScreen: Bool { [.village, .map, .shop, .matter].contains(self) }

@@ -34,7 +34,7 @@ public struct SeasonInfo: Equatable, Sendable {
 
     public static func number(_ number: Int) -> SeasonInfo? { schedule.first { $0.number == number } }
 
-    /// 무료 트랙 30단계. 크레딧, 에너지, 캡슐, 다크 매터(합계 150)를 고르게 섞고 30단계에 꾸미기 1.
+    /// 무료 트랙 30단계. 크레딧, 에너지, 캡슐, 다이아(합계 150)를 고르게 섞고 30단계에 꾸미기 1.
     public var freeTrack: [SeasonReward] {
         var track = Self.freeTemplate
         track[Self.tiers - 1] = cosmetic.map { .cosmetic(id: $0) } ?? .credits(1_500)

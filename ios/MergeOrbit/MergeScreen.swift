@@ -472,7 +472,7 @@ private struct TopBar: View {
                 Chip(narrow: narrow, icon: "toy-planet-hud-darkmatter", value: store.game.station.darkMatter)
             }
             .frame(width: chipWidth)
-            .accessibilityLabel("다크 매터 \(store.game.station.darkMatter)")
+            .accessibilityLabel("다이아 \(store.game.station.darkMatter)")
         }
         .buttonStyle(.plain)
     }
@@ -712,7 +712,7 @@ private struct InfoBar: View {
         .alert(item: $pending) { request in
             Alert(
                 title: Text("\(request.source.name) 대기 건너뛰기"),
-                message: Text("다크 매터 \(request.cost)개를 사용할까요?"),
+                message: Text("다이아 \(request.cost)개를 사용할까요?"),
                 primaryButton: .default(Text("사용")) {
                     guard offer == request else { return }
                     _ = store.skipCooldown(at: request.position, maxCost: request.cost)
@@ -785,7 +785,7 @@ private struct InfoBar: View {
     private func specialDetail(_ source: SpecialGenerator) -> String {
         let remaining = "남은 \(source.remaining(at: store.now))회"
         guard let offer else { return remaining }
-        return "\(remaining). 다크 매터 \(offer.cost)개로 건너뛰기"
+        return "\(remaining). 다이아 \(offer.cost)개로 건너뛰기"
     }
 
     @ViewBuilder
@@ -803,8 +803,7 @@ private struct InfoBar: View {
                 if let offer {
                     HStack(spacing: 3) {
                         Text("건너뛰기").font(.jua(.caption))
-                        Image(decorative: "toy-planet-hud-darkmatter").resizable().frame(width: 13, height: 13)
-                            .clipShape(Circle()).accessibilityLabel("다크 매터")
+                        CurrencyIcon(currency: .darkMatter, size: 13)
                         Text("\(offer.cost)")
                     }
                     .foregroundStyle(ToyPlanetSurface.ink)
@@ -891,7 +890,7 @@ private struct EnergyPanel: View {
                 submit(status)
             }
         } message: { status in
-            Text("다크 매터 \(status.cost)개로 에너지 +\(status.amount)을 받을까요?")
+            Text("다이아 \(status.cost)개로 에너지를 \(status.amount)만큼 충전할까요?")
         }
         .task(id: feedback) {
             guard let feedback else { return }
@@ -917,7 +916,7 @@ private struct EnergyPanel: View {
             HStack {
                 Image(decorative: "toy-planet-hud-darkmatter").resizable().frame(width: 22, height: 22)
                     .accessibilityHidden(true)
-                Text("보유 다크 매터 \(store.game.station.darkMatter)")
+                Text("보유 다이아 \(store.game.station.darkMatter)")
                 Spacer(minLength: 0)
             }
             .fontWeight(.bold)
@@ -956,7 +955,7 @@ private struct EnergyPanel: View {
     private func option(_ status: EnergyRefillStatus) -> some View {
         let source = status.source
         let title = switch source {
-        case .darkMatter: "다크 매터 \(status.cost)개"
+        case .darkMatter: "다이아 \(status.cost)개"
         case .ad: "선택 광고 시청"
         case .supply: "정기 보급"
         }
@@ -1050,7 +1049,7 @@ private struct EnergyPanel: View {
         switch block {
         case .energyTooHigh: "에너지 \(source.allowedEnergy.upperBound) 이하만 가능"
         case .limitReached: "오늘 횟수 소진"
-        case .notEnoughDarkMatter: "다크 매터 부족"
+        case .notEnoughDarkMatter: "다이아 부족"
         case .costChanged: "가격이 변경됐어요"
         case .adUnavailable: "광고 보상 미연동"
         case .notEligible: "보급 자격 미확인"
@@ -1160,7 +1159,7 @@ struct StorageExpansion: View {
                 HStack {
                     Image(decorative: credits ? "toy-planet-hud-coin" : "toy-planet-hud-darkmatter")
                         .resizable().scaledToFit().frame(width: 24, height: 24)
-                    Text("\(Text("한 칸 확장").font(.jua(.caption))) · \(credits ? "금화" : "다크 매터") \(price.amount)")
+                    Text("\(Text("한 칸 확장").font(.jua(.caption))) · \(credits ? "금화" : "다이아") \(price.amount)")
                     Text("보유 \(balance)").foregroundStyle(.secondary)
                 }
                 .font(.caption.bold()).frame(height: 44)
@@ -1173,7 +1172,7 @@ struct StorageExpansion: View {
                 Button("확장") { store.expandStorage(quotedCapacity: quotedCapacity) }
                 Button("취소", role: .cancel) {}
             } message: { quotedCapacity in
-                Text("다크 매터 \(price.amount)으로 창고를 \(quotedCapacity + 1)칸으로 확장할까요?")
+                Text("다이아 \(price.amount)개로 창고를 \(quotedCapacity + 1)칸으로 확장할까요?")
             }
         } else {
             Text("최대 용량").font(.caption.bold())

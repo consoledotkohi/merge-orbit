@@ -2,7 +2,7 @@ import Foundation
 
 /** O1 에너지 충전 수단. 잔여 횟수는 수단마다 따로 세고 기기 현지 05:00에 갱신한다 */
 public enum EnergyRefillSource: String, CaseIterable, Codable, Sendable {
-    /** 다크 매터 20개로 +100, 하루 2회, 에너지 0~99 */
+    /** 다이아 20개로 +100, 하루 2회, 에너지 0~99 */
     case darkMatter
     /** 선택 광고 보상 +20, 하루 2회, 에너지 0~979 */
     case ad
@@ -38,7 +38,7 @@ public enum EnergyRefillSource: String, CaseIterable, Codable, Sendable {
 
 /** 충전할 수 없는 이유. 어떤 경우에도 재화와 횟수는 줄지 않는다 */
 public enum EnergyRefillBlock: Error, Equatable, Sendable {
-    /** 허용 범위를 넘는 에너지 (다크 매터 100 이상, 광고 980 이상, 보급 900 이상) */
+    /** 허용 범위를 넘는 에너지 (다이아 100 이상, 광고 980 이상, 보급 900 이상) */
     case energyTooHigh
     /** 오늘 횟수 소진 */
     case limitReached
@@ -58,7 +58,7 @@ public enum EnergyRefillBlock: Error, Equatable, Sendable {
 
 /** 지급을 허락하는 근거. 광고와 보급은 외부에서 확인한 값만 받는다 */
 public enum EnergyRefillAuthorization: Equatable, Sendable {
-    /** 사용자가 확인창에서 본 다크 매터 가격 */
+    /** 사용자가 확인창에서 본 다이아 가격 */
     case darkMatter(maxCost: Int)
     /** 광고 SDK가 보상 획득을 확인한 고유 토큰 */
     case adReward(token: String)

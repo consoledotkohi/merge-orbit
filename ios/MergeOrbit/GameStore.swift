@@ -349,7 +349,7 @@ final class GameStore {
             save()
             return true
         case .notEnough:
-            showToast(price.currency == .credits ? "금화가 부족해요" : "다크 매터가 부족해요")
+            showToast(price.currency == .credits ? "금화가 부족해요" : "다이아가 부족해요")
         case .alreadyOwned, .notForSale, .priceChanged:
             break
         }
@@ -480,7 +480,7 @@ final class GameStore {
         )
     }
 
-    /// 사용자가 확인한 뒤에만 부른다. quotedCost는 확인창에서 보여 준 다크 매터 가격이다.
+    /// 사용자가 확인한 뒤에만 부른다. quotedCost는 확인창에서 보여 준 다이아 가격이다.
     /// 지급 직전에 회복과 날짜 변경을 다시 반영하고, 실패하면 아무것도 차감하지 않는다.
     func refillEnergy(_ source: EnergyRefillSource, quotedCost: Int) async -> Result<EnergyRefillResult, EnergyRefillBlock> {
         guard pendingEnergyRefill == nil else { return .failure(.inProgress) }
@@ -519,7 +519,7 @@ final class GameStore {
         pendingRefillID = nil
     }
 
-    // 이전 화면 API 호환 (다크 매터 수단). O1 화면 전환 후 지워도 된다.
+    // 이전 화면 API 호환 (다이아 수단). O1 화면 전환 후 지워도 된다.
     var energyRefillsRemaining: Int { game.station.energyRefillsRemaining }
     var energyRefillCost: Int { StationProgress.energyRefillCost }
     var canRefillEnergy: Bool { energyRefillStatus(.darkMatter).isAvailable }
@@ -546,7 +546,7 @@ final class GameStore {
     @discardableResult
     func skipCooldown(at position: BoardPosition, maxCost: Int) -> Bool {
         guard game.skipCooldown(at: position, now: .now, maxCost: maxCost) else {
-            if game.station.darkMatter < maxCost { showToast("다크 매터가 부족해요") }
+            if game.station.darkMatter < maxCost { showToast("다이아가 부족해요") }
             return false
         }
         if let id = pieceID(at: position) { pieces[id]?.cell = game.board[position] }
@@ -565,7 +565,7 @@ final class GameStore {
         case .reward(let reward):
             switch reward {
             case .credits(let amount): showToast("금화 +\(amount)")
-            case .darkMatter(let amount): showToast("다크 매터 +\(amount)")
+            case .darkMatter(let amount): showToast("다이아 +\(amount)")
             case .energy(let amount):
                 energyBumpToken += 1
                 showToast("에너지 +\(amount)")

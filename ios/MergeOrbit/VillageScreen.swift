@@ -189,7 +189,7 @@ struct VillageScreen: View {
                 HStack(spacing: 5) {
                     hudBalance("toy-planet-hud-star", label: "레벨", value: level)
                     hudBalance("toy-planet-hud-coin", label: "금화", value: credits)
-                    hudBalance("toy-planet-hud-darkmatter", label: "다크 매터", value: darkMatter)
+                    hudBalance("toy-planet-hud-darkmatter", label: "다이아", value: darkMatter)
                     Spacer(minLength: 0)
                     villageShopButton
                 }
@@ -199,14 +199,14 @@ struct VillageScreen: View {
                         hudBalance("toy-planet-hud-coin", label: "금화", value: credits)
                     }
                     HStack(spacing: 5) {
-                        hudBalance("toy-planet-hud-darkmatter", label: "다크 매터", value: darkMatter)
+                        hudBalance("toy-planet-hud-darkmatter", label: "다이아", value: darkMatter)
                         villageShopButton
                     }
                 }
                 VStack(spacing: 6) {
                     HStack(spacing: 5) {
                         hudBalance("toy-planet-hud-star", label: "레벨", value: level, fitWidth: true)
-                        hudBalance("toy-planet-hud-darkmatter", label: "다크 매터", value: darkMatter, fitWidth: true)
+                        hudBalance("toy-planet-hud-darkmatter", label: "다이아", value: darkMatter, fitWidth: true)
                         villageShopButton
                     }
                     hudBalance("toy-planet-hud-coin", label: "금화", value: credits, fitWidth: true)

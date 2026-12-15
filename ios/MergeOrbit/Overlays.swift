@@ -3,7 +3,7 @@ import MergeOrbitCore
 
 // MARK: - O2 쿨다운 창
 
-/** 쿨다운 중인 특수 생성기를 탭하면 뜬다. 다크 매터 즉시 완료, 광고 즉시 완료 (하루 3번) */
+/** 쿨다운 중인 특수 생성기를 탭하면 뜬다. 다이아 즉시 완료, 광고 즉시 완료 (하루 3번) */
 struct CooldownOverlay: View {
     let store: GameStore
     let position: BoardPosition
@@ -26,7 +26,7 @@ struct CooldownOverlay: View {
                     }
                     .buttonStyle(ChunkyButtonStyle(tone: .green, height: 56))
                     .disabled(store.game.station.darkMatter < cost)
-                    .accessibilityLabel("다크 매터 \(cost)개로 즉시 완료")
+                    .accessibilityLabel("다이아 \(cost)개로 즉시 완료")
                 }
             }
             .accessibilityAction(.escape, close)
@@ -38,7 +38,7 @@ struct CooldownOverlay: View {
                     if store.skipCooldown(at: position, maxCost: price) { close() }
                 }
             } message: { price in
-                Text("다크 매터 \(price)개로 바로 충전할까요?")
+                Text("다이아 \(price)개로 바로 충전할까요?")
             }
         } else {
             // 그 사이 충전이 끝났거나 생성기를 옮겼다
@@ -69,10 +69,10 @@ struct CooldownOverlay: View {
                 VStack(spacing: 6) {
                     Image("toy-planet-hud-darkmatter").resizable().scaledToFit()
                         .frame(width: 28, height: 28).accessibilityHidden(true)
-                    Text("가격 다크 매터 \(cost.formatted())개")
-                    Text("보유 다크 매터 \(balance.formatted())개")
+                    Text("가격 다이아 \(cost.formatted())개")
+                    Text("보유 다이아 \(balance.formatted())개")
                     if missing > 0 {
-                        Text("다크 매터가 \(missing.formatted())개 부족해요")
+                        Text("다이아가 \(missing.formatted())개 부족해요")
                             .font(.subheadline.bold())
                     }
                 }
@@ -82,7 +82,7 @@ struct CooldownOverlay: View {
                 .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 16))
                 .accessibilityElement(children: .combine)
             }
-            Text("남은 2분당 다크 매터 1개 · 최소 5개 · 최대 15개")
+            Text("남은 2분당 다이아 1개 · 최소 5개 · 최대 15개")
                 .font(.caption)
             Label("광고 보고 즉시 완료는 준비 중이에요", systemImage: "play.rectangle.fill")
                 .font(.caption)
@@ -130,7 +130,7 @@ struct LevelUpOverlay: View {
                         : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
                     layout {
                         reward("toy-planet-hud-coin", "금화", "+\(notice.credits.formatted())")
-                        reward("toy-planet-hud-darkmatter", "다크 매터", "+5개")
+                        reward("toy-planet-hud-darkmatter", "다이아", "+5개")
                         reward("bonus-capsule-s", "작은 캡슐", "1개")
                     }
                 }

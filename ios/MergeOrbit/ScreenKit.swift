@@ -34,7 +34,7 @@ enum Currency {
     var name: String {
         switch self {
         case .credits: "금화"
-        case .darkMatter: "다크 매터"
+        case .darkMatter: "다이아"
         }
     }
 }

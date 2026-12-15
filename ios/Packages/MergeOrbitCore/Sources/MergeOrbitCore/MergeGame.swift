@@ -235,7 +235,7 @@ public struct MergeGame: Codable, Sendable {
 
     // MARK: O1 에너지 충전
 
-    /** 지금 상태 그대로 다크 매터 충전이 가능한지 (이전 API 호환) */
+    /** 지금 상태 그대로 다이아 충전이 가능한지 (이전 API 호환) */
     public var canRefillEnergy: Bool {
         refillBlock(.darkMatter, adsAvailable: false, supplyVerified: false) == nil
     }
@@ -349,7 +349,7 @@ public struct MergeGame: Codable, Sendable {
     }
 
 
-    /** 이전 API 호환: 다크 매터 +100 충전 */
+    /** 이전 API 호환: 다이아 +100 충전 */
     public mutating func refillEnergy(now: Date, maxCost: Int) -> Bool {
         if case .success = refillEnergy(.darkMatter, now: now, authorization: .darkMatter(maxCost: maxCost)) { return true }
         return false

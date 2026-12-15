@@ -186,7 +186,7 @@ struct OrderStrip: View {
                 }
                 Text("금화 \(reward.credits) · 경험치 \(reward.experience)")
                 if reward.darkMatter > 0 {
-                    Text("다크 매터 \(reward.darkMatter)")
+                    Text("다이아 \(reward.darkMatter)개")
                 }
                 if managedOrder {
                     if waiting {
@@ -912,7 +912,7 @@ struct RewardFlight: View {
                     }
                     if result.darkMatter > 0 {
                         Label {
-                            Text("+\(result.darkMatter) 다크 매터")
+                            Text("다이아 +\(result.darkMatter)")
                         } icon: {
                             Image(decorative: "toy-planet-hud-darkmatter").resizable().scaledToFit()
                                 .frame(width: 16, height: 16)
