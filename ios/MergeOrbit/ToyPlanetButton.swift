@@ -46,6 +46,13 @@ struct ToyPlanetButton: View {
         }
     }
 
+    struct LabeledSize {
+        let width: CGFloat
+        let height: CGFloat
+        var artwork: CGFloat = 34
+        var label: CGFloat = 15
+    }
+
     @ScaledMetric(relativeTo: .caption) private var labelSize = 16.0
     let kind: Kind
     var compact = false
@@ -56,6 +63,8 @@ struct ToyPlanetButton: View {
     var side: CGFloat?
     var tone: ClaySurface.Tone?
     var artworkScale: CGFloat = 1
+    var labeledSize: LabeledSize?
+    var elevation: ClaySurface.Elevation = .standard
     let action: () -> Void
 
     var body: some View {
@@ -76,6 +85,18 @@ struct ToyPlanetButton: View {
                         .frame(width: side, height: side)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .offset(offset)
+                } else if let labeledSize {
+                    VStack(spacing: 3) {
+                        Image(decorative: kind.asset)
+                            .resizable().scaledToFit()
+                            .frame(width: labeledSize.artwork, height: labeledSize.artwork)
+                            .accessibilityHidden(true)
+                        Text(kind.title)
+                            .font(.jua(labeledSize.label))
+                            .lineLimit(1)
+                            .frame(height: ceil(labeledSize.label * 1.25))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     let labelHeight = ceil(pointSize * 1.25)
                     let artworkGap: CGFloat = side == nil ? 0 : 3
@@ -105,7 +126,8 @@ struct ToyPlanetButton: View {
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .background {
                 let shape = RoundedRectangle(cornerRadius: compact ? 19 : 22).inset(by: faceInset)
-                ClaySurface(radius: compact ? 19 : 22, tone: tone ?? kind.tone, inset: faceInset)
+                ClaySurface(radius: compact ? 19 : 22, tone: tone ?? kind.tone, inset: faceInset,
+                            elevation: elevation)
                     .overlay {
                         if highlighted {
                             shape.strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
@@ -132,7 +154,7 @@ struct ToyPlanetButton: View {
         .buttonStyle(ClayPressStyle(depth: 0, shade: 0.08))
         .accessibilityLabel(kind.title)
         .accessibilityValue(badge ?? "")
-        .frame(width: side, height: side)
+        .frame(width: labeledSize?.width ?? side, height: labeledSize?.height ?? side)
     }
 
 }

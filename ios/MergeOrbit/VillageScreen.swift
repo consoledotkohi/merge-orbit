@@ -41,10 +41,15 @@ struct VillageScreen: View {
         let total = buildings.reduce(0) { $0 + $1.maxStage }
         let art = RestorationVillageArt.scene(chapter: chapter)
         let selectedSite = art?.sites.first(where: { $0.id == selectedBuildingID })
+        let fullSize = CGSize(width: size.width, height: size.height + safeArea.top + safeArea.bottom)
+        let rise = art?.isPortrait == true ? min(9, max(0, (740 - fullSize.height) / 8)) : 0
+        // Trade top and bottom space without changing the island's scale or its scene coordinates.
+        let landscapeInsets = EdgeInsets(top: safeArea.top - rise, leading: safeArea.leading,
+                                        bottom: safeArea.bottom + rise, trailing: safeArea.trailing)
 
         return ZStack {
             if let art {
-                RestorationLandscape(art: art, safeArea: safeArea, complete: buildings.allSatisfy(\.isComplete)) { scale in
+                RestorationLandscape(art: art, safeArea: landscapeInsets, complete: buildings.allSatisfy(\.isComplete)) { scale in
                     RestorationVillageScene(art: art, buildings: buildings, selectedID: selectedBuildingID,
                                             pulse: buildingPulse, selectBuilding: selectBuilding) {
                         Decorations(items: game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale, art: art)
@@ -68,12 +73,14 @@ struct VillageScreen: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(spacing: 8) {
-                    VillageWarpHeader(name: Self.planets[chapter - 1], done: done, total: total) {
-                        showsMap = true
-                    }
-                    Spacer(minLength: 0)
-                    if !isRevisiting && chapter > 2 {
+                let showsMarketShortcut = !isRevisiting && chapter > 2
+                VillageWarpHeader(name: Self.planets[chapter - 1], done: done, total: total) {
+                    showsMap = true
+                }
+                .padding(.horizontal, showsMarketShortcut ? 52 : 0)
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) {
+                    if showsMarketShortcut {
                         Button { showsPenguinMarket = true } label: {
                             Image(systemName: "building.2.fill")
                                 .font(.system(size: 17, weight: .bold))
@@ -84,15 +91,14 @@ struct VillageScreen: View {
                     }
                 }
                 Spacer(minLength: 0)
-                navigation
+                navigation(width: size.width - 2 * Self.horizontalInset - 14)
             }
             .padding(.horizontal, Self.horizontalInset)
             .padding(.top, 4)
             .padding(.bottom, 13)
             if let art, let site = selectedSite,
                let building = buildings.first(where: { $0.id == site.id }) {
-                let fullSize = CGSize(width: size.width, height: size.height + safeArea.top + safeArea.bottom)
-                let frame = RestorationLandscape<EmptyView>.paintingFrame(in: fullSize, safeArea: safeArea, art: art)
+                let frame = RestorationLandscape<EmptyView>.paintingFrame(in: fullSize, safeArea: landscapeInsets, art: art)
                     .offsetBy(dx: 0, dy: -safeArea.top)
                 let transform = CGAffineTransform(a: frame.width / 390, b: 0, c: 0, d: frame.height / 320,
                                                   tx: frame.minX, ty: frame.minY)
@@ -160,16 +166,22 @@ struct VillageScreen: View {
         }
     }
 
-    private var navigation: some View {
-        HStack(spacing: 10) {
-            ToyPlanetButton(kind: .shop, compact: true, side: 64, tone: .selected, artworkScale: 0.95) {
+    private func navigation(width: CGFloat) -> some View {
+        let spacing: CGFloat = 10
+        let emphasis: CGFloat = 1.06
+        let sideWidth = (width - 2 * spacing) / (2 + emphasis)
+        let side = ToyPlanetButton.LabeledSize(width: sideWidth, height: 66)
+        let center = ToyPlanetButton.LabeledSize(width: sideWidth * emphasis, height: 66 * emphasis)
+        return HStack(spacing: spacing) {
+            ToyPlanetButton(kind: .shop, compact: true, tone: .villageShop, labeledSize: side, elevation: .toolbar) {
                 showsShop = true
             }
-            ToyPlanetButton(kind: .merge, compact: true, side: 64, tone: .gold, artworkScale: 0.98) {
+            ToyPlanetButton(kind: .merge, compact: true, tone: .villageMerge, labeledSize: center, elevation: .toolbar) {
                 dismiss()
             }
+            .offset(y: -3)
             .accessibilityLabel("머지로 돌아가기")
-            ToyPlanetButton(kind: .wardrobe, compact: true, side: 64, tone: .selected, artworkScale: 0.95) {
+            ToyPlanetButton(kind: .wardrobe, compact: true, tone: .villageWardrobe, labeledSize: side, elevation: .toolbar) {
                 showsWardrobe = true
             }
             .accessibilityHint("프로필 꾸미기 열기")
@@ -595,19 +607,29 @@ private struct VillageWarpHeader: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 Image(systemName: "map.fill")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .accessibilityHidden(true)
                 Text(name)
+                    .font(.jua(15))
+                    .lineLimit(1)
                 Text("\(done)/\(total)")
-                    .font(.caption.weight(.heavy))
-                    .monospacedDigit()
+                    .font(.system(size: 12, weight: .heavy, design: .rounded).monospacedDigit())
+                    .fixedSize()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .heavy))
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, 4)
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .padding(.horizontal, 13)
+            .frame(height: 34)
+            .background(ToyPlanetSurface.cream, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.8)))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(ClayActionStyle(tone: .action, height: 44, surfaceTone: .cream))
-        .fixedSize(horizontal: true, vertical: false)
+        .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel("워프 지도 열기, \(name), 진행 \(done) / \(total)")
     }
 }

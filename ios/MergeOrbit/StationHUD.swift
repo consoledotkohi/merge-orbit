@@ -24,16 +24,12 @@ struct StationHUD: View {
         HStack(spacing: spacing) {
             control(onProfile) {
                 Chip(icon: .level, value: store.game.station.level,
-                     width: layout.counterWidth, iconSlot: layout.iconSlot)
-                    .overlay(alignment: .bottom) {
-                        ProgressView(value: Double(store.game.station.experience),
-                                     total: Double(store.game.station.experiencePerLevel))
-                            .tint(Theme.selection).padding(.horizontal, 12)
-                            .padding(.bottom, 4)
-                            .allowsHitTesting(false)
-                    }
+                     width: layout.counterWidth, iconSlot: layout.iconSlot,
+                     experience: Double(store.game.station.experience) /
+                        Double(max(1, store.game.station.experiencePerLevel)))
             }
             .accessibilityLabel("레벨 \(store.game.station.level)")
+            .accessibilityValue("경험치 \(store.game.station.experience) / \(store.game.station.experiencePerLevel)")
 
             // M2 에너지 칸 + M2a 배수 토글
             HStack(spacing: 0) {
@@ -68,7 +64,7 @@ struct StationHUD: View {
             }
             .background {
                 Capsule()
-                    .fill(ToyPlanetSurface.cream)
+                    .fill(HUDIcon.energy.face)
                     .frame(height: Chip.faceHeight)
             }
 
@@ -110,6 +106,15 @@ private enum HUDIcon {
         }
     }
 
+    var face: Color {
+        switch self {
+        case .level: Color(red: 1, green: 0.96, blue: 0.88)
+        case .energy: Color(red: 0.91, green: 0.97, blue: 0.92)
+        case .credits: Color(red: 1, green: 0.94, blue: 0.80)
+        case .diamonds: Color(red: 0.95, green: 0.91, blue: 1)
+        }
+    }
+
     var isBalance: Bool { self == .credits || self == .diamonds }
 
     // Calibrated from the 2x/3x artwork alpha bounds and chroma-weighted center.
@@ -137,8 +142,8 @@ private struct HUDChipLayout {
     let availableWidth: CGFloat
 
     // Reserve the longest ordinary balance and the widest energy value before placing any text.
-    private static let balanceDigits = ceil(Chip.textWidth("999.9m"))
-    private static let counterDigits = ceil(Chip.textWidth("999"))
+    static let balanceDigits = ceil(Chip.textWidth("999.9m"))
+    static let counterDigits = ceil(Chip.textWidth("999"))
 
     var iconSlot: CGFloat {
         let spacePerChip = (availableWidth - 2 * (Self.balanceDigits + Self.counterDigits)) / 4
@@ -173,11 +178,16 @@ private struct Chip: View {
     let value: Int
     let width: CGFloat
     let iconSlot: CGFloat
+    var experience: Double?
     var dimmed = false
     var next: TimeInterval?
     var showsFace = true
 
-    private var numberWidth: CGFloat { width - iconSlot - Self.horizontalChrome }
+    private var numberWidth: CGFloat {
+        let available = width - iconSlot - Self.horizontalChrome
+        let reserved = icon.isBalance ? HUDChipLayout.balanceDigits : HUDChipLayout.counterDigits + 4
+        return min(available, reserved)
+    }
 
     private var display: String {
         guard icon.isBalance else { return value.formatted() }
@@ -193,6 +203,17 @@ private struct Chip: View {
                 .frame(width: icon.artworkSide * artScale, height: icon.artworkSide * artScale)
                 .offset(x: icon.opticalOffset.width * artScale, y: icon.opticalOffset.height * artScale)
                 .frame(width: iconSlot, height: iconSlot)
+                .overlay {
+                    if let experience {
+                        Circle()
+                            .stroke(ToyPlanetSurface.edge.opacity(0.45), lineWidth: 1)
+                        Circle()
+                            .trim(from: 0, to: min(1, max(0, experience)))
+                            .stroke(Color(red: 0.68, green: 0.44, blue: 0.19),
+                                    style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                    }
+                }
                 .opacity(dimmed ? 0.4 : 1)
                 .accessibilityHidden(true)
             VStack(spacing: 1) {
@@ -215,7 +236,7 @@ private struct Chip: View {
         }
         .padding(.horizontal, Self.inset)
         .frame(width: width, height: Self.faceHeight)
-        .background(ToyPlanetSurface.cream.opacity(showsFace ? 1 : 0), in: Capsule())
+        .background(icon.face.opacity(showsFace ? 1 : 0), in: Capsule())
         .frame(height: Self.touchSide)
         .contentShape(Rectangle())
     }

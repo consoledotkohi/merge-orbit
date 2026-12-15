@@ -30,10 +30,11 @@ struct InfoButton: View {
 }
 
 struct ClaySurface: View {
-    enum Elevation { case standard, low }
+    enum Elevation { case standard, low, toolbar }
 
     enum Tone: Equatable {
         case cream, cushion, selected, mint, gold, locked, gray, violet, shelf
+        case villageShop, villageMerge, villageWardrobe
         case custom(top: Color, bottom: Color)
     }
 
@@ -46,6 +47,15 @@ struct ClaySurface: View {
 
     private var colors: [Color] {
         switch tone {
+        case .villageShop:
+            [Color(red: 255 / 255, green: 169 / 255, blue: 208 / 255),
+             Color(red: 242 / 255, green: 122 / 255, blue: 174 / 255)]
+        case .villageMerge:
+            [Color(red: 255 / 255, green: 212 / 255, blue: 94 / 255),
+             Color(red: 245 / 255, green: 194 / 255, blue: 74 / 255)]
+        case .villageWardrobe:
+            [Color(red: 205 / 255, green: 184 / 255, blue: 255 / 255),
+             Color(red: 169 / 255, green: 140 / 255, blue: 232 / 255)]
         case .custom(let top, let bottom): [top, bottom]
         case .cream: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)]
         case .cushion: [Color(red: 1, green: 0.99, blue: 0.96), Color(red: 0.97, green: 0.90, blue: 0.85)]
@@ -62,8 +72,9 @@ struct ClaySurface: View {
     var body: some View {
         let top = awningStripe ? 0 : radius
         let low = elevation == .low
-        let tintOpacity = low ? 0.32 : 0.86
-        let inkOpacity = low ? 0.08 : tone == .locked ? 0.06 : 0.18
+        let toolbar = elevation == .toolbar
+        let tintOpacity = low ? 0.32 : toolbar ? 0.90 : 0.86
+        let inkOpacity = low ? 0.08 : toolbar ? 0.12 : tone == .locked ? 0.06 : 0.18
         let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: radius,
                                            bottomTrailingRadius: radius, topTrailingRadius: top)
             .inset(by: inset)
@@ -80,9 +91,9 @@ struct ClaySurface: View {
                 }
             }
             .shadow(color: (shadowTint ?? colors[1]).opacity(awningStripe ? 0 : tintOpacity),
-                    radius: low ? 0.75 : 1.5, y: low ? 1 : 4)
+                    radius: low ? 0.75 : toolbar ? 0.75 : 1.5, y: low ? 1 : 4)
             .shadow(color: ToyPlanetSurface.ink.opacity(awningStripe ? 0 : inkOpacity),
-                    radius: low ? 1.5 : 3, y: low ? 1.5 : 4)
+                    radius: low ? 1.5 : toolbar ? 2 : 3, y: low ? 1.5 : toolbar ? 2 : 4)
             .accessibilityHidden(true)
     }
 }
