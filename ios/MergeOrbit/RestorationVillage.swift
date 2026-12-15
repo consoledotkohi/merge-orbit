@@ -1,16 +1,22 @@
 import SwiftUI
 import MergeOrbitCore
+import UIKit
 
 struct RestorationVillageArt {
     struct Site {
         let id: Int
         let center: CGPoint
         let outline: Path
+        let entrance: CGPoint?
+        let approach: [CGPoint]
         var sceneID: String { "restoration-site-\(id)" }
 
-        init(_ id: Int, center: CGPoint, edge: [(CGFloat, CGFloat)]) {
+        init(_ id: Int, center: CGPoint, edge: [(CGFloat, CGFloat)],
+             entrance: CGPoint? = nil, approach: [CGPoint] = []) {
             self.id = id
             self.center = center
+            self.entrance = entrance
+            self.approach = approach
             self.outline = Path { path in
                 path.addLines(edge.map { CGPoint(x: $0.0, y: $0.1) })
                 path.closeSubpath()
@@ -28,13 +34,29 @@ struct RestorationVillageArt {
     let chapter: Int
     let aspectRatio: CGFloat
     let sites: [Site]
+    var portraitRoute: [CGPoint]? = nil
+
+    var isPortrait: Bool { portraitRoute != nil }
 
     func image(_ complete: Bool) -> Image {
-        Image(decorative: "restoration-\(chapter)-\(complete ? "complete" : "ruin")")
+        Image(decorative: assetName(complete))
+    }
+
+    func assetName(_ complete: Bool) -> String {
+        "\(isPortrait ? "portrait" : "restoration")-\(chapter)-\(complete ? "complete" : "ruin")"
+    }
+
+    static func scene(chapter: Int) -> Self? {
+        portraits.first(where: { $0.chapter == chapter }) ?? Self.chapter(chapter)
     }
 
     // Ground positions on both paintings, in lantern, pot, flag, picnic order.
     var decorationFeet: [CGPoint] {
+        if isPortrait {
+            return [(8, 49), (91, 51), (89, 76), (12, 77)].map {
+                CGPoint(x: $0.0 * 3.9, y: $0.1 * 3.2)
+            }
+        }
         let anchors: [(CGFloat, CGFloat)]
         switch chapter {
         case 1: anchors = [(39, 213), (349, 216), (351, 177), (123, 245)]
@@ -60,6 +82,167 @@ struct RestorationVillageArt {
         default: nil
         }
     }
+
+    // Portrait coordinates are percentages of the complete painting. Each mask
+    // covers the silhouettes and contact shadows in both restoration states.
+    private static func portraitSite(_ id: Int, door: (CGFloat, CGFloat),
+                                     outline: [(CGFloat, CGFloat)],
+                                     approach: [(CGFloat, CGFloat)] = []) -> Site {
+        let edges = outline.map { ($0.0 * 3.9, $0.1 * 3.2) }
+        let xs = edges.map { $0.0 }
+        let ys = edges.map { $0.1 }
+        let center = CGPoint(x: ((xs.min() ?? 0) + (xs.max() ?? 0)) / 2,
+                             y: ((ys.min() ?? 0) + (ys.max() ?? 0)) / 2)
+        return Site(id, center: center, edge: edges, entrance: normalized(door),
+                    approach: approach.map(normalized))
+    }
+
+    private static func normalized(_ point: (CGFloat, CGFloat)) -> CGPoint {
+        CGPoint(x: point.0 / 100, y: point.1 / 100)
+    }
+
+    private static let portraits: [Self] = [
+        Self(chapter: 1, aspectRatio: 2.0 / 3, sites: [
+            portraitSite(11, door: (50, 27), outline: [(23, 21), (24, 13), (33, 10), (49, 9), (53, 2), (66, 1),
+                (69, 8), (74, 12), (77, 23), (68, 26), (29, 26)]),
+            portraitSite(12, door: (27, 46), outline: [(7, 43), (7, 37), (12, 32), (14, 28), (23, 26),
+                (31, 27), (36, 32), (41, 42), (38, 46), (9, 47)],
+                approach: [(43, 50), (34, 48)]),
+            portraitSite(13, door: (68, 46), outline: [(56, 43), (57, 34), (63, 31), (69, 31), (77, 26), (91, 26), (95, 30),
+                (94, 35), (93, 40), (95, 45), (90, 47), (59, 46)],
+                approach: [(48, 47), (59, 47)]),
+            portraitSite(16, door: (27, 71), outline: [(5, 68), (5, 61), (11, 57), (13, 52), (21, 50),
+                (27, 52), (37, 58), (39, 64), (35, 70), (8, 71)],
+                approach: [(49, 65), (41, 70), (33, 73)]),
+            portraitSite(15, door: (72, 71), outline: [(56, 68), (57, 61), (65, 57), (69, 49), (83, 49), (86, 55),
+                (91, 61), (95, 63), (95, 69), (89, 72), (63, 73)],
+                approach: [(48, 68), (56, 72), (64, 73)]),
+            portraitSite(14, door: (50, 90), outline: [(25, 86), (27, 80), (33, 76), (37, 71), (44, 68), (55, 68), (62, 71),
+                (66, 76), (72, 82), (74, 87), (69, 90), (32, 91)],
+                approach: [(48, 68), (60, 72), (74, 76), (80, 84), (70, 90), (58, 91)]),
+        ], portraitRoute: [(50, 26), (46, 29), (40, 33), (39, 36), (43, 40), (48, 43), (50, 45),
+                           (47, 48), (42, 51), (41, 55), (44, 58), (48, 61), (49, 65), (48, 68)].map(normalized)),
+        Self(chapter: 2, aspectRatio: 2.0 / 3, sites: [
+            portraitSite(21, door: (50, 29), outline: [(25, 23), (28, 15), (34, 11), (43, 8), (51, 7), (53, 2), (62, 2),
+                (64, 9), (71, 14), (74, 24), (67, 28), (34, 28)]),
+            portraitSite(22, door: (26, 45), outline: [(7, 41), (10, 35), (17, 32), (20, 28), (30, 27),
+                (37, 30), (44, 35), (45, 42), (39, 45), (9, 46)],
+                approach: [(43, 50), (35, 47)]),
+            portraitSite(23, door: (73, 45), outline: [(57, 42), (57, 37), (61, 34), (60, 29), (67, 25), (79, 26),
+                (86, 30), (94, 31), (94, 42), (87, 45), (62, 46)],
+                approach: [(48, 48), (60, 47)]),
+            portraitSite(26, door: (21, 68), outline: [(4, 64), (6, 57), (12, 52), (19, 48), (27, 49),
+                (34, 53), (39, 60), (41, 66), (33, 68), (8, 68)],
+                approach: [(49, 64), (40, 69), (29, 71)]),
+            portraitSite(25, door: (74, 68), outline: [(57, 66), (59, 56), (66, 51), (76, 48), (85, 49),
+                (90, 54), (95, 58), (97, 66), (92, 68), (63, 69)],
+                approach: [(47, 69), (59, 72), (66, 71)]),
+            portraitSite(24, door: (50, 90), outline: [(27, 85), (29, 79), (34, 75), (36, 67), (44, 68), (50, 72), (55, 66), (61, 68),
+                (63, 76), (69, 79), (72, 86), (66, 90), (33, 91)],
+                approach: [(47, 69), (30, 73), (23, 80), (27, 88), (42, 91)]),
+        ], portraitRoute: [(50, 28), (45, 31), (42, 35), (44, 39), (49, 42), (51, 45), (48, 48),
+                           (43, 51), (41, 55), (43, 58), (48, 61), (49, 64), (47, 69)].map(normalized)),
+        Self(chapter: 3, aspectRatio: 2.0 / 3, sites: [
+            portraitSite(31, door: (50, 29), outline: [(25, 22), (28, 12), (39, 8), (53, 5), (55, 1), (64, 1), (66, 6),
+                (72, 11), (76, 19), (71, 25), (66, 29), (33, 29)]),
+            portraitSite(32, door: (22, 45), outline: [(6, 41), (9, 34), (15, 30), (22, 26),
+                (28, 26), (35, 32), (39, 40), (35, 45), (9, 46)],
+                approach: [(45, 50), (34, 47)]),
+            portraitSite(33, door: (74, 47), outline: [(58, 43), (61, 34), (65, 29), (77, 29),
+                (86, 28), (94, 34), (97, 43), (91, 47), (62, 47)],
+                approach: [(48, 48), (60, 48)]),
+            portraitSite(36, door: (22, 68), outline: [(5, 65), (6, 57), (12, 51), (22, 47),
+                (30, 48), (37, 54), (40, 62), (36, 68), (10, 69)],
+                approach: [(49, 66), (38, 69), (28, 71)]),
+            portraitSite(35, door: (74, 68), outline: [(58, 66), (60, 59), (67, 52), (76, 49),
+                (84, 51), (91, 56), (94, 65), (89, 68), (65, 69)],
+                approach: [(48, 71), (60, 72), (67, 70)]),
+            portraitSite(34, door: (57, 91), outline: [(25, 84), (26, 74), (34, 70), (43, 67), (52, 67), (57, 71),
+                (66, 72), (71, 77), (70, 85), (62, 91), (36, 92)],
+                approach: [(48, 71), (65, 70), (75, 76), (76, 85), (67, 92)]),
+        ], portraitRoute: [(50, 29), (46, 32), (40, 36), (43, 40), (49, 44), (48, 48), (43, 51),
+                           (41, 56), (45, 59), (49, 63), (49, 67), (48, 71)].map(normalized)),
+        Self(chapter: 4, aspectRatio: 2.0 / 3, sites: [
+            portraitSite(41, door: (50, 29), outline: [(27, 24), (26, 11), (37, 9), (43, 7), (47, 1), (55, 1), (58, 7),
+                (65, 8), (75, 10), (74, 23), (64, 28), (35, 29)]),
+            portraitSite(42, door: (22, 45), outline: [(7, 41), (7, 35), (14, 31), (21, 27),
+                (30, 28), (38, 32), (41, 38), (39, 44), (8, 45)],
+                approach: [(43, 50), (31, 48)]),
+            portraitSite(43, door: (72, 46), outline: [(55, 44), (57, 35), (64, 31), (69, 27), (77, 28), (84, 31),
+                (91, 26), (95, 29), (93, 42), (88, 46), (59, 46)],
+                approach: [(49, 45), (61, 46)]),
+            portraitSite(44, door: (25, 68), outline: [(6, 65), (7, 57), (14, 53), (20, 48), (30, 49),
+                (36, 52), (39, 59), (40, 66), (32, 69), (9, 69)],
+                approach: [(48, 65), (40, 69), (32, 71)]),
+            portraitSite(46, door: (77, 69), outline: [(56, 64), (57, 56), (64, 52), (70, 46), (83, 45),
+                (88, 51), (90, 58), (95, 64), (93, 68), (63, 70)],
+                approach: [(48, 68), (61, 73), (70, 72)]),
+            portraitSite(45, door: (50, 90), outline: [(28, 86), (31, 79), (37, 76), (44, 70), (47, 68), (56, 68), (61, 73),
+                (65, 76), (70, 82), (73, 87), (66, 90), (34, 91)],
+                approach: [(49, 72), (63, 73), (75, 79), (78, 86), (65, 91)]),
+        ], portraitRoute: [(50, 29), (45, 32), (41, 37), (44, 40), (49, 44), (48, 47), (42, 51),
+                           (41, 56), (45, 60), (48, 64), (48, 68), (49, 72)].map(normalized)),
+        Self(chapter: 5, aspectRatio: 2.0 / 3, sites: [
+            portraitSite(51, door: (50, 28), outline: [(25, 22), (28, 13), (36, 8), (44, 7), (47, 1), (57, 1), (61, 7),
+                (69, 11), (75, 17), (74, 25), (66, 28), (32, 28)]),
+            portraitSite(52, door: (23, 46), outline: [(5, 41), (7, 36), (13, 33), (15, 26), (24, 25),
+                (33, 28), (35, 35), (42, 40), (39, 45), (10, 46)],
+                approach: [(45, 50), (33, 48)]),
+            portraitSite(53, door: (74, 47), outline: [(55, 42), (56, 35), (63, 29), (72, 27), (83, 28),
+                (89, 32), (95, 38), (95, 44), (87, 47), (63, 47)],
+                approach: [(47, 48), (61, 47)]),
+            portraitSite(54, door: (23, 69), outline: [(4, 65), (6, 57), (11, 52), (19, 48), (26, 48),
+                (33, 52), (41, 59), (41, 66), (34, 70), (8, 69)],
+                approach: [(48, 66), (40, 69), (31, 71)]),
+            portraitSite(56, door: (72, 70), outline: [(56, 66), (56, 58), (61, 54), (68, 49),
+                (82, 49), (89, 54), (94, 62), (91, 69), (67, 70)],
+                approach: [(48, 70), (59, 72), (66, 71)]),
+            portraitSite(55, door: (48, 91), outline: [(27, 86), (29, 79), (38, 74), (42, 69), (48, 66), (57, 67),
+                (62, 72), (67, 78), (70, 87), (65, 90), (34, 91)],
+                approach: [(48, 70), (64, 72), (75, 79), (75, 87), (63, 91)]),
+        ], portraitRoute: [(50, 27), (45, 30), (41, 35), (44, 39), (49, 43), (48, 48), (43, 51),
+                           (41, 55), (44, 59), (49, 64), (48, 70)].map(normalized)),
+        Self(chapter: 6, aspectRatio: 2.0 / 3, sites: [
+            portraitSite(61, door: (48, 29), outline: [(25, 22), (28, 13), (37, 9), (41, 4), (49, 0), (56, 1), (60, 7),
+                (67, 9), (73, 16), (72, 24), (63, 28), (32, 29)]),
+            portraitSite(62, door: (23, 47), outline: [(6, 41), (7, 35), (13, 30), (22, 27),
+                (31, 27), (39, 33), (42, 42), (37, 46), (10, 47)],
+                approach: [(44, 50), (34, 48)]),
+            portraitSite(63, door: (73, 48), outline: [(55, 43), (58, 34), (64, 29), (71, 27), (83, 27),
+                (89, 31), (94, 39), (94, 44), (86, 48), (63, 47)],
+                approach: [(47, 49), (60, 49)]),
+            portraitSite(66, door: (23, 70), outline: [(5, 65), (7, 58), (12, 52), (20, 49), (29, 49),
+                (37, 55), (41, 62), (38, 68), (29, 71), (9, 70)],
+                approach: [(49, 64), (41, 69), (32, 71)]),
+            portraitSite(65, door: (76, 70), outline: [(57, 66), (57, 60), (61, 56), (68, 55), (71, 49), (78, 48), (83, 53),
+                (85, 56), (92, 59), (95, 65), (91, 69), (65, 70)],
+                approach: [(50, 69), (63, 71), (69, 71)]),
+            portraitSite(64, door: (50, 91), outline: [(25, 84), (29, 78), (38, 74), (42, 67), (49, 65), (56, 66), (59, 74),
+                (66, 78), (73, 85), (71, 89), (63, 92), (33, 92)],
+                approach: [(50, 69), (62, 72), (75, 78), (78, 86), (68, 91)]),
+        ], portraitRoute: [(48, 29), (43, 32), (40, 36), (42, 41), (48, 45), (47, 49), (42, 52),
+                           (40, 56), (43, 60), (49, 64), (50, 69)].map(normalized)),
+        Self(chapter: 7, aspectRatio: 2.0 / 3, sites: [
+            portraitSite(76, door: (50, 32), outline: [(34, 27), (37, 19), (40, 10), (39, 6), (44, 1), (55, 1), (61, 6),
+                (61, 14), (64, 20), (65, 27), (60, 31), (38, 32)]),
+            portraitSite(72, door: (24, 47), outline: [(7, 43), (10, 37), (17, 32), (21, 27), (28, 26),
+                (37, 31), (41, 38), (43, 43), (37, 48), (10, 47)],
+                approach: [(46, 53), (33, 49)]),
+            portraitSite(74, door: (70, 49), outline: [(59, 45), (62, 36), (64, 31), (74, 30),
+                (82, 30), (88, 35), (90, 43), (86, 48), (65, 49)],
+                approach: [(51, 49), (61, 50)]),
+            portraitSite(75, door: (24, 70), outline: [(4, 65), (5, 59), (12, 55), (14, 50), (22, 49),
+                (31, 53), (38, 58), (39, 65), (33, 70), (9, 70)],
+                approach: [(48, 65), (38, 69), (30, 72)]),
+            portraitSite(71, door: (73, 71), outline: [(55, 65), (59, 61), (66, 60), (73, 57), (77, 49), (85, 49),
+                (88, 55), (94, 60), (95, 65), (90, 69), (60, 72)],
+                approach: [(48, 68), (60, 71), (65, 72)]),
+            portraitSite(73, door: (50, 91), outline: [(29, 86), (31, 80), (37, 76), (43, 71), (54, 71),
+                (63, 75), (69, 80), (70, 87), (65, 91), (36, 92)],
+                approach: [(47, 72), (62, 73), (74, 78), (76, 87), (63, 92)]),
+        ], portraitRoute: [(50, 32), (45, 35), (42, 39), (46, 43), (51, 47), (51, 50), (45, 53),
+                           (42, 56), (44, 60), (48, 64), (48, 69), (47, 72)].map(normalized)),
+    ]
 
     // Polygons follow the negative space between neighbors and include the completed halo.
     // Coordinates describe the paintings in a common 390 by 320 space.
@@ -131,13 +314,14 @@ private struct RestorationProgress {
     let site: RestorationVillageArt.Site
     let stage: Int
     let maximum: Int
+    var usesLegacyGateMask = true
 
     var complete: Bool { stage >= maximum }
 
     var patch: Path {
         guard !complete else { return site.outline }
         let bounds = site.outline.boundingRect
-        if site.id == 11 {
+        if usesLegacyGateMask && site.id == 11 {
             let runway = Path { path in
                 path.move(to: CGPoint(x: 169, y: 152))
                 path.addQuadCurve(to: CGPoint(x: 181, y: 141), control: CGPoint(x: 174, y: 146))
@@ -204,16 +388,24 @@ private struct RestorationPanel: View {
 // Keep the island and all interactive overlays in the painting's coordinate space.
 struct RestorationLandscape<Scene: View>: View {
     let art: RestorationVillageArt
+    let safeArea: EdgeInsets
+    let complete: Bool
     @ViewBuilder let scene: (CGFloat) -> Scene
 
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let frame = Self.paintingFrame(in: size, art: art)
+            let frame = Self.paintingFrame(in: size, safeArea: safeArea, art: art)
             ZStack {
-                sky(in: size)
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                Group {
+                    if art.isPortrait {
+                        PortraitSky(asset: art.assetName(complete), artFrame: frame)
+                    } else {
+                        sky(in: size)
+                    }
+                }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
                 scene(frame.width / 390)
                     .frame(width: frame.width, height: frame.height)
                     .position(x: frame.midX, y: frame.midY)
@@ -223,7 +415,15 @@ struct RestorationLandscape<Scene: View>: View {
         }
     }
 
-    static func paintingFrame(in size: CGSize, art: RestorationVillageArt) -> CGRect {
+    static func paintingFrame(in size: CGSize, safeArea: EdgeInsets, art: RestorationVillageArt) -> CGRect {
+        if art.isPortrait {
+            let top = safeArea.top + 102
+            let availableHeight = max(0, size.height - top - safeArea.bottom - 79)
+            let width = min(size.width, availableHeight * art.aspectRatio)
+            let height = width / art.aspectRatio
+            return CGRect(x: (size.width - width) / 2, y: top + (availableHeight - height) / 2,
+                          width: width, height: height)
+        }
         let width = min(size.width * 1.035, size.height * art.aspectRatio)
         let height = width / art.aspectRatio
         return CGRect(x: (size.width - width) / 2, y: size.height * 0.47 - height / 2,
@@ -253,6 +453,97 @@ struct RestorationLandscape<Scene: View>: View {
     }
 }
 
+// The portrait already contains its own sky. Extend that sky's colours across
+// the unused margins while keeping every pixel of the painting at its native ratio.
+private struct PortraitSky: View {
+    let asset: String
+    let artFrame: CGRect
+    @State private var palette: Palette?
+
+    var body: some View {
+        Group {
+            if let palette {
+                Canvas { context, size in
+                    let left = CGRect(x: 0, y: 0, width: artFrame.minX, height: size.height)
+                    let right = CGRect(x: artFrame.maxX, y: 0, width: max(0, size.width - artFrame.maxX), height: size.height)
+                    let top = CGRect(x: artFrame.minX, y: 0, width: artFrame.width, height: artFrame.minY)
+                    let bottom = CGRect(x: artFrame.minX, y: artFrame.maxY, width: artFrame.width,
+                                        height: max(0, size.height - artFrame.maxY))
+                    vertical(palette.left, in: left, context: context)
+                    vertical(palette.right, in: right, context: context)
+                    horizontal(palette.top, in: top, context: context)
+                    horizontal(palette.bottom, in: bottom, context: context)
+                }
+            } else {
+                ToyPlanetPanels.lavender
+            }
+        }
+        .task(id: asset) { palette = Palette(asset: asset) }
+    }
+
+    private func vertical(_ colors: [Color], in area: CGRect, context: GraphicsContext) {
+        guard area.width > 0, area.height > 0, let first = colors.first, let last = colors.last else { return }
+        let middle = colors.enumerated().map { index, color in
+            let y = artFrame.minY + artFrame.height * CGFloat(index) / CGFloat(colors.count - 1)
+            return Gradient.Stop(color: color, location: y / area.height)
+        }
+        let stops = [Gradient.Stop(color: first, location: 0)] + middle + [.init(color: last, location: 1)]
+        context.fill(Path(area), with: .linearGradient(Gradient(stops: stops),
+                     startPoint: .zero, endPoint: CGPoint(x: 0, y: area.height)))
+    }
+
+    private func horizontal(_ colors: [Color], in area: CGRect, context: GraphicsContext) {
+        guard area.height > 0 else { return }
+        context.fill(Path(area), with: .linearGradient(Gradient(colors: colors),
+                     startPoint: CGPoint(x: artFrame.minX, y: 0),
+                     endPoint: CGPoint(x: artFrame.maxX, y: 0)))
+    }
+
+    private struct Palette {
+        let top: [Color]
+        let bottom: [Color]
+        let left: [Color]
+        let right: [Color]
+
+        init?(asset: String) {
+            guard let image = UIImage(named: asset)?.cgImage,
+                  let top = Self.colors(image, rect: CGRect(x: 0, y: 0, width: image.width, height: 1)),
+                  let bottom = Self.colors(image, rect: CGRect(x: 0, y: image.height - 1, width: image.width, height: 1)),
+                  let left = Self.colors(image, rect: CGRect(x: 0, y: 0, width: 1, height: image.height)),
+                  let right = Self.colors(image, rect: CGRect(x: image.width - 1, y: 0, width: 1, height: image.height))
+            else { return nil }
+
+            self.top = top
+            self.bottom = bottom
+            self.left = [top[0]] + Array(left.dropFirst().dropLast()) + [bottom[0]]
+            self.right = [top[top.count - 1]] + Array(right.dropFirst().dropLast()) + [bottom[bottom.count - 1]]
+        }
+
+        private static func colors(_ image: CGImage, rect: CGRect) -> [Color]? {
+            let count = 24
+            let horizontal = rect.width > rect.height
+            let width = horizontal ? count : 1
+            let height = horizontal ? 1 : count
+            guard let edge = image.cropping(to: rect),
+                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let bytes = context.data?.assumingMemoryBound(to: UInt8.self)
+            else { return nil }
+
+            context.interpolationQuality = .high
+            context.draw(edge, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return (0..<count).map { index in
+                let offset = index * 4
+                return Color(red: Double(bytes[offset]) / 255,
+                             green: Double(bytes[offset + 1]) / 255,
+                             blue: Double(bytes[offset + 2]) / 255)
+            }
+        }
+    }
+}
+
 struct RestorationVillageScene<Foreground: View>: View {
     let art: RestorationVillageArt
     let buildings: [Building]
@@ -272,27 +563,35 @@ struct RestorationVillageScene<Foreground: View>: View {
         GeometryReader { proxy in
             let byID = Dictionary(uniqueKeysWithValues: buildings.map { ($0.id, $0) })
             let progress = art.sites.compactMap { site in
-                byID[site.id].map { RestorationProgress(site: site, stage: $0.stage, maximum: $0.maxStage) }
+                byID[site.id].map {
+                    RestorationProgress(site: site, stage: $0.stage, maximum: $0.maxStage,
+                                        usesLegacyGateMask: !art.isPortrait)
+                }
             }
             ZStack {
-                RestorationPanel(art: art, progress: progress)
-                    .mask {
-                        LinearGradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .black, location: art.chapter == 1 ? 0.17 : 0.025),
-                            .init(color: .black, location: 0.88),
-                            .init(color: .clear, location: 1)
-                        ], startPoint: .top, endPoint: .bottom)
-                    }
-                    .mask {
-                        LinearGradient(stops: [
-                            .init(color: .clear, location: 0.02),
-                            .init(color: .black, location: 0.087),
-                            .init(color: .black, location: 0.913),
-                            .init(color: .clear, location: 0.98)
-                        ], startPoint: .leading, endPoint: .trailing)
-                    }
-                    .accessibilityHidden(true)
+                if art.isPortrait {
+                    RestorationPanel(art: art, progress: progress)
+                        .accessibilityHidden(true)
+                } else {
+                    RestorationPanel(art: art, progress: progress)
+                        .mask {
+                            LinearGradient(stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .black, location: art.chapter == 1 ? 0.17 : 0.025),
+                                .init(color: .black, location: 0.88),
+                                .init(color: .clear, location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
+                        }
+                        .mask {
+                            LinearGradient(stops: [
+                                .init(color: .clear, location: 0.02),
+                                .init(color: .black, location: 0.087),
+                                .init(color: .black, location: 0.913),
+                                .init(color: .clear, location: 0.98)
+                            ], startPoint: .leading, endPoint: .trailing)
+                        }
+                        .accessibilityHidden(true)
+                }
                 if !reduced {
                     buildingPulse(progress: progress, size: proxy.size)
                 }
@@ -324,7 +623,8 @@ struct RestorationVillageScene<Foreground: View>: View {
     private func buildingPulse(progress: [RestorationProgress], size: CGSize) -> some View {
         Color.clear.keyframeAnimator(initialValue: Pulse(), trigger: pulse) { _, pose in
             if let site = art.sites.first(where: { $0.id == selectedID }), pose.opacity > 0 {
-                let ground = site.outline.boundingRect.maxY
+                let pivot = site.entrance ?? CGPoint(x: site.center.x / 390,
+                                                     y: site.outline.boundingRect.maxY / 320)
                 RestorationPanel(art: art, progress: progress)
                     .mask {
                         Canvas { context, _ in
@@ -334,7 +634,7 @@ struct RestorationVillageScene<Foreground: View>: View {
                         .blur(radius: 5 * size.width / 390)
                     }
                     .scaleEffect(x: pose.width, y: pose.height,
-                                 anchor: UnitPoint(x: site.center.x / 390, y: ground / 320))
+                                 anchor: UnitPoint(x: pivot.x, y: pivot.y))
                     .opacity(pose.opacity)
             }
         } keyframes: { _ in

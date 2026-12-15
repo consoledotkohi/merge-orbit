@@ -39,15 +39,19 @@ struct VillageScreen: View {
         let isRevisiting = revisitedBuildings != nil
         let done = buildings.reduce(0) { $0 + $1.stage }
         let total = buildings.reduce(0) { $0 + $1.maxStage }
+        let art = RestorationVillageArt.scene(chapter: chapter)
+        let selectedSite = art?.sites.first(where: { $0.id == selectedBuildingID })
 
         return ZStack {
-            if let art = RestorationVillageArt.chapter(chapter) {
-                RestorationLandscape(art: art) { scale in
+            if let art {
+                RestorationLandscape(art: art, safeArea: safeArea, complete: buildings.allSatisfy(\.isComplete)) { scale in
                     RestorationVillageScene(art: art, buildings: buildings, selectedID: selectedBuildingID,
                                             pulse: buildingPulse, selectBuilding: selectBuilding) {
                         Decorations(items: game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale, art: art)
-                        Residents(guests: villageResidents(game: game, chapter: chapter), scale: scale, reduced: reduced)
-                        VillageYuriWalker(store: store, chapter: chapter)
+                        Residents(guests: villageResidents(game: game, chapter: chapter), scale: scale,
+                                  art: art, reduced: reduced)
+                        VillageYuriWalker(store: store, chapter: chapter, portraitRoute: art.portraitRoute,
+                                          destination: selectedSite?.entrance, approach: selectedSite?.approach ?? [])
                             .id(chapter)
                     }
                 }
@@ -89,11 +93,10 @@ struct VillageScreen: View {
             .padding(.horizontal, Self.horizontalInset)
             .padding(.top, 4)
             .padding(.bottom, 13)
-            if let art = RestorationVillageArt.chapter(chapter),
-               let building = buildings.first(where: { $0.id == selectedBuildingID }),
-               let site = art.sites.first(where: { $0.id == building.id }) {
+            if let art, let site = selectedSite,
+               let building = buildings.first(where: { $0.id == site.id }) {
                 let fullSize = CGSize(width: size.width, height: size.height + safeArea.top + safeArea.bottom)
-                let frame = RestorationLandscape<EmptyView>.paintingFrame(in: fullSize, art: art)
+                let frame = RestorationLandscape<EmptyView>.paintingFrame(in: fullSize, safeArea: safeArea, art: art)
                     .offsetBy(dx: 0, dy: -safeArea.top)
                 let transform = CGAffineTransform(a: frame.width / 390, b: 0, c: 0, d: frame.height / 320,
                                                   tx: frame.minX, ty: frame.minY)
@@ -711,6 +714,7 @@ private struct Decorations: View {
 private struct Residents: View {
     let guests: [Guest]
     let scale: CGFloat
+    let art: RestorationVillageArt
     let reduced: Bool
     // 배경의 산책로 (390×320 기준)
     private let path: [CGPoint] = [CGPoint(x: 60, y: 236), CGPoint(x: 140, y: 218), CGPoint(x: 196, y: 210),
@@ -741,9 +745,12 @@ private struct Residents: View {
     }
 
     private func position(_ t: Double) -> CGPoint {
-        let segment = min(Int(t * Double(path.count - 1)), path.count - 2)
-        let local = t * Double(path.count - 1) - Double(segment)
-        let a = path[segment], b = path[segment + 1]
+        let route = art.portraitRoute?.map {
+            CGPoint(x: $0.x * 390, y: $0.y * 390 / art.aspectRatio)
+        } ?? path
+        let segment = min(Int(t * Double(route.count - 1)), route.count - 2)
+        let local = t * Double(route.count - 1) - Double(segment)
+        let a = route[segment], b = route[segment + 1]
         return CGPoint(x: a.x + (b.x - a.x) * local, y: a.y + (b.y - a.y) * local)
     }
 }
