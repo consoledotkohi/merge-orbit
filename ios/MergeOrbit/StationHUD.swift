@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import MergeOrbitCore
 
 struct StationHUD: View {
@@ -13,23 +14,17 @@ struct StationHUD: View {
     var closeLabel = "닫기"
     var onClose: (() -> Void)?
 
-    private let touchSide: CGFloat = 44
-    private let energyWithMultiplierWidth: CGFloat = 68
-    private var chipCount: CGFloat { onClose == nil ? 4 : 5 }
-
     private var hasMultiplier: Bool { showsMultiplier && store.game.availableMultipliers.count > 1 }
-    private var availableWidth: CGFloat { width - (chipCount - 1) * spacing - (onClose == nil ? 0 : touchSide) }
-    private var energyGroupWidth: CGFloat {
-        max(availableWidth / 4, hasMultiplier ? touchSide + energyWithMultiplierWidth : touchSide)
-    }
-    private var chipWidth: CGFloat { (availableWidth - energyGroupWidth) / 3 }
-
-    private var energyWidth: CGFloat { energyGroupWidth - (hasMultiplier ? touchSide : 0) }
 
     var body: some View {
+        let reservedControls = (hasMultiplier ? 1 : 0) + (onClose == nil ? 0 : 1)
+        let gapCount = onClose == nil ? 3 : 4
+        let chipSpace = width - CGFloat(gapCount) * spacing - CGFloat(reservedControls) * Chip.touchSide
+        let layout = HUDChipLayout(availableWidth: chipSpace)
         HStack(spacing: spacing) {
             control(onProfile) {
-                Chip(icon: .level, value: store.game.station.level)
+                Chip(icon: .level, value: store.game.station.level,
+                     width: layout.counterWidth, iconSlot: layout.iconSlot)
                     .overlay(alignment: .bottom) {
                         ProgressView(value: Double(store.game.station.experience),
                                      total: Double(store.game.station.experiencePerLevel))
@@ -38,7 +33,6 @@ struct StationHUD: View {
                             .allowsHitTesting(false)
                     }
             }
-            .frame(width: chipWidth)
             .accessibilityLabel("레벨 \(store.game.station.level)")
 
             // M2 에너지 칸 + M2a 배수 토글
@@ -47,29 +41,24 @@ struct StationHUD: View {
                     Chip(
                         icon: .energy,
                         value: store.game.energy.current,
+                        width: layout.counterWidth,
+                        iconSlot: layout.iconSlot,
                         dimmed: store.game.energy.current == 0,
                         next: store.game.energy.timeUntilNext(now: store.now),
                         showsFace: false
                     )
                     .pulse(reduced ? 0 : store.energyBumpToken)
                 }
-                .frame(width: energyWidth)
                 .accessibilityLabel("에너지 \(store.game.energy.current), 최대 \(Energy.capacity)")
                 .accessibilityHint(onEnergy == nil ? "" : "에너지 충전 열기")
                 if hasMultiplier {
                     Button { store.cycleMultiplier() } label: {
-                        Text("x\(store.game.multiplier.rawValue)")
-                            .font(.system(size: 13, weight: .heavy, design: .rounded))
+                        Text("×\(store.game.multiplier.rawValue)")
+                            .font(Font(Chip.numberFont))
                             .foregroundStyle(ToyPlanetSurface.ink)
-                            .frame(width: touchSide, height: Chip.faceHeight)
-                            .frame(height: touchSide)
-                            .overlay(alignment: .leading) {
-                                Rectangle()
-                                    .fill(ToyPlanetSurface.edge.opacity(0.45))
-                                    .frame(width: 1, height: 16)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
+                            .frame(width: 34, height: 28)
+                            .background { ClaySurface(radius: 12, tone: .selected) }
+                            .frame(width: Chip.touchSide, height: Chip.touchSide)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("생산 배수")
@@ -82,14 +71,14 @@ struct StationHUD: View {
                     .frame(height: Chip.faceHeight)
             }
 
-            Chip(icon: .credits, value: store.game.station.credits)
+            Chip(icon: .credits, value: store.game.station.credits,
+                 width: layout.balanceWidth, iconSlot: layout.iconSlot)
                 .accessibilityElement(children: .ignore)
-                .frame(width: chipWidth)
                 .accessibilityLabel("금화 \(store.game.station.credits)")
             control(onMatter) {
-                Chip(icon: .diamonds, value: store.game.station.darkMatter)
+                Chip(icon: .diamonds, value: store.game.station.darkMatter,
+                     width: layout.balanceWidth, iconSlot: layout.iconSlot)
             }
-            .frame(width: chipWidth)
             .accessibilityLabel("다이아 \(store.game.station.darkMatter)")
             if let onClose {
                 CloseButton(label: closeLabel, size: .compact, action: onClose)
@@ -142,74 +131,91 @@ private enum HUDIcon {
     }
 }
 
+@MainActor
+private struct HUDChipLayout {
+    let availableWidth: CGFloat
+
+    // Reserve the longest ordinary balance and the widest energy value before placing any text.
+    private static let balanceDigits = ceil(Chip.textWidth("999.9m"))
+    private static let counterDigits = ceil(Chip.textWidth("999"))
+
+    var iconSlot: CGFloat {
+        let spacePerChip = (availableWidth - 2 * (Self.balanceDigits + Self.counterDigits)) / 4
+        return min(22, max(12, floor(spacePerChip - Chip.horizontalChrome)))
+    }
+
+    var balanceWidth: CGFloat {
+        max(availableWidth / 4, Self.balanceDigits + iconSlot + Chip.horizontalChrome)
+    }
+
+    var counterWidth: CGFloat { availableWidth / 2 - balanceWidth }
+}
+
 private struct Chip: View {
+    static let touchSide: CGFloat = 44
     static let faceHeight: CGFloat = 36
-    private static let iconSlot: CGFloat = 26
-    private static let inset: CGFloat = 3
+    private static let inset: CGFloat = 4
     private static let gap: CGFloat = 2
-    private static let numberSize: CGFloat = 15
-    private static let compactNumberSize: CGFloat = 10.5
+    static let horizontalChrome = 2 * inset + gap
+    static let numberFont: UIFont = {
+        let font = UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .heavy)
+        guard let rounded = font.fontDescriptor.withDesign(.rounded) else { return font }
+        return UIFont(descriptor: rounded, size: font.pointSize)
+    }()
+
+    static func textWidth(_ text: String) -> CGFloat {
+        (text as NSString).size(withAttributes: [.font: numberFont]).width
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduced
     let icon: HUDIcon
     let value: Int
+    let width: CGFloat
+    let iconSlot: CGFloat
     var dimmed = false
     var next: TimeInterval?
     var showsFace = true
 
-    private func number(_ text: String, size: CGFloat) -> some View {
-        Text(text)
-            .font(.system(size: size, weight: .heavy, design: .rounded))
-            .monospacedDigit()
-            .lineLimit(1)
-    }
+    private var numberWidth: CGFloat { width - iconSlot - Self.horizontalChrome }
 
-    private var label: some View {
-        let display = icon.isBalance ? HUDBalanceFormat.display(value) : value.formatted()
-        let narrow = icon.isBalance ? HUDBalanceFormat.narrowDisplay(value) : display
-        return ZStack(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
-            number("0", size: Self.numberSize).hidden().accessibilityHidden(true)
-            ViewThatFits(in: .horizontal) {
-                number(display, size: Self.numberSize).fixedSize()
-                number(display, size: Self.compactNumberSize).fixedSize()
-                number(narrow, size: Self.compactNumberSize)
-                    .fontWidth(.condensed)
-                    .fixedSize()
-            }
-            .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
-            .animation(reduced ? nil : .smooth(duration: 0.26), value: value)
-        }
-        .foregroundStyle(ToyPlanetSurface.ink)
+    private var display: String {
+        guard icon.isBalance else { return value.formatted() }
+        let amount = HUDBalanceFormat.display(value)
+        return Self.textWidth(amount) <= numberWidth ? amount : HUDBalanceFormat.narrowDisplay(value)
     }
 
     var body: some View {
+        let artScale = iconSlot / 26
         HStack(spacing: Self.gap) {
             Image(icon.asset)
                 .resizable().scaledToFit()
-                .frame(width: icon.artworkSide, height: icon.artworkSide)
-                .offset(icon.opticalOffset)
-                .frame(width: Self.iconSlot, height: Self.iconSlot)
+                .frame(width: icon.artworkSide * artScale, height: icon.artworkSide * artScale)
+                .offset(x: icon.opticalOffset.width * artScale, y: icon.opticalOffset.height * artScale)
+                .frame(width: iconSlot, height: iconSlot)
                 .opacity(dimmed ? 0.4 : 1)
                 .accessibilityHidden(true)
-            label
+            VStack(spacing: 1) {
+                Text(display)
+                    .font(Font(Self.numberFont))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
+                    .animation(reduced ? nil : .smooth(duration: 0.26), value: value)
+
+                if let next {
+                    Text(stationEnergyTime(next))
+                        .font(.system(size: 9, weight: .bold, design: .rounded).monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .frame(width: numberWidth)
         }
         .padding(.horizontal, Self.inset)
-        .frame(minWidth: 44, maxWidth: .infinity, alignment: .leading)
-        .frame(height: Self.faceHeight)
-        .overlay(alignment: .bottomLeading) {
-            if let next {
-                Text(stationEnergyTime(next))
-                    .font(.system(size: 9, weight: .bold, design: .rounded).monospacedDigit())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .padding(.leading, Self.inset + Self.iconSlot + Self.gap)
-                    .padding(.trailing, Self.inset)
-                    .foregroundStyle(ToyPlanetSurface.ink)
-                    .allowsHitTesting(false)
-            }
-        }
+        .frame(width: width, height: Self.faceHeight)
         .background(ToyPlanetSurface.cream.opacity(showsFace ? 1 : 0), in: Capsule())
-        .frame(height: 44)
+        .frame(height: Self.touchSide)
         .contentShape(Rectangle())
     }
 }
