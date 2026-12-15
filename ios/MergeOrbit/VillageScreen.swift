@@ -14,9 +14,11 @@ struct VillageScreen: View {
     @State private var notice: BuildNotice?
     @State private var selectedBuildingID: Int?
     @State private var buildingPulse = 0
-    @State private var showsWardrobe = false
+    @State private var showsProfile = false
+    @State private var profileTab: ProfileSheet.Tab = .catalog
     @AccessibilityFocusState private var focusesBuildingCard: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let horizontalInset: CGFloat = 16
@@ -91,11 +93,12 @@ struct VillageScreen: View {
                     }
                 }
                 Spacer(minLength: 0)
-                navigation(width: size.width - 2 * Self.horizontalInset - 14)
             }
             .padding(.horizontal, Self.horizontalInset)
             .padding(.top, 4)
-            .padding(.bottom, 13)
+
+            navigation
+                .frame(maxHeight: .infinity, alignment: .bottom)
             if let art, let site = selectedSite,
                let building = buildings.first(where: { $0.id == site.id }) {
                 let frame = RestorationLandscape<EmptyView>.paintingFrame(in: fullSize, safeArea: landscapeInsets, art: art)
@@ -152,8 +155,8 @@ struct VillageScreen: View {
             ShopScreen(store: store, tab: .cosmetic)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-        .sheet(isPresented: $showsWardrobe) {
-            ProfileSheet(store: store, tab: .wardrobe)
+        .sheet(isPresented: $showsProfile) {
+            ProfileSheet(store: store, tab: profileTab)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .sheet(isPresented: $showsPenguinMarket) {
@@ -166,27 +169,41 @@ struct VillageScreen: View {
         }
     }
 
-    private func navigation(width: CGFloat) -> some View {
-        let spacing: CGFloat = 10
-        let emphasis: CGFloat = 1.06
-        let sideWidth = (width - 2 * spacing) / (2 + emphasis)
-        let side = ToyPlanetButton.LabeledSize(width: sideWidth, height: 66)
-        let center = ToyPlanetButton.LabeledSize(width: sideWidth * emphasis, height: 66 * emphasis)
-        return HStack(spacing: spacing) {
-            ToyPlanetButton(kind: .shop, compact: true, tone: .villageShop, labeledSize: side, elevation: .toolbar) {
+    private var navigation: some View {
+        HStack(spacing: 0) {
+            ToyPlanetButton(kind: .catalog, tabIconSize: 26) {
+                showProfile(.catalog)
+            }
+            .accessibilityHint("프로필 도감 열기")
+            ToyPlanetButton(kind: .shop, tabIconSize: 26) {
                 showsShop = true
             }
-            ToyPlanetButton(kind: .merge, compact: true, tone: .villageMerge, labeledSize: center, elevation: .toolbar) {
+            ToyPlanetButton(kind: .merge, tabIconSize: 26) {
                 dismiss()
             }
-            .offset(y: -3)
             .accessibilityLabel("머지로 돌아가기")
-            ToyPlanetButton(kind: .wardrobe, compact: true, tone: .villageWardrobe, labeledSize: side, elevation: .toolbar) {
-                showsWardrobe = true
+            ToyPlanetButton(kind: .wardrobe, tabIconSize: 26) {
+                showProfile(.wardrobe)
             }
             .accessibilityHint("프로필 꾸미기 열기")
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: 52)
+        .background {
+            Color.white.opacity(0.18)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Self.purple.opacity(0.14))
+                .frame(height: 1 / displayScale)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func showProfile(_ tab: ProfileSheet.Tab) {
+        profileTab = tab
+        showsProfile = true
     }
 
     private func selectBuilding(_ id: Int) {

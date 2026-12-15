@@ -4,13 +4,14 @@ import SwiftUI
 /// Supply a parent width to use it in either a compact row or an equal-width toolbar.
 struct ToyPlanetButton: View {
     enum Kind {
-        case storage, tidy, village, shop, merge, wardrobe
+        case storage, tidy, village, catalog, shop, merge, wardrobe
 
         var title: LocalizedStringKey {
             switch self {
             case .storage: "창고"
             case .tidy: "정리"
             case .village: "마을"
+            case .catalog: "도감"
             case .shop: "상점"
             case .merge: "머지"
             case .wardrobe: "옷장"
@@ -22,6 +23,7 @@ struct ToyPlanetButton: View {
             case .storage: "toy-planet-storage"
             case .tidy: "toy-planet-tidy"
             case .village: "toy-planet-village"
+            case .catalog: "clay-catalog"
             case .shop: "toy-planet-hud-shop-bag"
             case .merge: "clay-merge"
             case .wardrobe: "clay-outfit"
@@ -37,11 +39,21 @@ struct ToyPlanetButton: View {
             }
         }
 
+        // Tab artwork uses the same visible width despite the assets' transparent margins.
+        fileprivate var tabArtworkScale: CGFloat {
+            switch self {
+            case .catalog: 1.18
+            case .shop: 1.27
+            case .merge, .wardrobe: 1.14
+            default: 1
+            }
+        }
+
         fileprivate var tone: ClaySurface.Tone {
             switch self {
             case .storage: .mint
             case .tidy, .merge: .gold
-            case .village, .shop, .wardrobe: .selected
+            case .village, .catalog, .shop, .wardrobe: .selected
             }
         }
     }
@@ -65,13 +77,20 @@ struct ToyPlanetButton: View {
     var artworkScale: CGFloat = 1
     var labeledSize: LabeledSize?
     var elevation: ClaySurface.Elevation = .standard
+    var tabIconSize: CGFloat?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             let pointSize = min(labelSize, 20)
             GeometryReader { proxy in
-                if iconOnly {
+                if let tabIconSize {
+                    let artwork = tabIconSize * kind.tabArtworkScale
+                    Image(decorative: kind.asset)
+                        .resizable().scaledToFit()
+                        .frame(width: artwork, height: artwork)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if iconOnly {
                     let navigationScale = kind.navigationArtworkScale
                     let side = min(proxy.size.width * (navigationScale ?? 0.90), proxy.size.height * 0.96)
                     let offset: CGSize = if navigationScale != nil {
@@ -125,14 +144,16 @@ struct ToyPlanetButton: View {
             .foregroundStyle(ToyPlanetSurface.ink)
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .background {
-                let shape = RoundedRectangle(cornerRadius: compact ? 19 : 22).inset(by: faceInset)
-                ClaySurface(radius: compact ? 19 : 22, tone: tone ?? kind.tone, inset: faceInset,
-                            elevation: elevation)
-                    .overlay {
-                        if highlighted {
-                            shape.strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
+                if tabIconSize == nil {
+                    let shape = RoundedRectangle(cornerRadius: compact ? 19 : 22).inset(by: faceInset)
+                    ClaySurface(radius: compact ? 19 : 22, tone: tone ?? kind.tone, inset: faceInset,
+                                elevation: elevation)
+                        .overlay {
+                            if highlighted {
+                                shape.strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
+                            }
                         }
-                    }
+                }
             }
             .overlay(alignment: .topTrailing) {
                 if let badge {
