@@ -57,7 +57,8 @@ struct StationHUD: View {
                             .font(Font(Chip.numberFont))
                             .foregroundStyle(ToyPlanetSurface.ink)
                             .frame(width: 34, height: 28)
-                            .background { ClaySurface(radius: 12, tone: .selected) }
+                            .background { ClaySurface(radius: 12, tone: .selected, elevation: .low) }
+                            .offset(y: -0.5)
                             .frame(width: Chip.touchSide, height: Chip.touchSide)
                             .contentShape(Rectangle())
                     }

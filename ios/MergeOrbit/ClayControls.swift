@@ -30,6 +30,8 @@ struct InfoButton: View {
 }
 
 struct ClaySurface: View {
+    enum Elevation { case standard, low }
+
     enum Tone: Equatable {
         case cream, cushion, selected, mint, gold, locked, violet, shelf
         case custom(top: Color, bottom: Color)
@@ -40,6 +42,7 @@ struct ClaySurface: View {
     var awningStripe = false
     var inset: CGFloat = 0
     var shadowTint: Color?
+    var elevation: Elevation = .standard
 
     private var colors: [Color] {
         switch tone {
@@ -57,6 +60,9 @@ struct ClaySurface: View {
 
     var body: some View {
         let top = awningStripe ? 0 : radius
+        let low = elevation == .low
+        let tintOpacity = low ? 0.32 : 0.86
+        let inkOpacity = low ? 0.08 : tone == .locked ? 0.06 : 0.18
         let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: radius,
                                            bottomTrailingRadius: radius, topTrailingRadius: top)
             .inset(by: inset)
@@ -72,9 +78,10 @@ struct ClaySurface: View {
                                                        startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 }
             }
-            .shadow(color: (shadowTint ?? colors[1]).opacity(awningStripe ? 0 : 0.86), radius: 1.5, y: 4)
-            .shadow(color: ToyPlanetSurface.ink.opacity(awningStripe ? 0 : tone == .locked ? 0.06 : 0.18),
-                    radius: 3, y: 4)
+            .shadow(color: (shadowTint ?? colors[1]).opacity(awningStripe ? 0 : tintOpacity),
+                    radius: low ? 0.75 : 1.5, y: low ? 1 : 4)
+            .shadow(color: ToyPlanetSurface.ink.opacity(awningStripe ? 0 : inkOpacity),
+                    radius: low ? 1.5 : 3, y: low ? 1.5 : 4)
             .accessibilityHidden(true)
     }
 }
