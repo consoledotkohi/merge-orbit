@@ -7,7 +7,7 @@ struct VillageYuriWalker: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var startedAt: TimeInterval?
+    @State private var startedAt: Date?
     @State private var elapsed: TimeInterval = 0
 
     private var isWalking: Bool { scenePhase == .active && !reduceMotion }
@@ -15,18 +15,25 @@ struct VillageYuriWalker: View {
     var body: some View {
         if let route = YuriWalkRoute.chapter(chapter) {
             let outfit = store.game.station.wardrobe.equipped(.outfit)?.id
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isWalking)) { _ in
-                let time = elapsed + (startedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0)
-                YuriWalkFrame(route: route, rig: YuriWalkRig.outfit(outfit), time: time)
+            let rig = YuriWalkRig.outfit(outfit)
+            Group {
+                if isWalking, let startedAt {
+                    TimelineView(.periodic(from: startedAt, by: 1.0 / 30)) { frame in
+                        let time = elapsed + max(0, frame.date.timeIntervalSince(startedAt))
+                        YuriWalkFrame(route: route, rig: rig, time: time)
+                    }
+                } else {
+                    YuriWalkFrame(route: route, rig: rig, time: elapsed)
+                }
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .onChange(of: isWalking, initial: true) { _, active in
-                let now = ProcessInfo.processInfo.systemUptime
+                let now = Date.now
                 if active {
                     startedAt = now
                 } else if let startedAt {
-                    elapsed += now - startedAt
+                    elapsed += max(0, now.timeIntervalSince(startedAt))
                     self.startedAt = nil
                 }
             }
