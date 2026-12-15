@@ -626,6 +626,57 @@ final class GameStore {
         effects.removeAll { now.timeIntervalSince($0.start) > $0.duration }
     }
 
+    // MARK: 별빛 렌즈
+
+    @discardableResult
+    func startStarlightFusion(_ quote: StarlightFusionQuote, slot: Int) -> Bool {
+        guard game.startStarlightFusion(quote, slot: slot, now: .now) else { return false }
+        removePiece(pieceID(at: quote.first))
+        removePiece(pieceID(at: quote.second))
+        if selected == quote.first || selected == quote.second { selected = nil }
+        save()
+        return true
+    }
+
+    @discardableResult
+    func claimStarlightFusion(slot: Int, lens: BoardPosition) -> StarlightClaimResult {
+        let discovered = game.discovered
+        let result = game.claimStarlightFusion(slot: slot, lens: lens, now: .now)
+        let item: Item
+        switch result {
+        case .board(let claimed, let position):
+            item = claimed
+            addPiece(at: position, entrance: .pop)
+        case .storage(let claimed):
+            item = claimed
+            storageBumpToken += 1
+            showToast("창고에 보관했어요")
+        case .full:
+            showToast("보드가 꽉 찼어요")
+            return result
+        case .unavailable, .waiting:
+            return result
+        }
+        if !discovered.contains(item) { showDiscovery(item) }
+        save()
+        return result
+    }
+
+    @discardableResult
+    func skipStarlightFusion(slot: Int, lens: BoardPosition, maxCost: Int) -> Bool {
+        let timestamp = Date.now
+        guard game.starlightSlots.indices.contains(slot),
+              let cost = game.starlightSlots[slot]?.skipCost(at: timestamp),
+              cost <= maxCost else { return false }
+        guard game.station.darkMatter >= cost else {
+            showToast("다이아가 부족해요")
+            return false
+        }
+        guard game.skipStarlightFusion(slot: slot, lens: lens, now: timestamp, maxCost: maxCost) else { return false }
+        save()
+        return true
+    }
+
     // MARK: 내부
 
     @discardableResult

@@ -32,6 +32,7 @@ extension ItemChain {
         case .cargoDock: Color(red: 0.85, green: 0.65, blue: 0.45)
         case .plasma: Color(red: 1.00, green: 0.90, blue: 0.35)
         case .relic: Color(red: 0.70, green: 0.60, blue: 0.95)
+        case .starlight: Color(red: 1.00, green: 0.83, blue: 0.50)
         }
     }
 }
