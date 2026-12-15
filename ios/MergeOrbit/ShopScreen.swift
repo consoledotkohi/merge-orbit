@@ -2,197 +2,176 @@ import SwiftUI
 import UIKit
 import MergeOrbitCore
 
-/** S3 상점: 꾸미기 / 시즌 패스 / 편의 / 다이아. 유저가 직접 열 때만 뜬다 */
 struct ShopScreen: View {
-    enum Tab: Hashable { case cosmetic, season, convenience, darkMatter }
+    enum Tab: Hashable {
+        case cosmetic, season, convenience, darkMatter
 
-    private static let tabs: [(Tab, String)] = [
-        (.cosmetic, "꾸미기"), (.season, "시즌 패스"), (.convenience, "편의"), (.darkMatter, "다이아")
-    ]
+        var title: String {
+            switch self {
+            case .convenience: "편의"
+            case .cosmetic: "꾸미기"
+            case .darkMatter: "다이아"
+            case .season: "시즌 패스"
+            }
+        }
+
+        fileprivate var tone: ShopSurface.Tone {
+            switch self {
+            case .convenience: .mint
+            case .cosmetic: .selected
+            case .darkMatter: .violet
+            case .season: .gold
+            }
+        }
+    }
+
+    private static let sections: [Tab] = [.convenience, .cosmetic, .darkMatter, .season]
+    private static let scrollSpace = "shop.shelves"
 
     let store: GameStore
-    @State var tab: Tab
-    @State private var notice: String?
+    let tab: Tab
+    @State private var visibleSection: Tab = .convenience
+    @State private var entered = false
     @State private var preview: CosmeticItem?
     @State private var buying: CosmeticItem?
+    @State private var cashDetail: ShopCashProduct?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         GeometryReader { viewport in
-            let columns = !textSize.isAccessibilitySize && viewport.size.width >= ShopProductRows.minimumTwoColumnWidth ? 2 : 1
-            VStack(spacing: 12) {
-                ViewThatFits(in: .horizontal) {
-                    if !textSize.isAccessibilitySize {
-                        shopHeaderWithWallet
-                    }
-                    shopHeader
-                }
-                shopTabs
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if textSize.isAccessibilitySize {
-                            wallet
-                                .frame(maxWidth: .infinity, alignment: .leading)
+            let columns = textSize.isAccessibilitySize ? 1 : viewport.size.width >= 340 ? 3 : 2
+            ScrollViewReader { proxy in
+                VStack(spacing: 8) {
+                    header
+                    sectionButtons(proxy: proxy)
+                    GeometryReader { shelves in
+                        ScrollView {
+                            VStack(spacing: 18) {
+                                shelf(.convenience) { conveniences(columns: columns) }
+                                shelf(.cosmetic) { cosmetics(columns: columns) }
+                                shelf(.darkMatter) { darkMatter(columns: columns) }
+                                shelf(.season, minHeight: max(0, shelves.size.height - 24)) {
+                                    SeasonPassTab(store: store)
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                            .padding(.bottom, 24)
                         }
-
-                        switch tab {
-                        case .cosmetic: cosmetics(columns: columns)
-                        case .season: SeasonPassTab(store: store)
-                        case .convenience: convenienceTab
-                        case .darkMatter: darkMatter(columns: columns)
+                        .coordinateSpace(name: Self.scrollSpace)
+                        .accessibilityIdentifier("shop.shelves")
+                        .onPreferenceChange(ShopSectionOffsets.self) { offsets in
+                            if let section = Self.sections.last(where: { (offsets[$0] ?? .infinity) <= 8 }) {
+                                visibleSection = section
+                            }
                         }
                     }
-                    .padding(.bottom, 20)
+                    .task { @MainActor in
+                        guard !entered else { return }
+                        entered = true
+                        if tab != .cosmetic && tab != .convenience {
+                            await Task.yield()
+                            proxy.scrollTo(tab, anchor: .top)
+                        }
+                    }
                 }
-                // A tab change gets a new viewport; updates to its contents keep the current one.
-                .id(tab)
-                .transition(.identity)
-                .scrollIndicators(textSize.isAccessibilitySize ? .automatic : .hidden)
             }
         }
         .foregroundStyle(ToyPlanetSurface.ink)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: 480)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
-        .padding(.top, 6)
         .background { ClaySky() }
         .preferredColorScheme(.light)
-        .purchaseNotice($notice)
         .sheet(item: $preview) {
             CosmeticPreview(item: $0, store: store)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
+        .sheet(item: $cashDetail) {
+            ShopCashDetail(product: $0)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .cosmeticPurchase($buying, store: store, usesShopTerms: true)
     }
 
-    private var shopHeaderWithWallet: some View {
-        HStack(spacing: 8) {
-            heading.fixedSize()
-            Spacer(minLength: 0)
-            balances(horizontal: true).fixedSize(horizontal: true, vertical: false)
-            closeButton
+    private var header: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { balances(singleLine: true) }
+                    VStack(alignment: .leading, spacing: 3) { balances(singleLine: false) }
+                }
+                Spacer(minLength: 0)
+                ShopCloseButton(label: "상점 닫기") { dismiss() }
+            }
+            .padding(.horizontal, 6)
+
+            ZStack {
+                HStack(spacing: 0) {
+                    ForEach(0..<7) { stripe in
+                        ShopSurface(radius: 13, tone: Self.awningColors[stripe % Self.awningColors.count],
+                                    awningStripe: true)
+                    }
+                }
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14))
+                .shadow(color: ToyPlanetSurface.ink.opacity(0.23), radius: 3, y: 4)
+                .padding(.bottom, 5)
+                .accessibilityHidden(true)
+
+                HStack(spacing: 10) {
+                    ShopStar(size: 19).rotationEffect(.degrees(-15))
+                    ShopStar(size: 24).offset(y: -3)
+                    ShopStar(size: 19).rotationEffect(.degrees(15))
+                }
+                .accessibilityHidden(true)
+            }
+            .frame(minHeight: 49)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.leading, 12)
-        .padding([.trailing, .vertical], 4)
-        .background { ShopSurface(radius: 22) }
     }
 
-    private var shopHeader: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 8) {
-                heading
-                Spacer(minLength: 0)
-                closeButton
+    private static let awningColors: [ShopSurface.Tone] = [.selected, .cream, .violet, .mint]
+
+    private func sectionButtons(proxy: ScrollViewProxy) -> some View {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            ForEach(Self.sections, id: \.self) { section in
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+                        proxy.scrollTo(section, anchor: .top)
+                    }
+                } label: {
+                    let selected = visibleSection == section
+                    Text(section.title)
+                        .font(.jua(.subheadline))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 3)
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                        .background { ShopSurface(radius: 14, tone: selected ? section.tone : .cream) }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(ShopPressStyle())
+                .accessibilityAddTraits(visibleSection == section ? .isSelected : [])
+                .accessibilityValue(visibleSection == section ? "선택됨" : "")
+                .accessibilityIdentifier("shop.jump.\(section)")
             }
-            if !textSize.isAccessibilitySize { wallet.frame(maxWidth: .infinity) }
         }
-        .padding(.leading, 12)
-        .padding([.trailing, .vertical], 4)
-        .background { ShopSurface(radius: 22) }
     }
 
     @ViewBuilder
-    private var shopTabs: some View {
-        if textSize >= .accessibility4 {
-            let selectedTitle = Self.tabs.first { $0.0 == tab }?.1 ?? ""
-            Menu {
-                Picker("상점 탭", selection: $tab) {
-                    ForEach(Self.tabs, id: \.0) { destination, title in
-                        Text(title).tag(destination)
-                    }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(selectedTitle)
-                        .font(.jua(.subheadline))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 16, weight: .bold))
-                        .accessibilityHidden(true)
-                }
-                .foregroundStyle(ToyPlanetSurface.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .background { ShopSurface(radius: 20) }
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel("상점 탭")
-            .accessibilityValue(selectedTitle)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { tabButtons(singleLine: true) }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 8) {
-                    tabButtons(singleLine: false)
-                }
-            }
-            .padding(4)
-            .background { ShopSurface(radius: 18) }
-        }
-    }
-
-    private func tabButtons(singleLine: Bool) -> some View {
-        ForEach(Self.tabs, id: \.0) { destination, title in
-            let selected = tab == destination
-            Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { tab = destination }
-            } label: {
-                VStack(spacing: 2) {
-                    Text(title)
-                        .font(.jua(.subheadline))
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: singleLine, vertical: true)
-                    Capsule().fill(selected ? ToyPlanetSurface.ink.opacity(0.65) : .clear)
-                        .frame(width: 14, height: 2)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 6)
-                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-                .background {
-                    if selected { ShopSurface(radius: 13, tone: .selected) }
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(ShopPressStyle())
-            .accessibilityAddTraits(selected ? .isSelected : [])
-        }
-    }
-
-    private var heading: some View {
-        Text("상점")
-            .font(.jua(.title2))
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private var closeButton: some View {
-        ShopCloseButton(label: "상점 닫기") { dismiss() }
-    }
-
-    private var wallet: some View {
-        ViewThatFits(in: .horizontal) {
-            balances(horizontal: true)
-            balances(horizontal: false)
-        }
-    }
-
-    private func balances(horizontal: Bool) -> some View {
-        let layout = horizontal
-            ? AnyLayout(HStackLayout(spacing: 8))
-            : AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-        return layout {
-            balance(.credits, value: store.game.station.credits, singleLine: horizontal)
-            balance(.darkMatter, value: store.game.station.darkMatter, singleLine: horizontal)
-        }
+    private func balances(singleLine: Bool) -> some View {
+        balance(.credits, value: store.game.station.credits, singleLine: singleLine)
+        balance(.darkMatter, value: store.game.station.darkMatter, singleLine: singleLine)
     }
 
     private func balance(_ currency: Currency, value: Int, singleLine: Bool) -> some View {
         HStack(spacing: 4) {
-            CurrencyIcon(currency: currency, size: 24)
+            CurrencyIcon(currency: currency, size: 22)
             Text(value.formatted())
                 .font(.system(.footnote, design: .rounded, weight: .heavy))
                 .monospacedDigit()
@@ -200,138 +179,215 @@ struct ShopScreen: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background { ShopSurface(radius: 16, tone: currency == .credits ? .gold : .locked) }
+        .background { ShopSurface(radius: 15, tone: currency == .credits ? .gold : .violet) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(currency == .darkMatter ? "다이아" : currency.name) \(value)")
+        .accessibilityLabel("\(currency.name) \(value)")
     }
 
-    private func productGrid<Product, Card: View>(
-        _ products: [Product], columns: Int, @ViewBuilder card: @escaping (Product, Product?) -> Card
-    ) -> some View {
-        ShopProductRows(columns: columns) {
-            ForEach(products.indices, id: \.self) { index in
-                let neighbor = index.isMultiple(of: 2) ? index + 1 : index - 1
-                card(products[index], columns == 2 && products.indices.contains(neighbor) ? products[neighbor] : nil)
+    private func shelf<Content: View>(_ section: Tab, minHeight: CGFloat? = nil,
+                                      @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) {
+                ShopStar(size: 17).rotationEffect(.degrees(-15))
+                Text(section.title).font(.jua(.title3))
+                    .accessibilityAddTraits(.isHeader)
+                ShopStar(size: 17).rotationEffect(.degrees(15))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background { ShopSurface(radius: 17, tone: section.tone) }
+
+            content()
+        }
+        .padding(7)
+        .background { ShopSurface(radius: 22, tone: .shelf) }
+        .frame(minHeight: minHeight, alignment: .top)
+        .background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: ShopSectionOffsets.self,
+                    value: [section: geometry.frame(in: .named(Self.scrollSpace)).minY])
             }
         }
+        .id(section)
     }
-
-    // MARK: 꾸미기
 
     private func cosmetics(columns: Int) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(CosmeticKind.allCases, id: \.self) { kind in
-                Text(kind.title)
-                    .font(.jua(.headline))
-                    .accessibilityAddTraits(.isHeader)
-                productGrid(CosmeticCatalog.all.filter { $0.kind == kind }, columns: columns) { item, neighbor in
-                    CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 },
-                                 shopStyle: true, shopRowNeighbor: neighbor)
+                ShopProductRows(columns: columns) {
+                    ForEach(CosmeticCatalog.all.filter { $0.kind == kind }, id: \.id) { item in
+                        CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 },
+                                     shopStyle: true)
+                    }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(kind.title)
             }
         }
     }
 
-    // MARK: 편의
-
-    private var convenienceTab: some View {
-        VStack(spacing: 12) {
-            ShopEnergyBoxCard(store: store)
-            ShopStorageCard(store: store)
-            bundle(title: "광고 제거 + 서포터 팩", subtitle: "한 번 결제하면 계속 유지돼요", tag: "한 번만", price: 4_900,
-                   perks: [("광고 없이 보상", "clay-gift"), ("서포터 배지", "toy-planet-hud-star"),
-                           ("비보 골드 스티커", "clay-vivo-default")])
-            bundle(title: "오빗 정기 보급", subtitle: "30일 동안 매일 받아요", tag: "30일", price: 5_900,
-                   perks: [("즉시 다이아 300", "toy-planet-hud-darkmatter"), ("매일 다이아 20", "clay-timer"),
-                           ("매일 에너지 무료 충전", "toy-planet-hud-bolt")])
+    private func conveniences(columns: Int) -> some View {
+        VStack(spacing: 8) {
+            ShopProductRows(columns: columns) {
+                ShopEnergyBoxCard(store: store)
+                ShopStorageCard(store: store)
+                cashTile(Self.supporter)
+            }
+            wideCashTile(Self.supply, summary: "30일 매일 보급")
             if store.game.chapter > 1 {
-                bundle(title: "신참 운송업자 팩", subtitle: "한 번만 살 수 있어요", tag: "1회", price: 2_900,
-                       perks: [("다이아 200", "toy-planet-hud-darkmatter"), ("큰 캡슐 2", "bonus-capsule-l"),
-                               ("비보 별 스티커", "clay-vivo-default")])
+                wideCashTile(Self.starter, summary: "다이아 200 · 큰 캡슐 2")
             }
         }
     }
 
-    private func bundle(title: String, subtitle: String, tag: String, price: Int, perks: [(String, String)]) -> some View {
+    private func wideCashTile(_ product: ShopCashProduct, summary: String) -> some View {
         let layout = textSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.jua(.headline))
-                .accessibilityAddTraits(.isHeader)
-            Text("\(subtitle) · \(tag)").font(.subheadline)
-            layout {
-                ForEach(perks, id: \.0) { perk, asset in
-                    VStack(spacing: 6) {
-                        Image(asset).resizable().scaledToFit().frame(width: 28, height: 28)
-                            .accessibilityHidden(true)
-                        Text(perk).font(.footnote.bold())
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, minHeight: 70)
-                    .background { ShopSurface(radius: 12, tone: .cushion) }
-                }
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            product.art.frame(width: 52, height: 52)
+                .background(alignment: .bottom) { ShopArtShadow(width: 29) }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(product.tileTitle).font(.jua(.subheadline))
+                Text(summary).font(.footnote)
             }
-            Button { notice = title } label: { ShopCashLabel(amount: price) }
-                .buttonStyle(ShopActionStyle(tone: .cashPrice))
-                .accessibilityLabel("\(title) \(price)원")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            ShopInfoButton(label: "\(product.title) 정보") { cashDetail = product }
+            cashButton(product)
+                .frame(idealWidth: 98, maxWidth: textSize.isAccessibilitySize ? .infinity : 98)
         }
-        .shopCard()
+        .padding(8)
+        .background { ShopSurface(radius: 16, tone: .cushion) }
     }
-
-    // MARK: 다이아
-
-    private static let packs: [(amount: Int, price: Int)] = [(60, 1_200), (320, 5_900), (680, 12_000), (2_000, 33_000), (4_200, 65_000)]
 
     private func darkMatter(columns: Int) -> some View {
-        productGrid(Array(Self.packs.enumerated()), columns: columns) { product, neighbor in
-            let pack = product.element
-            ShopProductCard {
-                VStack(spacing: 8) {
-                    VStack(spacing: 4) {
-                        MatterCluster(count: product.offset + 2).frame(height: 72)
-                        Text("첫 구매 2배")
-                            .font(.footnote.bold())
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(8)
-                    .frame(maxWidth: .infinity)
-                    .background { ShopSurface(radius: 12, tone: .cushion) }
-                    Text("받는 양")
-                        .font(.footnote.bold())
-                    Text("다이아 \(pack.amount.formatted())개")
-                        .font(.system(.headline, design: .rounded, weight: .heavy))
-                        .monospacedDigit()
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } action: {
-                matterPrice(pack)
-            } neighborAction: {
-                if let neighbor {
-                    matterPrice(neighbor.element)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("받는 양 다이아 \(pack.amount.formatted())개, 가격 \(pack.price.formatted())원, 첫 구매 2배")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { notice = "다이아 \(pack.amount)개" }
+        ShopProductRows(columns: columns) {
+            ForEach(Self.packs) { cashTile($0) }
         }
     }
 
-    private func matterPrice(_ pack: (amount: Int, price: Int)) -> some View {
-        Button { notice = "다이아 \(pack.amount)개" } label: { ShopCashLabel(amount: pack.price) }
-            .buttonStyle(ShopActionStyle(tone: .cashPrice, fillsRow: true))
+    private func cashTile(_ product: ShopCashProduct) -> some View {
+        ShopProductCard {
+            ShopTileFace(title: product.tileTitle, informationLabel: "\(product.title) 정보",
+                         info: { cashDetail = product }) {
+                product.art
+            }
+        } action: {
+            cashButton(product)
+        }
+    }
+
+    private func cashButton(_ product: ShopCashProduct) -> some View {
+        Button { cashDetail = product } label: { ShopCashLabel(amount: product.price) }
+            .buttonStyle(ShopActionStyle(tone: .cashPrice))
+            .accessibilityLabel("\(product.title), 가격 \(product.price.formatted())원")
+    }
+
+    private static let supporter = ShopCashProduct(title: "광고 제거 + 서포터 팩", tileTitle: "서포터 팩",
+        price: 4_900, icon: "clay-gift",
+        lines: ["한 번 결제하면 계속 유지돼요.", "광고 없이 보상", "서포터 배지", "비보 골드 스티커"])
+    private static let supply = ShopCashProduct(title: "오빗 정기 보급", tileTitle: "오빗 정기 보급",
+        price: 5_900, icon: "bonus-capsule-l",
+        lines: ["30일 동안 매일 받아요.", "즉시 다이아 300", "매일 다이아 20", "매일 에너지 무료 충전"])
+    private static let starter = ShopCashProduct(title: "신참 운송업자 팩", tileTitle: "운송업자 팩",
+        price: 2_900, icon: "clay-vivo-default",
+        lines: ["한 번만 살 수 있어요.", "다이아 200", "큰 캡슐 2", "비보 별 스티커"])
+    private static let packs: [ShopCashProduct] = [(60, 1_200), (320, 5_900), (680, 12_000), (2_000, 33_000), (4_200, 65_000)]
+        .enumerated().map { index, pack in
+            ShopCashProduct(title: "다이아 \(pack.0.formatted())개", tileTitle: "\(pack.0.formatted())개",
+                            price: pack.1, icon: "toy-planet-hud-darkmatter", lines: ["첫 구매 2배"],
+                            matterCount: index + 1)
+        }
+}
+
+private struct ShopSectionOffsets: PreferenceKey {
+    static let defaultValue: [ShopScreen.Tab: CGFloat] = [:]
+
+    static func reduce(value: inout [ShopScreen.Tab: CGFloat], nextValue: () -> [ShopScreen.Tab: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
+    }
+}
+
+private struct ShopStar: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(decorative: "toy-planet-hud-star")
+            .resizable().scaledToFit()
+            .frame(width: size, height: size)
+    }
+}
+
+private struct ShopCashProduct: Identifiable {
+    let title: String
+    let tileTitle: String
+    let price: Int
+    let icon: String
+    let lines: [String]
+    var matterCount = 0
+
+    var id: String { title }
+
+    @ViewBuilder var art: some View {
+        if matterCount > 0 {
+            MatterCluster(count: matterCount)
+        } else {
+            Image(decorative: icon).resizable().scaledToFit().padding(4)
+        }
+    }
+}
+
+private struct ShopCashDetail: View {
+    let product: ShopCashProduct
+    @State private var notice: String?
+
+    var body: some View {
+        ShopDetail(title: product.title) {
+            product.art.frame(width: 110, height: 104)
+                .frame(maxWidth: .infinity)
+            ForEach(product.lines, id: \.self) { line in
+                Text(line).font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button { notice = product.title } label: { ShopCashLabel(amount: product.price) }
+                .buttonStyle(ShopActionStyle(tone: .cashPrice))
+                .accessibilityLabel("\(product.title), 가격 \(product.price.formatted())원")
+        }
+        .purchaseNotice($notice)
+    }
+}
+
+private struct ShopDetail<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(title).font(.jua(.title3)).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                ShopCloseButton { dismiss() }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) { content }
+                    .shopCard()
+                    .padding(.bottom, 8)
+            }
+        }
+        .padding(16)
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        .presentationBackground { ClaySky().accessibilityHidden(true) }
     }
 }
 
 private struct ShopProductRows: Layout {
     let columns: Int
-    private static let spacing: CGFloat = 12
-    private static let minimumColumnWidth: CGFloat = 148
-    static var minimumTwoColumnWidth: CGFloat { 2 * minimumColumnWidth + spacing }
+    private static let spacing: CGFloat = 8
+    private static let minimumColumnWidth: CGFloat = 100
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let idealWidth = CGFloat(columns) * Self.minimumColumnWidth + CGFloat(columns - 1) * Self.spacing
@@ -369,68 +425,123 @@ private struct ShopProductRows: Layout {
     }
 }
 
-private struct ShopProductCard<Details: View, Action: View, NeighborAction: View>: View {
+private struct ShopProductCard<Details: View, Action: View>: View {
     @ViewBuilder let details: Details
     @ViewBuilder let action: Action
-    @ViewBuilder let neighborAction: NeighborAction
 
     var body: some View {
         VStack(spacing: 0) {
             details.fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            ShopProductActionRow {
-                action
-                // The other card contributes to sizing only and exposes no control.
-                neighborAction.hidden().accessibilityHidden(true).allowsHitTesting(false)
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            action.fixedSize(horizontal: false, vertical: true)
         }
-        .shopCard()
+        .padding(6)
+        .frame(maxWidth: .infinity)
+        .background { ShopSurface(radius: 16, tone: .cushion) }
     }
 }
 
-private struct ShopProductActionRow: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.init(width: proposal.width, height: nil)) }
-        return CGSize(width: proposal.width ?? sizes.map(\.width).max() ?? 0,
-                      height: sizes.map(\.height).max() ?? 0)
-    }
+private struct ShopTileFace<Art: View>: View {
+    let title: String
+    let informationLabel: String
+    let info: () -> Void
+    @ViewBuilder let art: Art
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: .init(bounds.size))
+    var body: some View {
+        VStack(spacing: 3) {
+            art
+                .frame(maxWidth: .infinity)
+                .frame(height: 83)
+                .background(alignment: .bottom) {
+                    ShopArtShadow(width: 48).padding(.bottom, 3)
+                }
+                .accessibilityHidden(true)
+                .overlay(alignment: .topTrailing) {
+                    ShopInfoButton(label: informationLabel, action: info)
+                }
+            Text(title)
+                .font(.jua(.subheadline))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct ShopArtShadow: View {
+    let width: CGFloat
+
+    var body: some View {
+        Ellipse().fill(ToyPlanetSurface.ink.opacity(0.17))
+            .frame(width: width, height: 11)
+            .blur(radius: 4)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct ShopInfoButton: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(decorative: "clay-info").resizable().scaledToFit()
+                .frame(width: 20, height: 20)
+                .frame(width: 44, height: 44, alignment: .topTrailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ShopPressStyle())
+        .accessibilityLabel(label)
     }
 }
 
 private struct ShopSurface: View {
-    enum Tone { case cream, cushion, selected, mint, gold, locked }
+    enum Tone { case cream, cushion, selected, mint, gold, locked, violet, shelf }
 
     let radius: CGFloat
     var tone: Tone = .cream
+    var awningStripe = false
 
     private var colors: [Color] {
         switch tone {
         case .cream: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)]
-        case .cushion: [Color(red: 1, green: 0.98, blue: 0.94), Color(red: 0.93, green: 0.87, blue: 0.89)]
+        case .cushion: [Color(red: 1, green: 0.99, blue: 0.96), Color(red: 0.97, green: 0.90, blue: 0.85)]
         case .selected: [Color(red: 1, green: 0.91, blue: 0.95), Color(red: 0.96, green: 0.71, blue: 0.84)]
         case .mint: [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)]
         case .gold: [Color(red: 1, green: 0.96, blue: 0.77), Color(red: 1, green: 0.79, blue: 0.39)]
-        case .locked: [Color(red: 0.89, green: 0.84, blue: 0.92), ToyPlanetPanels.lavender]
+        case .locked: [Color(red: 0.92, green: 0.87, blue: 0.95), Color(red: 0.85, green: 0.79, blue: 0.91)]
+        case .violet: [Color(red: 0.98, green: 0.91, blue: 1), Color(red: 0.81, green: 0.70, blue: 0.96)]
+        case .shelf: [Color(red: 1, green: 0.92, blue: 0.95), Color(red: 0.96, green: 0.83, blue: 0.93)]
         }
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius)
+        let top = awningStripe ? 0 : radius
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: radius,
+                                           bottomTrailingRadius: radius, topTrailingRadius: top)
         shape
             .fill(.linearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-            .overlay { shape.strokeBorder(.white.opacity(0.72), lineWidth: 0.75) }
-            .shadow(color: ToyPlanetSurface.ink.opacity(tone == .locked ? 0 : 0.15), radius: 3, y: 2)
+            .overlay {
+                shape.fill(.radialGradient(colors: [.white.opacity(0.65), .clear],
+                                            center: .top, startRadius: 1, endRadius: 65))
+            }
+            .overlay {
+                if !awningStripe {
+                    shape.strokeBorder(.linearGradient(colors: [.white.opacity(0.82), .white.opacity(0.12)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                }
+            }
+            .shadow(color: colors[1].opacity(awningStripe ? 0 : 0.86), radius: 1.5, y: 4)
+            .shadow(color: ToyPlanetSurface.ink.opacity(awningStripe ? 0 : tone == .locked ? 0.06 : 0.18),
+                    radius: 3, y: 4)
             .accessibilityHidden(true)
     }
 }
 
 private struct ShopPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.brightness(configuration.isPressed ? -0.06 : 0)
+        configuration.label
+            .brightness(configuration.isPressed ? -0.06 : 0)
+            .offset(y: configuration.isPressed ? 2 : 0)
     }
 }
 
@@ -442,8 +553,9 @@ private struct ShopCloseButton: View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 16, weight: .black))
+                .frame(width: 31, height: 31)
+                .background { ShopSurface(radius: 16, tone: .selected) }
                 .frame(width: 44, height: 44)
-                .background { ShopSurface(radius: 22, tone: .cushion) }
                 .contentShape(Rectangle())
         }
         .buttonStyle(ShopPressStyle())
@@ -464,57 +576,80 @@ private struct ShopEnergyBoxCard: View {
     let store: GameStore
     @State private var pending: EnergyPurchaseQuote?
     @State private var confirmsPurchase = false
+    @State private var showsInfo = false
     @State private var feedback: String?
+
+    private static let description = "보드 빈칸에 상자 1개가 놓여요. 12번 탭해 꺼낸 +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!"
 
     var body: some View {
         let quote = store.energyBoxQuote
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 10) {
-                EnergyBoxArt().frame(width: 48, height: 48)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("에너지 상자").font(.jua(.headline))
-                        .accessibilityAddTraits(.isHeader)
-                    Text("보드 빈칸에 상자 1개가 놓여요. 12번 탭해 꺼낸 +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!")
-                        .font(.subheadline)
-                }
+        ShopProductCard {
+            ShopTileFace(title: "에너지 상자", informationLabel: "에너지 상자 정보",
+                         info: { showsInfo = true }) {
+                EnergyBoxArt().frame(width: 78, height: 78)
             }
-            Text("오늘 구매 \(quote.usedToday)회 · 매일 05:00 초기화")
-                .font(.footnote)
-            if let block = quote.block {
-                Text(message(for: block)).font(.footnote.bold())
+            if let feedback {
+                Text(feedback).font(.caption2.bold())
+                    .onAppear { AccessibilityNotification.Announcement(feedback).post() }
             }
-            Button {
+        } action: {
+            priceButton(quote, action: {
                 feedback = nil
                 pending = quote
                 confirmsPurchase = true
-            } label: {
-                VStack(spacing: 3) {
-                    CurrencyIcon(currency: .darkMatter, size: 24)
-                        .accessibilityHidden(true)
-                    Text("구매 · 다이아 \(quote.cost)개")
+            })
+        }
+        .sheet(isPresented: $showsInfo) {
+            ShopDetail(title: "에너지 상자") {
+                EnergyBoxArt().frame(width: 110, height: 110).frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
+                Text(Self.description)
+                Text("오늘 구매 \(quote.usedToday)회 · 매일 05:00 초기화")
+                    .font(.footnote)
+                if let block = quote.block { Text(message(for: block)).font(.footnote.bold()) }
+                priceButton(quote) {
+                    feedback = nil
+                    pending = quote
+                    confirmsPurchase = true
                 }
-            }
-            .buttonStyle(ShopActionStyle(tone: .currencyPrice))
-            .disabled(!quote.isAvailable)
-            if let feedback {
-                Text(feedback)
-                    .font(.footnote.bold())
-                    .onAppear { AccessibilityNotification.Announcement(feedback).post() }
+                .alert("에너지 상자 구매", isPresented: $confirmsPurchase, presenting: pending,
+                       actions: confirm, message: quoteMessage)
             }
         }
-        .shopCard()
-        .alert("에너지 상자 구매", isPresented: $confirmsPurchase, presenting: pending) { quote in
-            Button("취소", role: .cancel) { pending = nil }
-            Button("구매") {
-                pending = nil
-                switch store.buyEnergyBox(quote: quote) {
-                case .success: feedback = "보드에 에너지 상자를 놓았어요."
-                case .failure(let block): feedback = message(for: block)
-                }
-            }
-        } message: { quote in
-            Text("오늘 \(quote.usedToday + 1)번째 구매예요. 다이아 \(quote.cost)개를 사용해 상자를 받을까요? +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!")
+        .alert("에너지 상자 구매", isPresented: Binding(
+            get: { confirmsPurchase && !showsInfo },
+            set: { if !$0 { confirmsPurchase = false } }
+        ), presenting: pending, actions: confirm, message: quoteMessage)
+    }
+
+    private func priceButton(_ quote: EnergyPurchaseQuote, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ShopCurrencyAmount(currency: .darkMatter, amount: quote.cost)
         }
+        .buttonStyle(ShopActionStyle(tone: .currencyPrice))
+        .disabled(!quote.isAvailable)
+        .accessibilityLabel("에너지 상자 구매, 다이아 \(quote.cost)개")
+        .accessibilityHint(quote.block.map(message(for:)) ?? "")
+    }
+
+    @ViewBuilder
+    private func confirm(_ quote: EnergyPurchaseQuote) -> some View {
+        Button("취소", role: .cancel) { pending = nil }
+        Button("구매") {
+            pending = nil
+            switch store.buyEnergyBox(quote: quote) {
+            case .success:
+                feedback = "보드에 에너지 상자를 놓았어요."
+                showsInfo = false
+            case .failure(let block):
+                feedback = message(for: block)
+                showsInfo = false
+            }
+        }
+    }
+
+    private func quoteMessage(_ quote: EnergyPurchaseQuote) -> Text {
+        Text("오늘 \(quote.usedToday + 1)번째 구매예요. 다이아 \(quote.cost)개를 사용해 상자를 받을까요? +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!")
     }
 
     private func message(for block: EnergyRefillBlock) -> String {
@@ -530,7 +665,6 @@ private struct ShopEnergyBoxCard: View {
 private struct ShopActionStyle: ButtonStyle {
     enum Tone { case action, currencyPrice, cashPrice }
     let tone: Tone
-    var fillsRow = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -540,11 +674,12 @@ private struct ShopActionStyle: ButtonStyle {
             .foregroundStyle(ToyPlanetSurface.ink)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: fillsRow ? .infinity : nil)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 48)
             .background { ShopSurface(radius: 14, tone: surface) }
             .brightness(configuration.isPressed ? -0.05 : 0)
+            .offset(y: configuration.isPressed ? 2 : 0)
             .contentShape(Rectangle())
     }
 }
@@ -553,15 +688,24 @@ private struct ShopPriceLabel: View {
     let price: StoragePrice
 
     var body: some View {
-        HStack(spacing: 6) {
-            CurrencyIcon(currency: price.currencyKind, size: 24)
-            Text(price.amount.formatted())
+        ShopCurrencyAmount(currency: price.currencyKind, amount: price.amount)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(price.shopLabel)
+    }
+}
+
+private struct ShopCurrencyAmount: View {
+    let currency: Currency
+    let amount: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            CurrencyIcon(currency: currency, size: 21)
+            Text(amount.formatted())
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(0.6)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(price.shopLabel)
     }
 }
 
@@ -580,7 +724,6 @@ private struct ShopStatusLabel: View {
     let title: String
     let symbol: ClayIcon.Kind?
     let fill: ShopSurface.Tone
-    var fillsRow = false
 
     var body: some View {
         Group {
@@ -598,99 +741,121 @@ private struct ShopStatusLabel: View {
         .foregroundStyle(ToyPlanetSurface.ink)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(8)
-        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: fillsRow ? .infinity : nil)
+        .padding(.horizontal, 3)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 48)
         .background { ShopSurface(radius: 14, tone: fill) }
     }
 }
 
 private struct ShopStorageCard: View {
+    private struct Quote {
+        let capacity: Int
+        let price: StoragePrice
+    }
+
     let store: GameStore
-    @State private var pendingCapacity: Int?
-    @State private var confirmsDarkMatterExpansion = false
-    @Environment(\.dynamicTypeSize) private var textSize
+    @State private var pending: Quote?
+    @State private var confirmsExpansion = false
+    @State private var showsInfo = false
 
     var body: some View {
         let capacity = store.game.storageCapacity
-        let price = store.game.storageExpansionPrice
-        let canExpand = store.game.canExpandStorage
-        VStack(alignment: .leading, spacing: 8) {
-            let headerLayout = textSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-            headerLayout {
-                Image("toy-planet-storage")
-                    .resizable().scaledToFit()
-                    .frame(width: 56, height: 56)
-                    .background { ShopSurface(radius: 12, tone: .cushion) }
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("창고 칸 확장").font(.jua(.headline)).accessibilityAddTraits(.isHeader)
-                    Text(price == nil ? "\(capacity)칸" : "\(capacity)칸 → \(capacity + 1)칸")
-                        .font(.subheadline.bold())
-                }
-                .fixedSize(horizontal: false, vertical: true)
+        ShopProductCard {
+            ShopTileFace(title: "창고 칸 확장", informationLabel: "창고 칸 확장 정보",
+                         info: { showsInfo = true }) {
+                storageArt.frame(width: 78, height: 78)
             }
-            if let price {
-                let currencyName = price.currencyKind == .darkMatter ? "다이아" : price.currencyKind.name
-                Text("보유 \(balance(price).formatted()) \(currencyName)")
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel("보유 \(balance(price).formatted()) \(currencyName)")
-                Text("한 칸 확장").font(.jua(.subheadline))
-                Button {
-                    if price.currency == .credits {
-                        store.expandStorage(quotedCapacity: capacity)
-                    } else if !confirmsDarkMatterExpansion {
-                        pendingCapacity = capacity
-                        confirmsDarkMatterExpansion = true
-                    }
-                } label: {
-                    ShopPriceLabel(price: price)
+        } action: {
+            priceButton(capacity: capacity)
+        }
+        .sheet(isPresented: $showsInfo) {
+            ShopDetail(title: "창고 칸 확장") {
+                storageArt.frame(width: 104, height: 104).frame(maxWidth: .infinity)
+                if let price = store.game.storageExpansionPrice {
+                    Text("창고를 한 칸 확장해요. \(capacity)칸 → \(capacity + 1)칸")
+                    let balance = price.currency == .credits ? store.game.station.credits : store.game.station.darkMatter
+                    Text("보유 \(price.currencyKind.name) \(balance.formatted())")
+                    if !store.game.canExpandStorage { Text("잔액 부족").font(.footnote.bold()) }
+                } else {
+                    Text("최대 용량 \(capacity)칸")
                 }
-                .buttonStyle(ShopActionStyle(tone: .currencyPrice))
-                .disabled(!canExpand)
-                .accessibilityLabel("한 칸 확장, \(price.shopLabel)\(canExpand ? "" : ", 잔액 부족")")
-                .alert("창고 확장", isPresented: $confirmsDarkMatterExpansion, presenting: pendingCapacity) { quotedCapacity in
-                    Button("확장") { store.expandStorage(quotedCapacity: quotedCapacity) }
-                    Button("취소", role: .cancel) {}
-                } message: { quotedCapacity in
-                    Text("다이아 \(price.amount)으로 창고를 \(quotedCapacity + 1)칸으로 확장할까요?")
-                }
-                if !canExpand {
-                    Label {
-                        Text("잔액 부족")
-                    } icon: {
-                        ClayIcon(kind: .lock, size: 18)
-                    }
-                    .font(.footnote.bold())
-                }
-            } else {
-                Text("최대 용량").font(.subheadline.bold())
+                priceButton(capacity: capacity)
+                    .alert("창고 확장", isPresented: $confirmsExpansion, presenting: pending,
+                           actions: confirm, message: quoteMessage)
             }
         }
-        .shopCard()
+        .alert("창고 확장", isPresented: Binding(
+            get: { confirmsExpansion && !showsInfo },
+            set: { if !$0 { confirmsExpansion = false } }
+        ), presenting: pending, actions: confirm, message: quoteMessage)
     }
 
-    private func balance(_ price: StoragePrice) -> Int {
-        price.currency == .credits ? store.game.station.credits : store.game.station.darkMatter
+    private var storageArt: some View {
+        Image(decorative: "toy-planet-storage").resizable().scaledToFit()
+    }
+
+    @ViewBuilder
+    private func priceButton(capacity: Int) -> some View {
+        if let price = store.game.storageExpansionPrice {
+            let canExpand = store.game.canExpandStorage
+            Button {
+                pending = Quote(capacity: capacity, price: price)
+                confirmsExpansion = true
+            } label: {
+                ShopPriceLabel(price: price)
+            }
+            .buttonStyle(ShopActionStyle(tone: .currencyPrice))
+            .disabled(!canExpand)
+            .accessibilityLabel("한 칸 확장, \(price.shopLabel)\(canExpand ? "" : ", 잔액 부족")")
+        } else {
+            ShopStatusLabel(title: "최대 용량", symbol: .check, fill: .mint)
+        }
+    }
+
+    @ViewBuilder
+    private func confirm(_ quote: Quote) -> some View {
+        Button("취소", role: .cancel) { pending = nil }
+        Button("확장") {
+            pending = nil
+            if store.expandStorage(quotedCapacity: quote.capacity) { showsInfo = false }
+        }
+    }
+
+    private func quoteMessage(_ quote: Quote) -> Text {
+        Text("\(quote.price.shopLabel)으로 창고를 \(quote.capacity + 1)칸으로 확장할까요?")
     }
 }
 
-/** 다이아 묶음 그림: 묶음이 클수록 구슬이 많다 */
 private struct MatterCluster: View {
     let count: Int
 
     var body: some View {
         ZStack {
-            ForEach(0..<count, id: \.self) { index in
-                let angle = Double(index) / Double(count) * 2 * .pi
-                let radius: CGFloat = count > 2 ? 14 + CGFloat(count) * 2 : 10
-                CurrencyIcon(currency: .darkMatter, size: 30)
-                    .offset(x: cos(angle) * radius, y: sin(angle) * radius * 0.8)
+            ForEach(Array(arrangement.enumerated()), id: \.offset) { _, gem in
+                CurrencyIcon(currency: .darkMatter, size: gem.size)
+                    .rotationEffect(.degrees(gem.tilt))
+                    .offset(x: gem.x, y: gem.y)
             }
         }
         .accessibilityHidden(true)
+    }
+
+    private var arrangement: [(x: CGFloat, y: CGFloat, size: CGFloat, tilt: Double)] {
+        switch count {
+        case 1:
+            [(0, 7, 48, -4)]
+        case 2:
+            [(16, 4, 41, 9), (-17, 9, 42, -9)]
+        case 3:
+            [(0, -12, 42, 2), (-19, 12, 42, -9), (19, 12, 42, 9)]
+        case 4:
+            [(-14, -12, 36, -5), (13, -12, 36, 8), (-27, 13, 35, -9),
+             (0, 14, 40, -2), (27, 13, 35, 9)]
+        default:
+            [(-3, -26, 36, 3), (-17, -5, 38, -6), (13, -5, 38, 7),
+             (-28, 17, 38, -8), (0, 18, 42, 0), (28, 17, 38, 9)]
+        }
     }
 }
 
@@ -800,64 +965,30 @@ struct CosmeticTile: View {
     var preview: ((CosmeticItem) -> Void)?
     var buy: ((CosmeticItem) -> Void)?
     var shopStyle = false
-    var shopRowNeighbor: CosmeticItem?
 
     var body: some View {
         if shopStyle {
             ShopProductCard {
-                details
+                ShopTileFace(title: item.name, informationLabel: "\(item.name) 미리보기",
+                             info: { preview?(item) }) {
+                    item.icon.frame(width: 80, height: 80)
+                }
             } action: {
                 action(for: item)
-            } neighborAction: {
-                if let shopRowNeighbor {
-                    action(for: shopRowNeighbor)
-                }
             }
         } else {
             VStack(spacing: 4) {
-                details
+                legacyThumbnail
+                Text(item.name)
+                    .font(.jua(12))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 action(for: item)
             }
             .padding(6).lightCard(radius: 12)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("\(item.kind.title) \(item.name)")
         }
-    }
-
-    private var details: some View {
-        VStack(spacing: shopStyle ? 8 : 4) {
-            if shopStyle {
-                if item.art != nil, let preview {
-                    Button { preview(item) } label: { shopThumbnail }
-                        .buttonStyle(ShopPressStyle())
-                        .accessibilityLabel("\(item.name) 미리보기")
-                } else {
-                    shopThumbnail.accessibilityHidden(true)
-                }
-            } else {
-                legacyThumbnail
-            }
-            Text(item.name)
-                .font(shopStyle ? .jua(.subheadline) : .jua(12))
-                .lineLimit(shopStyle ? nil : 1)
-                .fixedSize(horizontal: false, vertical: shopStyle)
-                .multilineTextAlignment(.center)
-                .minimumScaleFactor(shopStyle ? 1 : 0.7)
-        }
-    }
-
-    private var shopThumbnail: some View {
-        Color.clear
-            .aspectRatio(1.4, contentMode: .fit)
-            .frame(minHeight: 44, maxHeight: 112)
-            .background { ShopSurface(radius: 12, tone: .cushion) }
-            .overlay { item.icon.padding(6).clipShape(RoundedRectangle(cornerRadius: 10)) }
-            .overlay(alignment: .topTrailing) {
-                if store.game.station.wardrobe.isEquipped(item.id) {
-                    ClayIcon(kind: .check, size: 18).padding(4)
-                }
-            }
-            .contentShape(Rectangle())
     }
 
     private var legacyThumbnail: some View {
@@ -884,7 +1015,7 @@ struct CosmeticTile: View {
         let equipped = wardrobe.isEquipped(item.id)
         if owned && item.kind.isEquippable {
             if shopStyle && equipped {
-                ShopStatusLabel(title: "착용 중", symbol: .check, fill: .mint, fillsRow: true)
+                ShopStatusLabel(title: "착용 중", symbol: .check, fill: .mint)
                     .accessibilityLabel("\(item.name), 착용 중")
             } else {
                 Button {
@@ -902,7 +1033,7 @@ struct CosmeticTile: View {
             }
         } else if owned {
             if shopStyle {
-                ShopStatusLabel(title: "보유 중", symbol: nil, fill: .locked, fillsRow: true)
+                ShopStatusLabel(title: "보유 중", symbol: nil, fill: .locked)
                     .accessibilityLabel("\(item.name), 보유 중")
             } else {
                 label("보유 중")
@@ -924,7 +1055,7 @@ struct CosmeticTile: View {
             .accessibilityLabel("\(item.name) 사기, \(shopStyle ? price.shopLabel : price.label)\(affordable ? "" : ", 잔액 부족")")
         } else if shopStyle {
             ShopStatusLabel(title: item.note.isEmpty ? "잠김" : item.note, symbol: .lock,
-                            fill: .locked, fillsRow: true)
+                            fill: .locked)
                 .accessibilityLabel("\(item.name), 잠김\(item.note.isEmpty ? "" : ", \(item.note)")")
         } else {
             label(item.note)
@@ -945,7 +1076,7 @@ private extension View {
     @ViewBuilder
     func cosmeticAction(shopStyle: Bool, tone: ShopActionStyle.Tone, legacy: ChunkyButtonStyle.Tone) -> some View {
         if shopStyle {
-            buttonStyle(ShopActionStyle(tone: tone, fillsRow: true))
+            buttonStyle(ShopActionStyle(tone: tone))
         } else {
             buttonStyle(ChunkyButtonStyle(tone: legacy, height: 26))
         }
@@ -1021,9 +1152,14 @@ private struct CosmeticPreview: View {
                             .padding(8)
                             .background { ShopSurface(radius: 12, tone: .cushion) }
                             .accessibilityLabel("\(item.kind.title) \(item.name) 미리보기")
+                    } else {
+                        item.icon.frame(width: 150, height: 150)
+                            .accessibilityLabel("\(item.kind.title) \(item.name) 미리보기")
                     }
                     if wardrobe.owns(item.id) {
-                        if wardrobe.isEquipped(item.id) {
+                        if !item.kind.isEquippable {
+                            ShopStatusLabel(title: "보유 중", symbol: nil, fill: .locked)
+                        } else if wardrobe.isEquipped(item.id) {
                             ShopStatusLabel(title: "착용 중", symbol: .check, fill: .mint)
                         } else {
                             Button { store.equipCosmetic(item.id) } label: { ShopEquipLabel() }
