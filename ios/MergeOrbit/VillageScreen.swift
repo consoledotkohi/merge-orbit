@@ -18,7 +18,7 @@ struct VillageScreen: View {
     @State private var profileTab: ProfileSheet.Tab = .catalog
     @AccessibilityFocusState private var focusesBuildingCard: Bool
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let horizontalInset: CGFloat = 16
@@ -97,8 +97,8 @@ struct VillageScreen: View {
             .padding(.horizontal, Self.horizontalInset)
             .padding(.top, 4)
 
-            navigation
-                .frame(maxHeight: .infinity, alignment: .bottom)
+            navigation(width: size.width)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             if let art, let site = selectedSite,
                let building = buildings.first(where: { $0.id == site.id }) {
                 let frame = RestorationLandscape<EmptyView>.paintingFrame(in: fullSize, safeArea: landscapeInsets, art: art)
@@ -169,36 +169,40 @@ struct VillageScreen: View {
         }
     }
 
-    private var navigation: some View {
-        HStack(spacing: 0) {
-            ToyPlanetButton(kind: .catalog, tabIconSize: 26) {
+    private func navigation(width: CGFloat) -> some View {
+        let surface = Capsule()
+        return HStack(spacing: 0) {
+            ToyPlanetButton(kind: .catalog, tabIconSize: 38) {
                 showProfile(.catalog)
             }
             .accessibilityHint("프로필 도감 열기")
-            ToyPlanetButton(kind: .shop, tabIconSize: 26) {
+            ToyPlanetButton(kind: .shop, tabIconSize: 38) {
                 showsShop = true
             }
-            ToyPlanetButton(kind: .merge, tabIconSize: 26) {
+            ToyPlanetButton(kind: .merge, tabIconSize: 38) {
                 dismiss()
             }
             .accessibilityLabel("머지로 돌아가기")
-            ToyPlanetButton(kind: .wardrobe, tabIconSize: 26) {
+            ToyPlanetButton(kind: .wardrobe, tabIconSize: 38) {
                 showProfile(.wardrobe)
             }
             .accessibilityHint("프로필 꾸미기 열기")
         }
-        .frame(height: 52)
+        .padding(.horizontal, 15)
+        .frame(width: width * 0.86, height: 60)
         .background {
-            Color.white.opacity(0.18)
-                .ignoresSafeArea(edges: .bottom)
+            surface.fill(LinearGradient(
+                colors: [Color(red: 1, green: 0.995, blue: 0.975).opacity(reduceTransparency ? 1 : 0.91),
+                         Color(red: 1, green: 0.95, blue: 0.89).opacity(reduceTransparency ? 1 : 0.80)],
+                startPoint: .top, endPoint: .bottom
+            ))
+            .overlay {
+                surface.strokeBorder(LinearGradient(colors: [.white.opacity(0.90), .white.opacity(0.10), .clear],
+                                                    startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            }
+            .shadow(color: Color(red: 0.37, green: 0.21, blue: 0.42).opacity(0.16), radius: 5, y: 3)
         }
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(Self.purple.opacity(0.14))
-                .frame(height: 1 / displayScale)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        .padding(.bottom, 12)
     }
 
     private func showProfile(_ tab: ProfileSheet.Tab) {

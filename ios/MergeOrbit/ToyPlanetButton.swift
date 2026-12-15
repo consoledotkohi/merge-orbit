@@ -40,12 +40,13 @@ struct ToyPlanetButton: View {
         }
 
         // Tab artwork uses the same visible width despite the assets' transparent margins.
-        fileprivate var tabArtworkScale: CGFloat {
+        fileprivate var tabArtwork: (scale: CGFloat, baseline: CGFloat) {
             switch self {
-            case .catalog: 1.18
-            case .shop: 1.27
-            case .merge, .wardrobe: 1.14
-            default: 1
+            case .catalog: (43.5 / 38, 0.3)
+            case .shop: (47.4 / 38, 0.4)
+            case .merge: (43.1 / 38, 0)
+            case .wardrobe: (45.4 / 38, 0.8)
+            default: (1, 0)
             }
         }
 
@@ -85,10 +86,11 @@ struct ToyPlanetButton: View {
             let pointSize = min(labelSize, 20)
             GeometryReader { proxy in
                 if let tabIconSize {
-                    let artwork = tabIconSize * kind.tabArtworkScale
+                    let artwork = tabIconSize * kind.tabArtwork.scale
                     Image(decorative: kind.asset)
                         .resizable().scaledToFit()
                         .frame(width: artwork, height: artwork)
+                        .offset(y: kind.tabArtwork.baseline)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if iconOnly {
                     let navigationScale = kind.navigationArtworkScale
