@@ -15,7 +15,7 @@ struct ShopScreen: View {
             }
         }
 
-        fileprivate var tone: ShopSurface.Tone {
+        fileprivate var tone: ClaySurface.Tone {
             switch self {
             case .convenience: .mint
             case .cosmetic: .selected
@@ -44,7 +44,7 @@ struct ShopScreen: View {
             let columns = textSize.isAccessibilitySize ? 1 : viewport.size.width >= 340 ? 3 : 2
             ScrollViewReader { proxy in
                 VStack(spacing: 8) {
-                    header
+                    header(width: viewport.size.width)
                     sectionButtons(proxy: proxy)
                     GeometryReader { shelves in
                         ScrollView {
@@ -95,44 +95,28 @@ struct ShopScreen: View {
         .cosmeticPurchase($buying, store: store, usesShopTerms: true)
     }
 
-    private var header: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { balances(singleLine: true) }
-                    VStack(alignment: .leading, spacing: 3) { balances(singleLine: false) }
-                }
-                Spacer(minLength: 0)
-                ShopCloseButton(label: "상점 닫기") { dismiss() }
-            }
-            .padding(.horizontal, 6)
+    private func header(width: CGFloat) -> some View {
+        VStack(spacing: 2) {
+            StationHUD(store: store, width: width, spacing: 4,
+                       onProfile: nil, onEnergy: nil, onMatter: nil,
+                       closeLabel: "상점 닫기",
+                       onClose: { dismiss() })
 
-            ZStack {
-                HStack(spacing: 0) {
-                    ForEach(0..<7) { stripe in
-                        ShopSurface(radius: 13, tone: Self.awningColors[stripe % Self.awningColors.count],
-                                    awningStripe: true)
-                    }
+            HStack(spacing: 0) {
+                ForEach(0..<7) { stripe in
+                    ClaySurface(radius: 13, tone: Self.awningColors[stripe % Self.awningColors.count],
+                                awningStripe: true)
                 }
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14))
-                .shadow(color: ToyPlanetSurface.ink.opacity(0.23), radius: 3, y: 4)
-                .padding(.bottom, 5)
-                .accessibilityHidden(true)
-
-                HStack(spacing: 10) {
-                    ShopStar(size: 19).rotationEffect(.degrees(-15))
-                    ShopStar(size: 24).offset(y: -3)
-                    ShopStar(size: 19).rotationEffect(.degrees(15))
-                }
-                .accessibilityHidden(true)
             }
-            .frame(minHeight: 49)
-            .fixedSize(horizontal: false, vertical: true)
+            .frame(height: 43)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: 14, topTrailingRadius: 14))
+            .shadow(color: ToyPlanetSurface.ink.opacity(0.23), radius: 3, y: 4)
+            .padding(.bottom, 5)
+            .accessibilityHidden(true)
         }
     }
 
-    private static let awningColors: [ShopSurface.Tone] = [.selected, .cream, .violet, .mint]
+    private static let awningColors: [ClaySurface.Tone] = [.selected, .cream, .violet, .mint]
 
     private func sectionButtons(proxy: ScrollViewProxy) -> some View {
         let layout = textSize.isAccessibilitySize
@@ -152,36 +136,15 @@ struct ShopScreen: View {
                         .minimumScaleFactor(0.75)
                         .padding(.horizontal, 3)
                         .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-                        .background { ShopSurface(radius: 14, tone: selected ? section.tone : .cream) }
+                        .background { ClaySurface(radius: 14, tone: selected ? section.tone : .cream) }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(ShopPressStyle())
+                .buttonStyle(ClayPressStyle())
                 .accessibilityAddTraits(visibleSection == section ? .isSelected : [])
                 .accessibilityValue(visibleSection == section ? "선택됨" : "")
                 .accessibilityIdentifier("shop.jump.\(section)")
             }
         }
-    }
-
-    @ViewBuilder
-    private func balances(singleLine: Bool) -> some View {
-        balance(.credits, value: store.game.station.credits, singleLine: singleLine)
-        balance(.darkMatter, value: store.game.station.darkMatter, singleLine: singleLine)
-    }
-
-    private func balance(_ currency: Currency, value: Int, singleLine: Bool) -> some View {
-        HStack(spacing: 4) {
-            CurrencyIcon(currency: currency, size: 22)
-            Text(value.formatted())
-                .font(.system(.footnote, design: .rounded, weight: .heavy))
-                .monospacedDigit()
-                .fixedSize(horizontal: singleLine, vertical: true)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background { ShopSurface(radius: 15, tone: currency == .credits ? .gold : .violet) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(currency.name) \(value)")
     }
 
     private func shelf<Content: View>(_ section: Tab, minHeight: CGFloat? = nil,
@@ -196,12 +159,12 @@ struct ShopScreen: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 42)
-            .background { ShopSurface(radius: 17, tone: section.tone) }
+            .background { ClaySurface(radius: 17, tone: section.tone) }
 
             content()
         }
         .padding(7)
-        .background { ShopSurface(radius: 22, tone: .shelf) }
+        .background { ClaySurface(radius: 22, tone: .shelf) }
         .frame(minHeight: minHeight, alignment: .top)
         .background {
             GeometryReader { geometry in
@@ -244,19 +207,19 @@ struct ShopScreen: View {
             : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             product.art.frame(width: 52, height: 52)
-                .background(alignment: .bottom) { ShopArtShadow(width: 29) }
+                .background(alignment: .bottom) { ClayArtShadow(width: 29) }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(product.tileTitle).font(.jua(.subheadline))
                 Text(summary).font(.footnote)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            ShopInfoButton(label: "\(product.title) 정보") { cashDetail = product }
+            InfoButton(label: "\(product.title) 정보") { cashDetail = product }
             cashButton(product)
                 .frame(idealWidth: 98, maxWidth: textSize.isAccessibilitySize ? .infinity : 98)
         }
         .padding(8)
-        .background { ShopSurface(radius: 16, tone: .cushion) }
+        .background { ClaySurface(radius: 16, tone: .cushion) }
     }
 
     private func darkMatter(columns: Int) -> some View {
@@ -277,8 +240,8 @@ struct ShopScreen: View {
     }
 
     private func cashButton(_ product: ShopCashProduct) -> some View {
-        Button { cashDetail = product } label: { ShopCashLabel(amount: product.price) }
-            .buttonStyle(ShopActionStyle(tone: .cashPrice))
+        Button { cashDetail = product } label: { CashPriceLabel(amount: product.price) }
+            .buttonStyle(ClayActionStyle(tone: .cashPrice))
             .accessibilityLabel("\(product.title), 가격 \(product.price.formatted())원")
     }
 
@@ -348,8 +311,8 @@ private struct ShopCashDetail: View {
                 Text(line).font(.subheadline)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button { notice = product.title } label: { ShopCashLabel(amount: product.price) }
-                .buttonStyle(ShopActionStyle(tone: .cashPrice))
+            Button { notice = product.title } label: { CashPriceLabel(amount: product.price) }
+                .buttonStyle(ClayActionStyle(tone: .cashPrice))
                 .accessibilityLabel("\(product.title), 가격 \(product.price.formatted())원")
         }
         .purchaseNotice($notice)
@@ -366,11 +329,11 @@ private struct ShopDetail<Content: View>: View {
             HStack {
                 Text(title).font(.jua(.title3)).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                ShopCloseButton { dismiss() }
+                CloseButton(size: .compact) { dismiss() }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) { content }
-                    .shopCard()
+                    .clayCard()
                     .padding(.bottom, 8)
             }
         }
@@ -434,7 +397,7 @@ private struct ShopProductCard<Details: View, Action: View>: View {
         }
         .padding(6)
         .frame(maxWidth: .infinity)
-        .background { ShopSurface(radius: 16, tone: .cushion) }
+        .background { ClaySurface(radius: 16, tone: .cushion) }
     }
 }
 
@@ -450,122 +413,17 @@ private struct ShopTileFace<Art: View>: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 83)
                 .background(alignment: .bottom) {
-                    ShopArtShadow(width: 48).padding(.bottom, 3)
+                    ClayArtShadow(width: 48).padding(.bottom, 3)
                 }
                 .accessibilityHidden(true)
                 .overlay(alignment: .topTrailing) {
-                    ShopInfoButton(label: informationLabel, action: info)
+                    InfoButton(label: informationLabel, action: info)
                 }
             Text(title)
                 .font(.jua(.subheadline))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-private struct ShopArtShadow: View {
-    let width: CGFloat
-
-    var body: some View {
-        Ellipse().fill(ToyPlanetSurface.ink.opacity(0.17))
-            .frame(width: width, height: 11)
-            .blur(radius: 4)
-            .accessibilityHidden(true)
-    }
-}
-
-private struct ShopInfoButton: View {
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(decorative: "clay-info").resizable().scaledToFit()
-                .frame(width: 20, height: 20)
-                .frame(width: 44, height: 44, alignment: .topTrailing)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(ShopPressStyle())
-        .accessibilityLabel(label)
-    }
-}
-
-private struct ShopSurface: View {
-    enum Tone { case cream, cushion, selected, mint, gold, locked, violet, shelf }
-
-    let radius: CGFloat
-    var tone: Tone = .cream
-    var awningStripe = false
-
-    private var colors: [Color] {
-        switch tone {
-        case .cream: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)]
-        case .cushion: [Color(red: 1, green: 0.99, blue: 0.96), Color(red: 0.97, green: 0.90, blue: 0.85)]
-        case .selected: [Color(red: 1, green: 0.91, blue: 0.95), Color(red: 0.96, green: 0.71, blue: 0.84)]
-        case .mint: [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)]
-        case .gold: [Color(red: 1, green: 0.96, blue: 0.77), Color(red: 1, green: 0.79, blue: 0.39)]
-        case .locked: [Color(red: 0.92, green: 0.87, blue: 0.95), Color(red: 0.85, green: 0.79, blue: 0.91)]
-        case .violet: [Color(red: 0.98, green: 0.91, blue: 1), Color(red: 0.81, green: 0.70, blue: 0.96)]
-        case .shelf: [Color(red: 1, green: 0.92, blue: 0.95), Color(red: 0.96, green: 0.83, blue: 0.93)]
-        }
-    }
-
-    var body: some View {
-        let top = awningStripe ? 0 : radius
-        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: radius,
-                                           bottomTrailingRadius: radius, topTrailingRadius: top)
-        shape
-            .fill(.linearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-            .overlay {
-                shape.fill(.radialGradient(colors: [.white.opacity(0.65), .clear],
-                                            center: .top, startRadius: 1, endRadius: 65))
-            }
-            .overlay {
-                if !awningStripe {
-                    shape.strokeBorder(.linearGradient(colors: [.white.opacity(0.82), .white.opacity(0.12)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                }
-            }
-            .shadow(color: colors[1].opacity(awningStripe ? 0 : 0.86), radius: 1.5, y: 4)
-            .shadow(color: ToyPlanetSurface.ink.opacity(awningStripe ? 0 : tone == .locked ? 0.06 : 0.18),
-                    radius: 3, y: 4)
-            .accessibilityHidden(true)
-    }
-}
-
-private struct ShopPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .brightness(configuration.isPressed ? -0.06 : 0)
-            .offset(y: configuration.isPressed ? 2 : 0)
-    }
-}
-
-private struct ShopCloseButton: View {
-    var label = "닫기"
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 16, weight: .black))
-                .frame(width: 31, height: 31)
-                .background { ShopSurface(radius: 16, tone: .selected) }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(ShopPressStyle())
-        .accessibilityLabel(label)
-    }
-}
-
-private extension View {
-    func shopCard() -> some View {
-        padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(ToyPlanetSurface.ink)
-            .background { ShopSurface(radius: 22) }
     }
 }
 
@@ -621,9 +479,9 @@ private struct ShopEnergyBoxCard: View {
 
     private func priceButton(_ quote: EnergyPurchaseQuote, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            ShopCurrencyAmount(currency: .darkMatter, amount: quote.cost)
+            CurrencyAmount(currency: .darkMatter, amount: quote.cost)
         }
-        .buttonStyle(ShopActionStyle(tone: .currencyPrice))
+        .buttonStyle(ClayActionStyle(tone: .currencyPrice))
         .disabled(!quote.isAvailable)
         .accessibilityLabel("에너지 상자 구매, 다이아 \(quote.cost)개")
         .accessibilityHint(quote.block.map(message(for:)) ?? "")
@@ -659,68 +517,20 @@ private struct ShopEnergyBoxCard: View {
     }
 }
 
-private struct ShopActionStyle: ButtonStyle {
-    enum Tone { case action, currencyPrice, cashPrice }
-    let tone: Tone
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let surface: ShopSurface.Tone = !enabled ? .locked : (tone == .action ? .mint : .gold)
-        configuration.label
-            .font(tone == .action ? .jua(.subheadline) : .system(.subheadline, design: .rounded, weight: .heavy))
-            .foregroundStyle(ToyPlanetSurface.ink)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .background { ShopSurface(radius: 14, tone: surface) }
-            .brightness(configuration.isPressed ? -0.05 : 0)
-            .offset(y: configuration.isPressed ? 2 : 0)
-            .contentShape(Rectangle())
-    }
-}
-
 private struct ShopPriceLabel: View {
     let price: StoragePrice
 
     var body: some View {
-        ShopCurrencyAmount(currency: price.currencyKind, amount: price.amount)
+        CurrencyAmount(currency: price.currencyKind, amount: price.amount)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(price.shopLabel)
-    }
-}
-
-private struct ShopCurrencyAmount: View {
-    let currency: Currency
-    let amount: Int
-
-    var body: some View {
-        HStack(spacing: 4) {
-            CurrencyIcon(currency: currency, size: 21)
-            Text(amount.formatted())
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
-    }
-}
-
-private struct ShopCashLabel: View {
-    let amount: Int
-
-    var body: some View {
-        Text(won(amount))
-            .monospacedDigit()
-            .lineLimit(1)
-            .minimumScaleFactor(0.65)
     }
 }
 
 private struct ShopStatusLabel: View {
     let title: String
     let symbol: ClayIcon.Kind?
-    let fill: ShopSurface.Tone
+    let fill: ClaySurface.Tone
 
     var body: some View {
         Group {
@@ -741,7 +551,7 @@ private struct ShopStatusLabel: View {
         .padding(.horizontal, 3)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 48)
-        .background { ShopSurface(radius: 14, tone: fill) }
+        .background { ClaySurface(radius: 14, tone: fill) }
     }
 }
 
@@ -802,7 +612,7 @@ private struct ShopStorageCard: View {
             } label: {
                 ShopPriceLabel(price: price)
             }
-            .buttonStyle(ShopActionStyle(tone: .currencyPrice))
+            .buttonStyle(ClayActionStyle(tone: .currencyPrice))
             .disabled(!canExpand)
             .accessibilityLabel("한 칸 확장, \(price.shopLabel)\(canExpand ? "" : ", 잔액 부족")")
         } else {
@@ -1072,9 +882,9 @@ struct CosmeticTile: View {
 
 private extension View {
     @ViewBuilder
-    func cosmeticAction(shopStyle: Bool, tone: ShopActionStyle.Tone, legacy: ChunkyButtonStyle.Tone) -> some View {
+    func cosmeticAction(shopStyle: Bool, tone: ClayActionStyle.Tone, legacy: ChunkyButtonStyle.Tone) -> some View {
         if shopStyle {
-            buttonStyle(ShopActionStyle(tone: tone))
+            buttonStyle(ClayActionStyle(tone: tone))
         } else {
             buttonStyle(ChunkyButtonStyle(tone: legacy, height: 26))
         }
@@ -1131,15 +941,11 @@ private struct CosmeticPreview: View {
             HStack {
                 Text(item.name).font(.jua(.title3)).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                ShopCloseButton { dismiss() }
+                CloseButton(size: .compact) { dismiss() }
             }
             HStack(spacing: 8) {
-                CurrencyIcon(currency: .credits, size: 24)
-                Text(store.game.station.credits.formatted())
-                    .accessibilityLabel("금화 \(store.game.station.credits)")
-                CurrencyIcon(currency: .darkMatter, size: 24)
-                Text(store.game.station.darkMatter.formatted())
-                    .accessibilityLabel("다이아 \(store.game.station.darkMatter)")
+                CurrencyAmount(currency: .credits, amount: store.game.station.credits, iconSize: 24)
+                CurrencyAmount(currency: .darkMatter, amount: store.game.station.darkMatter, iconSize: 24)
             }
             .font(.system(.footnote, design: .rounded, weight: .heavy))
             .monospacedDigit()
@@ -1148,7 +954,7 @@ private struct CosmeticPreview: View {
                     if let art = item.art {
                         Image(art).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 300)
                             .padding(8)
-                            .background { ShopSurface(radius: 12, tone: .cushion) }
+                            .background { ClaySurface(radius: 12, tone: .cushion) }
                             .accessibilityLabel("\(item.kind.title) \(item.name) 미리보기")
                     } else {
                         item.icon.frame(width: 150, height: 150)
@@ -1161,7 +967,7 @@ private struct CosmeticPreview: View {
                             ShopStatusLabel(title: "착용 중", symbol: .check, fill: .mint)
                         } else {
                             Button { store.equipCosmetic(item.id) } label: { ShopEquipLabel() }
-                                .buttonStyle(ShopActionStyle(tone: .action))
+                                .buttonStyle(ClayActionStyle(tone: .action))
                         }
                     } else if let price = item.price {
                         let affordable = store.game.station.canBuy(item)
@@ -1170,7 +976,7 @@ private struct CosmeticPreview: View {
                         } label: {
                             ShopPriceLabel(price: price)
                         }
-                        .buttonStyle(ShopActionStyle(tone: .currencyPrice))
+                        .buttonStyle(ClayActionStyle(tone: .currencyPrice))
                         .disabled(!affordable)
                         .accessibilityLabel("사기, \(price.shopLabel)\(affordable ? "" : ", 잔액 부족")")
                     } else {
@@ -1178,7 +984,7 @@ private struct CosmeticPreview: View {
                                         fill: .locked)
                     }
                 }
-                .shopCard()
+                .clayCard()
             }
         }
         .padding(16)
@@ -1288,7 +1094,7 @@ private struct SeasonPassTab: View {
                                 ClayIcon(kind: .check, size: 22)
                             }
                         }
-                        .buttonStyle(ShopActionStyle(tone: .action))
+                        .buttonStyle(ClayActionStyle(tone: .action))
                         .accessibilityLabel("\(tier)단계 \(reward.title) 받기")
                         .accessibilityFocused($focus, equals: .claim(tier))
                     }
@@ -1379,7 +1185,7 @@ private struct SeasonPassTab: View {
         .font(.subheadline.bold())
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { ShopSurface(radius: 12, tone: .cushion) }
+        .background { ClaySurface(radius: 12, tone: .cushion) }
     }
 
     private func progressCard(_ pass: SeasonPass, now: Date) -> some View {
@@ -1410,7 +1216,7 @@ private struct SeasonPassTab: View {
                  : "받지 않은 보상은 지금 받을 수 있어요.")
                 .font(.footnote)
         }
-        .shopCard()
+        .clayCard()
     }
 
     private func rewardCard<Art: View, Action: View>(
@@ -1422,7 +1228,7 @@ private struct SeasonPassTab: View {
                 .font(.subheadline.bold()).monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
-                .background { ShopSurface(radius: 12, tone: .cushion) }
+                .background { ClaySurface(radius: 12, tone: .cushion) }
                 .accessibilityHidden(true)
             VStack(spacing: 8) {
                 ViewThatFits(in: .horizontal) {
@@ -1442,7 +1248,7 @@ private struct SeasonPassTab: View {
                 action()
             }
         }
-        .shopCard()
+        .clayCard()
     }
 
     private func rewardArt<Art: View>(_ art: Art) -> some View {
@@ -1498,7 +1304,7 @@ private struct SeasonDisclosureStyle: DisclosureGroupStyle {
                         .accessibilityHidden(true)
                 }
                 .frame(minHeight: 44, alignment: .leading)
-                .shopCard()
+                .clayCard()
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
