@@ -59,6 +59,7 @@ public struct MergeGame: Codable, Sendable {
     public private(set) var pendingSpecials: [SpecialGenerator] = []
     /** 처음 만들어 본 아이템 (도감) */
     public private(set) var discovered: Set<Item>
+    private var catalogRewardClaims = CatalogRewardClaims()
     /** 이전 저장에는 없다. 처음 불러온 시각을 시즌 1 시작으로 둔다 */
     private var seasonPassState: SeasonPass?
     /** 시즌 패스. 시작 전이면 지금 시작한 것으로 본다 (포인트 0) */
@@ -528,6 +529,29 @@ public struct MergeGame: Codable, Sendable {
 }
 
 extension MergeGame {
+    public func catalogRewards(now: Date) -> CatalogRewards {
+        CatalogRewards(
+            discovered: discovered,
+            claims: catalogRewardClaims,
+            remainingCapacity: Energy.capacity - energy.regenerated(now: now).current
+        )
+    }
+
+    @discardableResult
+    public mutating func claimAllCatalogRewards(now: Date) -> CatalogRewardClaimResult {
+        let rewards = catalogRewards(now: now)
+        guard rewards.pendingTotal > 0 else { return .nothingToClaim }
+        var updatedEnergy = energy
+        guard updatedEnergy.grantExactly(rewards.pendingTotal, now: now) else {
+            return .wouldExceedCapacity
+        }
+        energy = updatedEnergy
+        catalogRewardClaims = rewards.claimsAfterCollecting
+        return .claimed(rewards.pendingTotal)
+    }
+}
+
+extension MergeGame {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         board = try values.decode(Board.self, forKey: .board)
@@ -537,6 +561,8 @@ extension MergeGame {
         storageCapacity = try values.decode(Int.self, forKey: .storageCapacity)
         chapter = try values.decode(Int.self, forKey: .chapter)
         discovered = try values.decode(Set<Item>.self, forKey: .discovered)
+        catalogRewardClaims = try values.decodeIfPresent(CatalogRewardClaims.self, forKey: .catalogRewardClaims)
+            ?? CatalogRewardClaims()
         pendingSpecials = try values.decodeIfPresent([SpecialGenerator].self, forKey: .pendingSpecials) ?? []
         tutorialDropsRemaining = try values.decodeIfPresent(Int.self, forKey: .tutorialDropsRemaining)
         seasonPassState = try values.decodeIfPresent(SeasonPass.self, forKey: .seasonPassState)
