@@ -13,6 +13,7 @@ struct VillageScreen: View {
     @State private var showsPenguinMarket = false
     @State private var notice: BuildNotice?
     @State private var selectedBuildingID: Int?
+    @State private var buildingPulse = 0
     @State private var showsWardrobe = false
     @AccessibilityFocusState private var focusesBuildingCard: Bool
     @Environment(\.dismiss) private var dismiss
@@ -25,12 +26,12 @@ struct VillageScreen: View {
 
     var body: some View {
         GeometryReader { proxy in
-            village(width: proxy.size.width)
+            village(size: proxy.size, safeArea: proxy.safeAreaInsets)
         }
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
     }
 
-    private func village(width: CGFloat) -> some View {
+    private func village(size: CGSize, safeArea: EdgeInsets) -> some View {
         let game = store.game
         let revisitedBuildings = visitingChapter.flatMap { game.revisitBuildings(in: $0) }
         let chapter = revisitedBuildings == nil ? game.chapter : visitingChapter ?? game.chapter
@@ -43,7 +44,7 @@ struct VillageScreen: View {
             if let art = RestorationVillageArt.chapter(chapter) {
                 RestorationLandscape(art: art) { scale in
                     RestorationVillageScene(art: art, buildings: buildings, selectedID: selectedBuildingID,
-                                            selectBuilding: selectBuilding) {
+                                            pulse: buildingPulse, selectBuilding: selectBuilding) {
                         Decorations(items: game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale, art: art)
                         Residents(guests: villageResidents(game: game, chapter: chapter), scale: scale, reduced: reduced)
                         VillageYuriWalker(store: store, chapter: chapter)
@@ -54,7 +55,7 @@ struct VillageScreen: View {
             }
             VStack(spacing: 6) {
                 if !isRevisiting {
-                    StationHUD(store: store, width: width - 2 * Self.horizontalInset, spacing: Self.hudSpacing)
+                    StationHUD(store: store, width: size.width - 2 * Self.horizontalInset, spacing: Self.hudSpacing)
                 } else {
                     Button { visitingChapter = nil } label: {
                         Label("현재 마을로", systemImage: "chevron.left")
@@ -83,15 +84,29 @@ struct VillageScreen: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if let building = buildings.first(where: { $0.id == selectedBuildingID }) {
-                    buildingCard(building, isRevisiting: isRevisiting)
-                        .frame(maxWidth: 460)
-                }
                 navigation
             }
             .padding(.horizontal, Self.horizontalInset)
             .padding(.top, 4)
             .padding(.bottom, 13)
+            if let art = RestorationVillageArt.chapter(chapter),
+               let building = buildings.first(where: { $0.id == selectedBuildingID }),
+               let site = art.sites.first(where: { $0.id == building.id }) {
+                let fullSize = CGSize(width: size.width, height: size.height + safeArea.top + safeArea.bottom)
+                let frame = RestorationLandscape<EmptyView>.paintingFrame(in: fullSize, art: art)
+                    .offsetBy(dx: 0, dy: -safeArea.top)
+                let transform = CGAffineTransform(a: frame.width / 390, b: 0, c: 0, d: frame.height / 320,
+                                                  tx: frame.minX, ty: frame.minY)
+                let bounds = site.outline.boundingRect.applying(transform)
+                let showAbove = site.center.y > 165
+                VillageBubbleLayout(target: bounds, above: showAbove) {
+                    buildingCard(building, isRevisiting: isRevisiting)
+                    VillageBubbleTail(pointsDown: showAbove)
+                        .fill(ToyPlanetSurface.cream)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .foregroundStyle(Self.purple)
         .onChange(of: chapter) { selectedBuildingID = nil }
@@ -178,6 +193,7 @@ struct VillageScreen: View {
     private func selectBuilding(_ id: Int) {
         focusesBuildingCard = false
         selectedBuildingID = id
+        buildingPulse += 1
     }
 
     private func buildingCard(_ building: Building, isRevisiting: Bool) -> some View {
@@ -212,7 +228,7 @@ struct VillageScreen: View {
             }
         }
         .padding(10)
-        .background { ClaySurface(radius: 20, tone: .cushion) }
+        .background { ClaySurface(radius: 18, tone: .cream) }
         .accessibilityElement(children: .contain)
         .task(id: building.id) { focusesBuildingCard = true }
     }
@@ -257,10 +273,60 @@ struct VillageScreen: View {
 
     private func build(_ building: Building) {
         let chapter = store.game.chapter
-        guard store.build(building) else { return }
+        guard notice == nil, store.build(building) else { return }
         let finishes = building.stage + 1 == building.maxStage
         notice = BuildNotice(chapter: chapter, buildingID: building.id, name: building.name,
                              stage: building.stage + 1, maxStage: building.maxStage, unlock: finishes ? VillageSite.unlock(for: building.name) : nil)
+    }
+}
+
+private struct VillageBubbleLayout: Layout {
+    let target: CGRect
+    let above: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+
+        let inset: CGFloat = 14
+        let width = min(238, max(0, bounds.width - 2 * inset))
+        let card = subviews[0]
+        let pointer = subviews[1]
+        let height = card.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
+        let targetX = bounds.minX + target.midX
+        let x = min(max(targetX - width / 2, bounds.minX + inset), bounds.maxX - inset - width)
+        let top = bounds.minY + 98
+        let bottom = max(top + height, bounds.maxY - 82)
+        let gap: CGFloat = 12
+        let targetY = bounds.minY + (above ? target.minY : target.maxY)
+        let y = min(max(above ? targetY - gap - height : targetY + gap, top), bottom - height)
+        let pointerX = min(max(targetX, x + 20), x + width - 20)
+        let pointerY = above ? y + height - 2 : y - gap + 2
+
+        pointer.place(at: CGPoint(x: pointerX, y: pointerY), anchor: .top,
+                      proposal: ProposedViewSize(width: 16, height: gap))
+        card.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                   proposal: ProposedViewSize(width: width, height: height))
+    }
+}
+
+private struct VillageBubbleTail: Shape {
+    let pointsDown: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let base = pointsDown ? rect.minY : rect.maxY
+        let tip = pointsDown ? rect.maxY : rect.minY
+        return Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: base))
+            path.addQuadCurve(to: CGPoint(x: rect.midX, y: tip),
+                              control: CGPoint(x: rect.midX - 1, y: tip))
+            path.addQuadCurve(to: CGPoint(x: rect.maxX, y: base),
+                              control: CGPoint(x: rect.midX + 1, y: tip))
+            path.closeSubpath()
+        }
     }
 }
 

@@ -209,19 +209,25 @@ struct RestorationLandscape<Scene: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let width = min(size.width * 1.035, size.height * art.aspectRatio)
-            let height = width / art.aspectRatio
+            let frame = Self.paintingFrame(in: size, art: art)
             ZStack {
                 sky(in: size)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
-                scene(width / 390)
-                    .frame(width: width, height: height)
-                    .position(x: size.width / 2, y: size.height * 0.47)
+                scene(frame.width / 390)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
             }
             .frame(width: size.width, height: size.height)
             .clipped()
         }
+    }
+
+    static func paintingFrame(in size: CGSize, art: RestorationVillageArt) -> CGRect {
+        let width = min(size.width * 1.035, size.height * art.aspectRatio)
+        let height = width / art.aspectRatio
+        return CGRect(x: (size.width - width) / 2, y: size.height * 0.47 - height / 2,
+                      width: width, height: height)
     }
 
     private func sky(in size: CGSize) -> some View {
@@ -251,8 +257,16 @@ struct RestorationVillageScene<Foreground: View>: View {
     let art: RestorationVillageArt
     let buildings: [Building]
     let selectedID: Int?
+    let pulse: Int
     let selectBuilding: (Int) -> Void
     @ViewBuilder let foreground: () -> Foreground
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private struct Pulse {
+        var width: CGFloat = 1
+        var height: CGFloat = 1
+        var opacity: Double = 0
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -279,6 +293,9 @@ struct RestorationVillageScene<Foreground: View>: View {
                         ], startPoint: .leading, endPoint: .trailing)
                     }
                     .accessibilityHidden(true)
+                if !reduced {
+                    buildingPulse(progress: progress, size: proxy.size)
+                }
                 foreground()
                     .allowsHitTesting(false)
                 ForEach(art.sites, id: \.sceneID) { site in
@@ -288,16 +305,6 @@ struct RestorationVillageScene<Foreground: View>: View {
                         let target = hitPath.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
                         Button { selectBuilding(site.id) } label: {
                             target.fill(.clear)
-                                .overlay(alignment: .top) {
-                                    if selectedID == site.id {
-                                        Image(systemName: "chevron.down.circle.fill")
-                                            .font(.system(size: 17, weight: .bold))
-                                            .foregroundStyle(ToyPlanetSurface.ink, .white)
-                                            .offset(y: -7)
-                                            .accessibilityHidden(true)
-                                            .allowsHitTesting(false)
-                                    }
-                                }
                                 .frame(width: bounds.width, height: bounds.height)
                                 .contentShape(target)
                         }
@@ -312,6 +319,43 @@ struct RestorationVillageScene<Foreground: View>: View {
                 }
             }
         }
+    }
+
+    private func buildingPulse(progress: [RestorationProgress], size: CGSize) -> some View {
+        Color.clear.keyframeAnimator(initialValue: Pulse(), trigger: pulse) { _, pose in
+            if let site = art.sites.first(where: { $0.id == selectedID }), pose.opacity > 0 {
+                let ground = site.outline.boundingRect.maxY
+                RestorationPanel(art: art, progress: progress)
+                    .mask {
+                        Canvas { context, _ in
+                            let transform = CGAffineTransform(scaleX: size.width / 390, y: size.height / 320)
+                            context.fill(site.outline.applying(transform), with: .color(.white))
+                        }
+                        .blur(radius: 5 * size.width / 390)
+                    }
+                    .scaleEffect(x: pose.width, y: pose.height,
+                                 anchor: UnitPoint(x: site.center.x / 390, y: ground / 320))
+                    .opacity(pose.opacity)
+            }
+        } keyframes: { _ in
+            KeyframeTrack(\.width) {
+                CubicKeyframe(1.025, duration: 0.075)
+                CubicKeyframe(0.987, duration: 0.13)
+                CubicKeyframe(1, duration: 0.19)
+            }
+            KeyframeTrack(\.height) {
+                CubicKeyframe(0.974, duration: 0.075)
+                CubicKeyframe(1.045, duration: 0.13)
+                CubicKeyframe(1, duration: 0.19)
+            }
+            KeyframeTrack(\.opacity) {
+                LinearKeyframe(1, duration: 0.045)
+                LinearKeyframe(1, duration: 0.26)
+                LinearKeyframe(0, duration: 0.09)
+            }
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 
     private func status(_ building: Building) -> String {
