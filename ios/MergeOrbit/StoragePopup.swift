@@ -76,36 +76,7 @@ struct StoragePopup: View {
                 }
             }
 
-            if let position = store.selected, case .item(let item) = game.board[position] {
-                Button {
-                    store.store(from: position)
-                } label: {
-                    HStack(spacing: 6) {
-                        ItemArt(name: item.assetName)
-                            .frame(width: 30, height: 30)
-                            .accessibilityHidden(true)
-                        Text("\(item.name) 넣기")
-                            .font(.jua(.subheadline))
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background {
-                        let shape = RoundedRectangle(cornerRadius: 14)
-                        shape.fill(.linearGradient(
-                            colors: isStorageFull ? [ToyPlanetSurface.cream, ToyPlanetSurface.rose]
-                                : [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)],
-                            startPoint: .top, endPoint: .bottom
-                        ))
-                        .overlay { shape.strokeBorder(.white.opacity(0.65)) }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .disabled(isStorageFull)
-                .accessibilityValue(isStorageFull ? "창고가 가득 찼어요" : "")
-                .accessibilityIdentifier("storage.deposit")
-            }
+            depositButton
         }
         .buttonStyle(StoragePressStyle())
         .foregroundStyle(ToyPlanetSurface.ink)
@@ -121,6 +92,44 @@ struct StoragePopup: View {
                 .accessibilityHidden(true)
         }
         .padding(.vertical, 8)
+    }
+
+    private var depositButton: some View {
+        let selected = store.selected
+        let position = selected.flatMap { position -> BoardPosition? in
+            guard case .item = game.board[position] else { return nil }
+            return position
+        }
+        let canDeposit = position != nil && !isStorageFull
+        return Button {
+            if let position {
+                store.store(from: position)
+            }
+        } label: {
+            Text("보관")
+                .font(.jua(.subheadline))
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: 14)
+                    shape.fill(.linearGradient(
+                        colors: canDeposit ? [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)]
+                            : [ToyPlanetSurface.cream, ToyPlanetSurface.rose],
+                        startPoint: .top, endPoint: .bottom
+                    ))
+                    .overlay { shape.strokeBorder(.white.opacity(0.65)) }
+                }
+                .contentShape(Rectangle())
+        }
+        .disabled(!canDeposit)
+        .accessibilityValue(depositStatus(hasSelection: selected != nil, canDeposit: canDeposit))
+        .accessibilityIdentifier("storage.deposit")
+    }
+
+    private func depositStatus(hasSelection: Bool, canDeposit: Bool) -> String {
+        if canDeposit { return "" }
+        if isStorageFull { return "창고가 가득 찼어요" }
+        return hasSelection ? "보관할 수 없는 대상이에요" : "보관할 아이템을 선택하세요"
     }
 
     private var header: some View {
