@@ -19,12 +19,13 @@ struct MergeScreen: View {
             if layout.needsScroll {
                 ScrollView {
                     station(layout)
-                        .frame(maxWidth: .infinity)
+                        .padding(.leading, layout.origin.x)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, StationLayout.edgeInset)
                 }
             } else {
                 station(layout)
-                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                    .position(x: layout.origin.x + layout.width / 2, y: layout.origin.y + layout.height / 2)
             }
         }
         .background {
@@ -239,7 +240,7 @@ private struct StationLayout {
     static let minimumTouch: CGFloat = 44
     static let edgeInset: CGFloat = 2
     private static let minimumGap: CGFloat = 4
-    private static let minimumFooter: CGFloat = 48
+    private static let footerInset: CGFloat = 1
 
     let width: CGFloat
     let cellSide: CGFloat
@@ -249,38 +250,59 @@ private struct StationLayout {
     let footerHeight: CGFloat
     let rowGap: CGFloat
     let needsScroll: Bool
+    let origin: CGPoint
 
-    var compact: Bool { footerHeight < 62 }
+    var compact: Bool { cellSide < 52 }
     var orderHeight: CGFloat { portraitHeight + ticketHeight }
+    var height: CGFloat { Self.minimumTouch + orderHeight + boardHeight + footerHeight + 3 * rowGap }
     var footerGap: CGFloat { compact ? 4 : 6 }
-    var footerActionWidth: CGFloat { max(Self.minimumTouch, min(76, width * 0.17)) }
-    var infoWidth: CGFloat { width - 3 * (footerActionWidth + footerGap) }
+    var footerActionSide: CGFloat { max(Self.minimumTouch, cellSide) }
+    var infoWidth: CGFloat { width - 2 * (footerActionSide + footerGap) }
 
     init(size: CGSize, displayScale: CGFloat) {
         let rim = 2 * BoardGrid.rim
         let maxWidth = min(480, max(0, size.width - 22))
-        let chromeMinimum = Self.minimumTouch * 3 + Self.minimumFooter
+        let chromeMinimum = Self.minimumTouch * 3 + 2 * Self.footerInset
             + 3 * Self.minimumGap + 2 * Self.edgeInset
-        let fitting = BoardGrid.fittingSide(
-            in: CGSize(width: maxWidth - rim, height: size.height - chromeMinimum - rim),
-            displayScale: displayScale
+        let room = size.height - chromeMinimum - rim
+        let scale = max(1, displayScale)
+        func pixels(_ value: CGFloat) -> CGFloat { floor(value * scale) / scale }
+
+        // The footer consumes one more cell side, or 44pt when the cells are smaller.
+        let rows = CGFloat(BoardLayout.rows)
+        let gridGaps = BoardGrid.gap(displayScale: scale) * (rows - 1)
+        let fitting = min(
+            BoardGrid.fittingSide(in: CGSize(width: maxWidth - rim, height: room - Self.minimumTouch),
+                                  displayScale: scale),
+            pixels((room - gridGaps) / (rows + 1))
         )
         // Keep the controls reachable by scrolling when a very short viewport cannot fit them.
         let minimum = BoardGrid.fittingSide(
             in: CGSize(width: min(282, maxWidth) - rim, height: .greatestFiniteMagnitude),
-            displayScale: displayScale
+            displayScale: scale
         )
-        cellSide = max(fitting, minimum)
-        let boardSize = BoardGrid(side: cellSide, displayScale: displayScale).size
+        let side = max(fitting, minimum)
+        cellSide = side
+        let boardSize = BoardGrid(side: side, displayScale: scale).size
         width = boardSize.width + rim
         boardHeight = boardSize.height + rim
-        let spare = size.height - boardHeight - chromeMinimum
-        needsScroll = spare < 0
+        let buttonSide = max(Self.minimumTouch, side)
+        let spare = size.height - boardHeight - chromeMinimum - buttonSide
+        needsScroll = spare < -0.0001
         let extra = max(0, spare)
-        portraitHeight = Self.minimumTouch + min(56, extra * 0.48)
-        ticketHeight = Self.minimumTouch + min(16, extra * 0.14)
-        footerHeight = Self.minimumFooter + min(28, extra * 0.22)
-        rowGap = Self.minimumGap + min(7, extra * 0.16 / 3)
+
+        let portrait = Self.minimumTouch + pixels(min(62, extra * 0.48))
+        let ticket = Self.minimumTouch + pixels(min(18, extra * 0.14))
+        let footer = buttonSide + 2 * Self.footerInset + pixels(min(10, extra * 0.10))
+        let gap = Self.minimumGap + pixels(min(13, extra * 0.28 / 3))
+        portraitHeight = portrait
+        ticketHeight = ticket
+        footerHeight = footer
+        rowGap = gap
+
+        let height = Self.minimumTouch + portrait + ticket + boardHeight + footer + 3 * gap
+        origin = CGPoint(x: pixels(max(0, (size.width - width) / 2)),
+                         y: pixels(max(0, (size.height - height) / 2)))
     }
 }
 
@@ -494,11 +516,23 @@ private struct BottomBar: View {
     private struct RecipeItem: Identifiable { let item: Item; var id: Item { item } }
 
     var body: some View {
+        let side = layout.footerActionSide
         HStack(spacing: layout.footerGap) {
-            info.frame(width: layout.infoWidth, height: layout.footerHeight)
-            storage.frame(width: layout.footerActionWidth, height: layout.footerHeight)
-            tidy.frame(width: layout.footerActionWidth, height: layout.footerHeight)
-            village.frame(width: layout.footerActionWidth, height: layout.footerHeight)
+            storage.frame(width: side, height: side)
+            HStack(spacing: 0) {
+                info.frame(maxWidth: .infinity, maxHeight: .infinity)
+                tidy.frame(width: side, height: side)
+                    .padding(.trailing, layout.compact ? 3 : 5)
+            }
+            .frame(width: layout.infoWidth, height: layout.footerHeight)
+            .background {
+                InfoCardFace()
+                    .fill(.linearGradient(colors: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)],
+                                          startPoint: .top, endPoint: .bottom))
+                    .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 3, y: 3)
+                    .allowsHitTesting(false)
+            }
+            village.frame(width: side, height: side)
         }
         .buttonStyle(.plain)
         .fullScreenCover(item: $recipeItem) { request in
@@ -688,13 +722,6 @@ private struct InfoBar: View {
         .accessibilityHint(offer != nil ? "대기 건너뛰기" : opensEnergy ? "에너지 충전 열기" : "정보 열기")
         .foregroundStyle(ToyPlanetSurface.ink)
         .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
-        .background {
-            InfoCardFace()
-                .fill(.linearGradient(colors: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)],
-                                      startPoint: .top, endPoint: .bottom))
-                .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 3, y: 3)
-                .allowsHitTesting(false)
-        }
         .contentShape(Rectangle())
     }
 
