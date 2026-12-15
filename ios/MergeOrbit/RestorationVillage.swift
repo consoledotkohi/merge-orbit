@@ -400,6 +400,7 @@ struct RestorationLandscape<Scene: View>: View {
                 Group {
                     if art.isPortrait {
                         PortraitSky(asset: art.assetName(complete), artFrame: frame)
+                        portraitAtmosphere(in: size, artFrame: frame)
                     } else {
                         sky(in: size)
                     }
@@ -428,6 +429,71 @@ struct RestorationLandscape<Scene: View>: View {
         let height = width / art.aspectRatio
         return CGRect(x: (size.width - width) / 2, y: size.height * 0.47 - height / 2,
                       width: width, height: height)
+    }
+
+    private func portraitAtmosphere(in size: CGSize, artFrame: CGRect) -> some View {
+        let upperHeight = artFrame.minY
+        let lowerHeight = max(0, size.height - artFrame.maxY)
+        return VStack(spacing: 0) {
+            ZStack {
+                LinearGradient(colors: [
+                    Color(red: 0.39, green: 0.37, blue: 0.78).opacity(0.64),
+                    Color(red: 0.52, green: 0.49, blue: 0.86).opacity(0.29)
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [
+                    Color(red: 0.66, green: 0.83, blue: 1).opacity(0.50), .clear
+                ], center: .topTrailing, startRadius: 4, endRadius: size.width * 0.7)
+                skyPainting(in: size, magnification: 1)
+                    .frame(height: upperHeight, alignment: .top)
+                    .clipped()
+                    .blur(radius: 1.6)
+                    .opacity(0.66)
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .clear, location: 0.24),
+                            .init(color: .clear, location: 0.76),
+                            .init(color: .black, location: 1)
+                        ], startPoint: .leading, endPoint: .trailing)
+                    }
+                Image(systemName: "sparkle")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.73))
+                    .position(x: size.width * 0.91, y: upperHeight * 0.34)
+            }
+            .frame(height: upperHeight)
+            .clipped()
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.24),
+                    .init(color: .clear, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            }
+
+            Color.clear.frame(height: artFrame.height)
+
+            ZStack {
+                LinearGradient(colors: [
+                    Color(red: 1, green: 0.81, blue: 0.74).opacity(0.24),
+                    Color(red: 1, green: 0.87, blue: 0.67).opacity(0.74)
+                ], startPoint: .top, endPoint: .bottom)
+                skyPainting(in: size, magnification: 1.65)
+                    .frame(height: lowerHeight, alignment: .bottom)
+                    .clipped()
+                    .opacity(0.43)
+            }
+            .frame(height: lowerHeight)
+            .clipped()
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.85)
+                ], startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func sky(in size: CGSize) -> some View {
@@ -464,11 +530,14 @@ private struct PortraitSky: View {
         Group {
             if let palette {
                 Canvas { context, size in
-                    let left = CGRect(x: 0, y: 0, width: artFrame.minX, height: size.height)
-                    let right = CGRect(x: artFrame.maxX, y: 0, width: max(0, size.width - artFrame.maxX), height: size.height)
-                    let top = CGRect(x: artFrame.minX, y: 0, width: artFrame.width, height: artFrame.minY)
-                    let bottom = CGRect(x: artFrame.minX, y: artFrame.maxY, width: artFrame.width,
-                                        height: max(0, size.height - artFrame.maxY))
+                    // Overlap the painting slightly so fractional-point bounds cannot leave a hairline.
+                    let bleed: CGFloat = 1
+                    let left = CGRect(x: 0, y: 0, width: artFrame.minX + bleed, height: size.height)
+                    let right = CGRect(x: artFrame.maxX - bleed, y: 0,
+                                       width: max(0, size.width - artFrame.maxX) + bleed, height: size.height)
+                    let top = CGRect(x: artFrame.minX, y: 0, width: artFrame.width, height: artFrame.minY + bleed)
+                    let bottom = CGRect(x: artFrame.minX, y: artFrame.maxY - bleed, width: artFrame.width,
+                                        height: max(0, size.height - artFrame.maxY) + bleed)
                     vertical(palette.left, in: left, context: context)
                     vertical(palette.right, in: right, context: context)
                     horizontal(palette.top, in: top, context: context)
