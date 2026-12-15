@@ -158,6 +158,19 @@ public struct StationProgress: Codable, Equatable, Sendable {
     /** 이전 저장에는 없다 (모든 종족 0) */
     private var guestAffinity: Affinity?
     public var affinity: Affinity { guestAffinity ?? Affinity() }
+    private var profilePortraitID: String?
+    public var profilePortrait: ProfilePortrait {
+        guard let profilePortraitID, let portrait = ProfilePortrait(id: profilePortraitID),
+              portrait.lockedProgress(in: affinity) == nil else { return .yuri }
+        return portrait
+    }
+
+    mutating func selectProfilePortrait(_ portrait: ProfilePortrait) -> Bool {
+        guard portrait.lockedProgress(in: affinity) == nil, portrait != profilePortrait else { return false }
+        profilePortraitID = portrait == .yuri ? nil : portrait.id
+        return true
+    }
+
     /** 손님 라운지를 다 고치면 호감도가 쌓이기 시작한다 */
     public var affinityUnlocked: Bool { projects.completed(Building.lounge) }
     /** 나무 위 숙소를 다 고치면 하트 5개 종족이 입주한다 */
@@ -262,6 +275,9 @@ public struct StationProgress: Codable, Equatable, Sendable {
         construction = try values.decodeIfPresent(Construction.self, forKey: .construction)
         wardrobeState = try values.decodeIfPresent(Wardrobe.self, forKey: .wardrobeState)
         guestAffinity = try values.decodeIfPresent(Affinity.self, forKey: .guestAffinity)
+        profilePortraitID = try? values.decodeIfPresent(String.self, forKey: .profilePortraitID)
+        // Discard invalid selections on load so a later unlock never changes the face.
+        if profilePortrait == .yuri { profilePortraitID = nil }
         displaySlots = try values.decodeIfPresent([Int].self, forKey: .displaySlots)
         batch = try values.decodeIfPresent(Batch.self, forKey: .batch)
         lastCompletedOrderBatch = try values.decodeIfPresent(OrderBatchCompletion.self, forKey: .lastCompletedOrderBatch)

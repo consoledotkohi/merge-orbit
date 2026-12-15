@@ -41,6 +41,50 @@ public enum GuestSpecies: String, CaseIterable, Codable, Sendable {
     public var stories: [String] { GuestStories.lines[self] ?? [] }
 }
 
+/// A profile portrait is independent of the characters' equipped cosmetics.
+public enum ProfilePortrait: Hashable, Sendable {
+    case yuri, bibo, guest(GuestSpecies)
+
+    public static let all: [Self] = [.yuri, .bibo] + GuestSpecies.allCases.map(Self.guest)
+
+    public var id: String {
+        switch self {
+        case .yuri: "yuri"
+        case .bibo: "bibo"
+        case .guest(let species): species.rawValue
+        }
+    }
+
+    init?(id: String) {
+        switch id {
+        case "yuri": self = .yuri
+        case "bibo": self = .bibo
+        default:
+            guard let species = GuestSpecies(rawValue: id) else { return nil }
+            self = .guest(species)
+        }
+    }
+
+    public var name: String {
+        switch self {
+        case .yuri: "유리"
+        case .bibo: "비보"
+        case .guest(let species): species.name
+        }
+    }
+
+    /// A lock exists only until the corresponding guest earns their first heart.
+    public func lockedProgress(in affinity: Affinity) -> (current: Int, needed: Int)? {
+        switch self {
+        case .yuri, .bibo, .guest(.tinkerbot), .guest(.porong):
+            return nil
+        case .guest(let species):
+            guard affinity.hearts(species) == 0, let progress = affinity.progress(species) else { return nil }
+            return (max(0, progress.current), progress.needed)
+        }
+    }
+}
+
 /** 손님 호감도: 그 종족 주문 하나를 납품할 때마다 +1. 누적 값으로 하트 단계를 정한다 */
 public struct Affinity: Codable, Equatable, Sendable {
     /** 하트가 하나씩 차는 누적 납품 수 (기획 확정) */

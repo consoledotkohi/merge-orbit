@@ -448,6 +448,10 @@ public struct MergeGame: Codable, Sendable {
         station.equipCosmetic(id)
     }
 
+    public mutating func selectProfilePortrait(_ portrait: ProfilePortrait) -> Bool {
+        station.selectProfilePortrait(portrait)
+    }
+
     // MARK: 보관함
 
     public static let maximumStorageCapacity = 20

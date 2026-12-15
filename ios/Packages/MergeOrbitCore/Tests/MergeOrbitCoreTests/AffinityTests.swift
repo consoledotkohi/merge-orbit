@@ -79,6 +79,53 @@ struct AffinityTests {
         #expect(delivery.affinity?.heartsAfter == 1)
     }
 
+    @Test func profilePortraitUnlocksAtFirstHeartWithoutAddingAffinityState() throws {
+        let fresh = try game(lounge: false)
+        #expect(fresh.station.profilePortrait == .yuri)
+        #expect(ProfilePortrait.all.count == 16)
+        #expect(Set(ProfilePortrait.all.map(\.id)).count == 16)
+        #expect(ProfilePortrait.all.filter { $0.lockedProgress(in: fresh.station.affinity) == nil }
+                == [.yuri, .bibo, .guest(.tinkerbot), .guest(.porong)])
+
+        let seeded = try game(lounge: true, points: ["fros": 2])
+        var play = try edited(seeded) { _, station in
+            guard var orders = station["orders"] as? [[String: Any]] else { return }
+            for index in orders.indices { orders[index]["visitor"] = "fros" }
+            station["orders"] = orders
+        }
+        let portrait = ProfilePortrait.guest(.fros)
+        #expect(portrait.lockedProgress(in: play.station.affinity)! == (2, 3))
+        let lockedSelection = play.selectProfilePortrait(portrait)
+        #expect(!lockedSelection)
+        let delivery = try deliverFirst(&play)
+        #expect(delivery.affinity?.species == .fros)
+        #expect(play.station.affinity.points(.fros) == 3)
+        #expect(portrait.lockedProgress(in: play.station.affinity) == nil)
+        let unlockedSelection = play.selectProfilePortrait(portrait)
+        #expect(unlockedSelection)
+        let repeatSelection = play.selectProfilePortrait(portrait)
+        #expect(!repeatSelection)
+        let restarted = try edited(play) { _, _ in }
+        #expect(restarted.station.profilePortrait == portrait)
+        #expect(restarted.station.affinity == play.station.affinity)
+        #expect(ProfilePortrait.guest(.pengla).lockedProgress(in: restarted.station.affinity)! == (0, 3))
+    }
+
+    @Test func profilePortraitMigratesLegacyAndInvalidSelections() throws {
+        let legacy = try game(lounge: false, points: ["fros": 3])
+        #expect(legacy.station.profilePortrait == .yuri)
+        #expect(ProfilePortrait.guest(.fros).lockedProgress(in: legacy.station.affinity) == nil)
+        for invalidID in ["pengla" as Any, "unknown", 17] {
+            var restored = try edited(legacy) { _, station in station["profilePortraitID"] = invalidID }
+            #expect(restored.station.profilePortrait == .yuri)
+            let choseBibo = restored.selectProfilePortrait(.bibo)
+            #expect(choseBibo)
+            let choseYuri = restored.selectProfilePortrait(.yuri)
+            #expect(choseYuri)
+            #expect(try edited(restored) { _, _ in }.station.profilePortrait == .yuri)
+        }
+    }
+
     @Test func fifthHeartMovesInOnlyWithTreehouse() throws {
         let full = ["tinkerbot": 39, "porong": 39]
         var waiting = try game(lounge: true, points: full)
