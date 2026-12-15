@@ -201,11 +201,11 @@ struct BuildCompleteOverlay: View {
                         .background(mint, in: RoundedRectangle(cornerRadius: 18))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ClayPressStyle(depth: 0))
             }
             .padding(20)
             .frame(maxWidth: 330)
-            .background(cream, in: RoundedRectangle(cornerRadius: 24))
+            .background { ClaySurface(radius: 24) }
             .foregroundStyle(purple)
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
@@ -357,7 +357,7 @@ struct CutscenePlayer: View {
         }
         .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 16)
         .frame(maxWidth: .infinity, minHeight: 170, alignment: .topLeading)
-        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 20))
+        .background { ClaySurface(radius: 20) }
         .padding(.horizontal, 8).padding(.bottom, 6)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(line.speaker.title): \(line.text)")
@@ -402,7 +402,7 @@ struct CutscenePlayer: View {
             .padding(.vertical, 4)
             .background(ToyPlanetSurface.cream)
         }
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 20))
+        .background { ClaySurface(radius: 20) }
         .clipShape(RoundedRectangle(cornerRadius: 20))
     }
 
@@ -580,7 +580,7 @@ struct WarpMap: View {
                 planet(number, name: name)
                     .contentShape(RoundedRectangle(cornerRadius: 22))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ClayPressStyle(depth: 0))
             .accessibilityLabel("\(name), 방문하기")
         } else {
             planet(number, name: name)
@@ -594,7 +594,6 @@ struct WarpMap: View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: 12))
-        let frame = RoundedRectangle(cornerRadius: 22)
 
         return layout {
             if let art = RestorationVillageArt.chapter(number) {
@@ -628,15 +627,7 @@ struct WarpMap: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background {
-            frame.fill(ToyPlanetSurface.edge)
-                .offset(y: 3)
-                .overlay {
-                    frame.fill(ToyPlanetSurface.cream)
-                        .overlay(frame.strokeBorder(current ? ToyPlanetPanels.mint : .white, lineWidth: 2))
-                }
-                .shadow(color: ToyPlanetSurface.ink.opacity(0.14), radius: 5, y: 3)
-        }
+        .background { ClaySurface(radius: 22, tone: current ? .mint : cleared ? .cream : .locked) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name), \(status)")
     }

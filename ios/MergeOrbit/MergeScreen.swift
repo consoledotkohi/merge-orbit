@@ -67,7 +67,10 @@ struct MergeScreen: View {
 
     private func station(_ layout: StationLayout) -> some View {
         VStack(spacing: 0) {
-            TopBar(page: $page, store: store, width: layout.width, spacing: layout.controlGap)
+            StationHUD(store: store, width: layout.width, spacing: layout.controlGap,
+                       onProfile: { page = .profile },
+                       onEnergy: { store.isEnergyPanelOpen.toggle() },
+                       onMatter: { page = .matter })
                 .frame(width: layout.width, height: StationLayout.minimumTouch)
             HStack(alignment: .top, spacing: layout.controlGap) {
                 orderNavigation(layout)
@@ -391,165 +394,6 @@ struct StorageFrameKey: PreferenceKey {
 
 // MARK: - 위 줄 (M1~M5)
 
-private struct TopBar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Binding var page: StationPage?
-    let store: GameStore
-    let width: CGFloat
-    let spacing: CGFloat
-
-    private var narrow: Bool { width < 390 }
-    private var hasMultiplier: Bool { store.game.availableMultipliers.count > 1 }
-    private var availableWidth: CGFloat { width - 3 * spacing }
-    private var energyGroupWidth: CGFloat {
-        max(availableWidth / 4, hasMultiplier ? 2 * StationLayout.minimumTouch : StationLayout.minimumTouch)
-    }
-    private var chipWidth: CGFloat { (availableWidth - energyGroupWidth) / 3 }
-
-    var body: some View {
-        HStack(spacing: spacing) {
-            Button { page = .profile } label: {
-                Chip(narrow: narrow, icon: "toy-planet-hud-star", value: store.game.station.level)
-                    .overlay(alignment: .bottom) {
-                        ProgressView(value: Double(store.game.station.experience),
-                                     total: Double(store.game.station.experiencePerLevel))
-                            .tint(Theme.selection).padding(.horizontal, 12)
-                            .padding(.bottom, 4)
-                            .allowsHitTesting(false)
-                    }
-            }
-            .frame(width: chipWidth)
-            .accessibilityLabel("레벨 \(store.game.station.level)")
-
-            // M2 에너지 칸 + M2a 배수 토글
-            HStack(spacing: 0) {
-                Button { store.isEnergyPanelOpen.toggle() } label: {
-                    Chip(
-                        narrow: narrow,
-                        icon: "toy-planet-hud-bolt",
-                        value: store.game.energy.current,
-                        dimmed: store.game.energy.current == 0,
-                        next: store.game.energy.timeUntilNext(now: store.now),
-                        iconSize: hasMultiplier && energyGroupWidth < 110 ? 16 : 28,
-                        showsFace: false
-                    )
-                    .pulse(reduced ? 0 : store.energyBumpToken)
-                }
-                .frame(width: energyGroupWidth - (hasMultiplier ? StationLayout.minimumTouch : 0))
-                .accessibilityLabel("에너지 \(store.game.energy.current), 최대 \(Energy.capacity)")
-                .accessibilityHint("에너지 충전 열기")
-                if hasMultiplier {
-                    Button { store.cycleMultiplier() } label: {
-                        Text("x\(store.game.multiplier.rawValue)")
-                            .font(.system(size: 13, weight: .heavy, design: .rounded))
-                            .foregroundStyle(ToyPlanetSurface.ink)
-                            .frame(width: StationLayout.minimumTouch, height: Chip.faceHeight)
-                            .frame(height: StationLayout.minimumTouch)
-                            .overlay(alignment: .leading) {
-                                Rectangle()
-                                    .fill(ToyPlanetSurface.edge.opacity(0.45))
-                                    .frame(width: 1, height: 16)
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("생산 배수")
-                    .accessibilityValue("\(store.game.multiplier.rawValue)배")
-                }
-            }
-            .background {
-                Capsule()
-                    .fill(ToyPlanetSurface.cream)
-                    .frame(height: Chip.faceHeight)
-            }
-
-            Chip(narrow: narrow, icon: "toy-planet-hud-coin", value: store.game.station.credits)
-                .accessibilityElement(children: .ignore)
-                .frame(width: chipWidth)
-                .accessibilityLabel("금화 \(store.game.station.credits)")
-            Button { page = .matter } label: {
-                Chip(narrow: narrow, icon: "toy-planet-hud-darkmatter", value: store.game.station.darkMatter)
-            }
-            .frame(width: chipWidth)
-            .accessibilityLabel("다이아 \(store.game.station.darkMatter)")
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct Chip: View {
-    static let faceHeight: CGFloat = 36
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    let narrow: Bool
-    let icon: String
-    let value: Int
-    var dimmed = false
-    var next: TimeInterval?
-    var iconSize: CGFloat = 28
-    var showsFace = true
-
-    private static let numberSize: CGFloat = 15
-    private static let minimumNumberScale: CGFloat = 0.7
-
-    private var displayValue: String {
-        if value >= 10_000_000_000_000_000 { return "\(value / 10_000_000_000_000_000)경" }
-        if value >= 1_000_000_000_000 { return "\(value / 1_000_000_000_000)조" }
-        if value >= 100_000_000 { return "\(value / 100_000_000)억" }
-        if value >= 10_000 { return "\(value / 10_000)만" }
-        return String(value)
-    }
-
-    // Keep full values in the controls' accessibility labels. The short fallback
-    // keeps a leading digit and its magnitude when even the compact value is too wide.
-    private var shortestValue: String {
-        let digits = String(value.magnitude)
-        let sign = value < 0 ? "-" : ""
-        return "\(sign)\(digits.prefix(1))e\(digits.count - 1)"
-    }
-
-    private func number(_ value: String, size: CGFloat) -> some View {
-        Text(value)
-            .font(.system(size: size, weight: .heavy, design: .rounded))
-            .monospacedDigit()
-            .lineLimit(1)
-            .fixedSize()
-    }
-
-    var body: some View {
-        HStack(spacing: narrow ? 1 : 3) {
-            Image(icon).resizable()
-                .frame(width: iconSize, height: iconSize)
-                .opacity(dimmed ? 0.4 : 1)
-                .accessibilityHidden(true)
-            VStack(spacing: 0) {
-                ViewThatFits(in: .horizontal) {
-                    number(displayValue, size: Self.numberSize)
-                    number(displayValue, size: Self.numberSize * Self.minimumNumberScale)
-                    number(shortestValue, size: Self.numberSize * Self.minimumNumberScale)
-                }
-                .foregroundStyle(ToyPlanetSurface.ink)
-                .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
-                .animation(reduced ? nil : .smooth(duration: 0.26), value: value)
-                if let next {
-                    Text(energyTime(next))
-                        .font(.system(size: 10, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(ToyPlanetSurface.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-            }
-        }
-        .padding(.leading, narrow ? 0 : 1)
-        .padding(.trailing, narrow ? 1 : 4)
-        .frame(minWidth: 44, maxWidth: .infinity, alignment: .leading)
-        .frame(height: Self.faceHeight)
-        .background(ToyPlanetSurface.cream.opacity(showsFace ? 1 : 0), in: Capsule())
-        .frame(height: 44)
-        .contentShape(Rectangle())
-    }
-}
-
 // MARK: - 아래 줄 (M8~M10)
 
 private struct BottomBar: View {
@@ -579,7 +423,7 @@ private struct BottomBar: View {
                     .allowsHitTesting(false)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ClayPressStyle(depth: 0))
         .fullScreenCover(item: $recipeItem) { request in
             OrderRecipePopup(root: request.item, generatorChains: store.game.board.generatorChains,
                              close: { recipeItem = nil })
@@ -839,14 +683,7 @@ private struct InfoCardFace: Shape {
 
 // MARK: - O1 에너지 패널
 
-private func energyTime(_ interval: TimeInterval) -> String {
-    let seconds = Int(interval.rounded(.up))
-    let hours = seconds / 3600
-    let minutes = seconds / 60 % 60
-    return hours > 0
-        ? String(format: "%d:%02d:%02d", hours, minutes, seconds % 60)
-        : String(format: "%02d:%02d", minutes, seconds % 60)
-}
+
 
 private struct EnergyPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -884,9 +721,7 @@ private struct EnergyPanel: View {
         .padding(.top, 6)
         .padding(.bottom, 14)
         .frame(maxWidth: 368)
-        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 26))
-        .overlay(RoundedRectangle(cornerRadius: 26)
-            .strokeBorder(rewarded ? ToyPlanetPanels.yellow : ToyPlanetSurface.edge, lineWidth: 2))
+        .background { ClaySurface(radius: 26, tone: rewarded ? .gold : .cream) }
         .shadow(color: ToyPlanetSurface.ink.opacity(0.28), radius: 12, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -956,7 +791,7 @@ private struct EnergyPanel: View {
         HStack {
             Text(title)
             Spacer()
-            Text(energyTime(interval)).monospacedDigit().bold().fixedSize()
+            Text(stationEnergyTime(interval)).monospacedDigit().bold().fixedSize()
         }
         .accessibilityElement(children: .combine)
     }
@@ -1006,19 +841,12 @@ private struct EnergyPanel: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .foregroundStyle(ToyPlanetSurface.ink)
-            .background(enabled || waiting ? ToyPlanetPanels.mint : ToyPlanetPanels.lavender,
-                        in: RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(ToyPlanetSurface.edge))
+            .background { ClaySurface(radius: 15, tone: enabled || waiting ? .mint : .locked) }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(RefillButtonStyle())
+        .buttonStyle(ClayPressStyle())
         .disabled(!enabled && !waiting)
         .accessibilityLabel("\(title), 에너지 +\(status.amount), \(subtitle)")
-    }
-
-    private struct RefillButtonStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(configuration.isPressed ? 0.72 : 1)
-        }
     }
 
     private func submit(_ status: EnergyRefillStatus) {
@@ -1096,8 +924,7 @@ private struct DiscoveryBanner: View {
         .padding(.vertical, 8)
         .frame(maxWidth: 320)
         .foregroundStyle(ToyPlanetSurface.ink)
-        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(ToyPlanetSurface.edge))
+        .background { ClaySurface(radius: 18) }
         .shadow(color: ToyPlanetSurface.ink.opacity(0.23), radius: 8, y: 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("도감에 추가, \(item.name), 레벨 \(item.level)")
@@ -1129,7 +956,7 @@ private struct StationHeader: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ClayPressStyle(depth: 0))
                 .accessibilityLabel("비보: \(hint)")
                 .accessibilityHint("탭하여 닫기")
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -1145,8 +972,7 @@ private struct StationHeader: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 56)
-        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(ToyPlanetSurface.edge))
+        .background { ClaySurface(radius: 18) }
         .foregroundStyle(ToyPlanetSurface.ink)
     }
 }
@@ -1178,7 +1004,7 @@ struct StorageExpansion: View {
                 }
                 .font(.caption.bold()).frame(height: 44)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ClayActionStyle(tone: .currencyPrice))
             .disabled(!store.game.canExpandStorage)
             .alert(
                 "창고 확장", isPresented: $confirmsDarkMatterExpansion, presenting: pendingDarkMatterCapacity

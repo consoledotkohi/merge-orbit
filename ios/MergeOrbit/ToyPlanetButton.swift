@@ -33,11 +33,11 @@ struct ToyPlanetButton: View {
             }
         }
 
-        fileprivate var face: Color {
+        fileprivate var tone: ClaySurface.Tone {
             switch self {
-            case .storage: Color(red: 0.58, green: 0.91, blue: 0.67)
-            case .tidy: Color(red: 1, green: 0.84, blue: 0.39)
-            case .village, .shop: Color(red: 0.99, green: 0.63, blue: 0.78)
+            case .storage: .mint
+            case .tidy: .gold
+            case .village, .shop: .selected
             }
         }
     }
@@ -95,27 +95,12 @@ struct ToyPlanetButton: View {
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .background {
                 let shape = RoundedRectangle(cornerRadius: compact ? 19 : 22).inset(by: faceInset)
-                shape.fill(kind.face)
-                    .overlay {
-                        shape.fill(.linearGradient(colors: [.white.opacity(0.46), .clear],
-                                                   startPoint: .top, endPoint: .bottom))
-                    }
-                    .overlay {
-                        shape.strokeBorder(
-                            .linearGradient(colors: [.white.opacity(0.72), .clear,
-                                                     ToyPlanetSurface.ink.opacity(0.19)],
-                                            startPoint: .topLeading, endPoint: .bottomTrailing),
-                            lineWidth: 5
-                        )
-                        .blur(radius: 3)
-                        .clipShape(shape)
-                    }
+                ClaySurface(radius: compact ? 19 : 22, tone: kind.tone, inset: faceInset)
                     .overlay {
                         if highlighted {
                             shape.strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
                         }
                     }
-                    .shadow(color: ToyPlanetSurface.ink.opacity(0.16), radius: 3, y: 3)
             }
             .overlay(alignment: .topTrailing) {
                 if let badge {
@@ -134,16 +119,11 @@ struct ToyPlanetButton: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(ClayPressStyle(depth: 0, shade: 0.08))
         .accessibilityLabel(kind.title)
         .accessibilityValue(badge ?? "")
     }
 
-    private struct PressStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.brightness(configuration.isPressed ? -0.08 : 0)
-        }
-    }
 }
 
 enum ToyPlanetSurface {

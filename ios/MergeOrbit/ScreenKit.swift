@@ -85,26 +85,6 @@ struct ClaySky: View {
     }
 }
 
-/** 위 줄과 같은 모양의 보유량 칸 */
-struct BalanceChip: View {
-    let currency: Currency
-    let value: Int
-
-    var body: some View {
-        HStack(spacing: 4) {
-            CurrencyIcon(currency: currency, size: 28)
-            Text(value.formatted())
-                .font(.system(size: 15, weight: .heavy, design: .rounded)).monospacedDigit()
-                .foregroundStyle(ToyPlanetSurface.ink).lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .padding(.leading, 2).padding(.trailing, 10)
-        .frame(height: 34)
-        .background(ToyPlanetSurface.cream, in: Capsule())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(currency.name) \(value)")
-    }
-}
-
 enum ToyPlanetPanels {
     static let lavender = Color(red: 241.0 / 255, green: 232.0 / 255, blue: 251.0 / 255)
     static let pink = Color(red: 1, green: 0.66, blue: 0.81)
@@ -114,26 +94,6 @@ enum ToyPlanetPanels {
         colors: [Color(red: 0.68, green: 0.53, blue: 0.93), Color(red: 0.98, green: 0.72, blue: 0.88)],
         startPoint: .top, endPoint: .bottom
     )
-}
-
-/** 왼쪽 위의 큰 닫기 버튼 */
-struct CloseButton: View {
-    var label = "닫기"
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: 18, weight: .black))
-                .foregroundStyle(ToyPlanetSurface.ink)
-                .frame(width: 44, height: 44)
-                .background(ToyPlanetPanels.lavender, in: Circle())
-                .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
 }
 
 /** 분홍 캡슐이 선택을 표시하는 탭 줄 */
@@ -180,11 +140,12 @@ struct TabPills<Tab: Hashable>: View {
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, minHeight: 52,
                            maxHeight: singleLine ? nil : .infinity)
-                    .background(selected ? ToyPlanetPanels.pink : .clear,
-                                in: RoundedRectangle(cornerRadius: 16))
+                    .background {
+                        if selected { ClaySurface(radius: 16, tone: .selected) }
+                    }
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ClayPressStyle(depth: 0))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
@@ -232,8 +193,7 @@ struct LightCard: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(Palette.ink)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: radius))
-            .background(edge, in: RoundedRectangle(cornerRadius: radius).offset(y: 3))
+            .background { ClaySurface(radius: radius, tone: .cream, shadowTint: edge) }
     }
 }
 
@@ -243,37 +203,7 @@ extension View {
     }
 }
 
-/** 공통 액션 버튼 */
-struct ChunkyButtonStyle: ButtonStyle {
-    enum Tone { case green, gold, sky, grey }
-    var tone: Tone = .green
-    var height: CGFloat = 44
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let fill: Color = if enabled {
-            switch tone {
-            case .green: ToyPlanetPanels.mint
-            case .gold: ToyPlanetPanels.yellow
-            case .sky, .grey: ToyPlanetPanels.lavender
-            }
-        } else {
-            ToyPlanetPanels.lavender
-        }
-        configuration.label
-            .font(.system(.subheadline, design: .rounded, weight: .heavy))
-            .foregroundStyle(ToyPlanetSurface.ink)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(minWidth: 44, maxWidth: .infinity, minHeight: max(44, height))
-            .background(fill, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(ToyPlanetSurface.edge))
-            .brightness(configuration.isPressed ? -0.06 : 0)
-            .contentShape(Rectangle())
-    }
-}
+typealias ChunkyButtonStyle = ClayActionStyle
 
 struct OverlayActionLabel: View {
     let title: LocalizedStringKey
@@ -347,8 +277,7 @@ struct OverlayCard<Content: View, Actions: View>: View {
             .foregroundStyle(ToyPlanetSurface.ink)
             .padding(16)
             .frame(maxWidth: 340)
-            .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(ToyPlanetSurface.edge))
+            .background { ClaySurface(radius: 24) }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             .accessibilityElement(children: .contain)

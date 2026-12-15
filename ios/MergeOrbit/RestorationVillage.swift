@@ -242,7 +242,7 @@ struct RestorationVillageScene<Foreground: View>: View {
                                     .frame(width: bounds.width, height: bounds.height)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ClayPressStyle(depth: 0))
                             .accessibilityLabel("\(building.name), \(building.stage) / \(building.maxStage)단계")
                             .accessibilityHint(site.id == 25 ? "펭귄 마켓 상세 열기" : "수리 목록에서 이 건물 보기")
                             .position(x: bounds.midX, y: bounds.midY)

@@ -171,7 +171,7 @@ struct BiboHint: View {
                 .background(Palette.card, in: Capsule())
                 .overlay(Capsule().stroke(.white, lineWidth: 1.5))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ClayPressStyle(depth: 0))
             .accessibilityLabel("비보: \(text)")
             .accessibilityHint("탭하여 닫기")
         } else {

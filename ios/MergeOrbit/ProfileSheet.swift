@@ -54,7 +54,7 @@ struct ProfileSheet: View {
                 CloseButton(label: "프로필 닫기") { dismiss() }
             }
             .padding(8)
-            .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 18))
+            .background { ClaySurface(radius: 18) }
             TabPills(tabs: [(.catalog, "도감"), (.guests, "손님"), (.wardrobe, "꾸미기"), (.settings, "설정")], selection: $tab)
             ScrollView {
                 Group {
@@ -158,7 +158,7 @@ private struct Catalog: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 14))
+                .background { ClaySurface(radius: 14) }
                 .accessibilityElement(children: .combine)
             }
         }
@@ -205,7 +205,7 @@ private struct Catalog: View {
                 .contentShape(shape)
                 .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel(option.generatorName)
         .accessibilityAddTraits(chain == option ? .isSelected : [])
     }
@@ -255,7 +255,7 @@ private struct Catalog: View {
         }
         .padding(6)
         .frame(maxWidth: .infinity)
-        .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 12))
+        .background { ClaySurface(radius: 12) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(discovered ? "Lv\(item.level) \(item.name), 발견함" : "Lv\(item.level) 미발견")
         .accessibilityValue(discovered ? "" : hint)
@@ -350,7 +350,7 @@ private struct GuestList: View {
             } label: {
                 cardLabel(guest, story: (hearts, chip.text, chip.resident, chip.remaining))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ClayPressStyle(depth: 0))
             .accessibilityLabel("\(guest.name), 하트 \(Affinity.maxHearts)개 중 \(hearts)개")
             .accessibilityValue("\(chip.text), 열린 사연 \(hearts)개")
             .accessibilityHint("사연 보기")
@@ -483,7 +483,7 @@ private struct GuestStorySheet: View {
             }
             .padding(14)
             .frame(maxWidth: 340)
-            .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 24))
+            .background { ClaySurface(radius: 24) }
             .padding(12)
             .accessibilityAction(.escape) { close() }
         }
@@ -618,7 +618,7 @@ private struct WardrobePanel: View {
                 } label: {
                     wardrobeStatus(equipped ? "착용 중" : "착용", fill: equipped ? ProfileColor.tile : ProfileColor.mint)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ClayPressStyle(depth: 0))
                 .disabled(equipped)
                 .accessibilityLabel(equipped ? "\(item.name), 착용 중" : "\(item.name) 착용")
             } else {
@@ -627,7 +627,7 @@ private struct WardrobePanel: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity)
-        .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 12))
+        .background { ClaySurface(radius: 12) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(item.kind.title) \(item.name)")
     }
@@ -693,7 +693,7 @@ private struct SettingsPanel: View {
                 .padding(.vertical, 12)
         }
         .padding(.horizontal, 16)
-        .background(ProfileColor.cream, in: RoundedRectangle(cornerRadius: 18))
+        .background { ClaySurface(radius: 18) }
         .padding(.horizontal, 6)
     }
 

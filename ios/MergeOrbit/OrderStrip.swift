@@ -499,7 +499,7 @@ struct OrderStrip: View {
                     .allowsHitTesting(false)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityElement(children: .contain)
     }
 
@@ -553,14 +553,13 @@ private struct OrderPopup<Content: View>: View {
     @State private var contentHeight: CGFloat?
 
     var body: some View {
-        let panel = RoundedRectangle(cornerRadius: 28)
         VStack(spacing: 0) {
             HStack {
                 if let back {
                     control("뒤로", symbol: "chevron.backward", fill: OrderPopupStyle.tile, action: back)
                 }
                 Spacer(minLength: 8)
-                control("닫기", symbol: "xmark", fill: OrderCounterColor.rose, action: close)
+                CloseButton(size: .compact, action: close)
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -581,8 +580,7 @@ private struct OrderPopup<Content: View>: View {
         }
         .font(.body)
         .foregroundStyle(OrderPopupStyle.ink)
-        .background(OrderPopupStyle.cream, in: panel)
-        .overlay(panel.strokeBorder(OrderPopupStyle.edge, lineWidth: 2).allowsHitTesting(false))
+        .background { ClaySurface(radius: 28) }
         .frame(maxWidth: 330)
         .padding(.horizontal, 12)
         .padding(.top, 12)
@@ -600,7 +598,7 @@ private struct OrderPopup<Content: View>: View {
                 .background(fill, in: Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel(title)
     }
 }
@@ -610,23 +608,15 @@ private struct OrderPopupAction: View {
     var includesPrice = false
     let fill: Color
     let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
-
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(includesPrice ? .body.bold() : .jua(.body))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 56)
-                .background(fill, in: RoundedRectangle(cornerRadius: 16))
-                .contentShape(RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.55)
+        .buttonStyle(ClayActionStyle(tone: includesPrice ? .currencyPrice : .action, height: 56,
+                                     surfaceTone: .custom(top: fill, bottom: fill)))
     }
+
 }
 
 struct OrderRecipePopup: View {
@@ -741,7 +731,7 @@ struct OrderRecipePopup: View {
         Button { path.append(item) } label: {
             itemRow(item, detail: detail, symbol: "chevron.right")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityHint("만드는 방법 보기")
     }
 

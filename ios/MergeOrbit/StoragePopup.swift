@@ -78,19 +78,11 @@ struct StoragePopup: View {
 
             depositButton
         }
-        .buttonStyle(StoragePressStyle())
+        .buttonStyle(ClayPressStyle(depth: 0, shade: 0.08))
         .foregroundStyle(ToyPlanetSurface.ink)
         .padding(Self.panelInset)
         .frame(width: width)
-        .background {
-            RoundedRectangle(cornerRadius: 22)
-                .fill(.linearGradient(
-                    colors: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)],
-                    startPoint: .top, endPoint: .bottom
-                ))
-                .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
-                .accessibilityHidden(true)
-        }
+        .background { ClaySurface(radius: 22) }
         .padding(.vertical, 8)
     }
 
@@ -108,19 +100,8 @@ struct StoragePopup: View {
         } label: {
             Text("보관")
                 .font(.jua(.subheadline))
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background {
-                    let shape = RoundedRectangle(cornerRadius: 14)
-                    shape.fill(.linearGradient(
-                        colors: canDeposit ? [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)]
-                            : [ToyPlanetSurface.cream, ToyPlanetSurface.rose],
-                        startPoint: .top, endPoint: .bottom
-                    ))
-                    .overlay { shape.strokeBorder(.white.opacity(0.65)) }
-                }
-                .contentShape(Rectangle())
         }
+        .buttonStyle(ClayActionStyle(tone: .action, height: 44))
         .disabled(!canDeposit)
         .accessibilityValue(depositStatus(hasSelection: selected != nil, canDeposit: canDeposit))
         .accessibilityIdentifier("storage.deposit")
@@ -249,21 +230,8 @@ struct StoragePopup: View {
             }
     }
 
-    private struct StoragePressStyle: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.brightness(configuration.isPressed ? -0.08 : 0)
-        }
-    }
-
     private var closeButton: some View {
-        Button(action: close) {
-            Image(systemName: "xmark")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(ToyPlanetSurface.ink)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("창고 닫기")
-        .accessibilityIdentifier("storage.close")
+        CloseButton(label: "창고 닫기", size: .glyph, action: close)
+            .accessibilityIdentifier("storage.close")
     }
 }

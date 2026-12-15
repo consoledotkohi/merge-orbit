@@ -52,7 +52,7 @@ struct VillageScreen: View {
                                 .background(Self.cream, in: Capsule())
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ClayPressStyle(depth: 0))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Self.horizontalInset)
                     }
@@ -115,14 +115,11 @@ struct VillageScreen: View {
                 .padding(.vertical, 5)
                 .frame(minWidth: 108, minHeight: 62)
                 .background {
-                    VillageClayButtonBackground(top: Color(red: 1, green: 0.88, blue: 0.93),
-                                                bottom: ToyPlanetPanels.pink,
-                                                edge: Color(red: 0.78, green: 0.39, blue: 0.59),
-                                                radius: 19)
+                    ClaySurface(radius: 19, tone: .selected)
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ClayPressStyle(depth: 0))
             .accessibilityLabel("머지로 돌아가기")
             .frame(maxWidth: .infinity)
             .padding(.top, 5)
@@ -240,7 +237,7 @@ struct VillageScreen: View {
                 .background(Self.cream, in: Circle())
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel("상점")
     }
 
@@ -277,7 +274,7 @@ struct VillageScreen: View {
                     .frame(minHeight: 44)
                     .lightCard(radius: 12)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ClayPressStyle(depth: 0))
                 .accessibilityLabel("펭귄 마켓 상세")
             }
             let columns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
@@ -290,7 +287,7 @@ struct VillageScreen: View {
             }
         }
         .padding(14)
-        .background(Self.cream, in: RoundedRectangle(cornerRadius: 30))
+        .background { ClaySurface(radius: 30) }
         .overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(.white.opacity(0.8), lineWidth: 2))
     }
 
@@ -327,7 +324,7 @@ struct VillageScreen: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ClayPressStyle(depth: 0))
                 .accessibilityHint("펭귄 마켓 상세 열기")
             } else {
                 summary(building)
@@ -353,25 +350,18 @@ struct VillageScreen: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .frame(minWidth: 56)
                     .background {
-                        if affordable {
-                            VillageClayButtonBackground(top: Color(red: 0.86, green: 0.98, blue: 0.89),
-                                                        bottom: ToyPlanetPanels.mint,
-                                                        edge: Color(red: 0.37, green: 0.66, blue: 0.52),
-                                                        radius: 22)
-                        } else {
-                            Capsule().fill(Self.lavenderLight)
-                        }
+                        ClaySurface(radius: 22, tone: affordable ? .mint : .locked)
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ClayPressStyle(depth: 0))
                 .disabled(!affordable)
                 .accessibilityLabel(affordable ? "짓기, 금화 \(cost)" : "짓기, 금화 \(cost), 금화 \(shortfall) 부족")
             }
         }
         .padding(8)
         .frame(maxWidth: .infinity, minHeight: 155, alignment: .topLeading)
-        .background(Color(red: 0.99, green: 0.92, blue: 0.87), in: RoundedRectangle(cornerRadius: 20))
+        .background { ClaySurface(radius: 20, tone: .cushion) }
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.85), lineWidth: 1.5))
         .accessibilityElement(children: .contain)
     }
@@ -546,15 +536,11 @@ private struct PenguinMarketSheet: View {
                 if let price {
                     Button { confirmation = quote } label: {
                         VStack(spacing: 4) {
-                            Image("toy-planet-hud-coin")
-                                .resizable().scaledToFit()
-                                .frame(width: 24, height: 24)
-                                .accessibilityHidden(true)
                             Text("구매").font(.jua(.subheadline))
-                            Text("금화 \(price.formatted())").monospacedDigit()
+                            CurrencyAmount(currency: .credits, amount: price, iconSize: 24)
                         }
                     }
-                    .buttonStyle(PenguinMarketActionStyle())
+                    .buttonStyle(ClayActionStyle(tone: .currencyPrice, height: 56))
                     .disabled(quote == nil)
                     .accessibilityLabel("\(chain.generatorName) 구매, 금화 \(price.formatted())")
                 }
@@ -568,8 +554,7 @@ private struct PenguinMarketSheet: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(16)
             .frame(maxWidth: .infinity)
-            .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 20))
-            .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(ToyPlanetSurface.edge))
+            .background { ClaySurface(radius: 20) }
     }
 
     private func purchase(_ quote: GeneratorPurchaseQuote) {
@@ -689,28 +674,6 @@ private struct PenguinMarketBalanceRows: Layout {
     }
 }
 
-private struct PenguinMarketActionStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16)
-        configuration.label
-            .font(.system(.subheadline, design: .rounded, weight: .heavy))
-            .foregroundStyle(ToyPlanetSurface.ink)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .background {
-                shape.fill(enabled ? ToyPlanetPanels.mint : ToyPlanetPanels.lavender)
-                    .overlay(shape.strokeBorder(ToyPlanetSurface.edge))
-                    .shadow(color: ToyPlanetSurface.ink.opacity(0.22), radius: 0, y: 3)
-            }
-            .brightness(configuration.isPressed ? -0.06 : 0)
-            .contentShape(Rectangle())
-    }
-}
-
 // MARK: - 행성 전경과 주민
 
 private struct LayeredVillageScene: View {
@@ -794,7 +757,7 @@ private struct LayeredVillageScene: View {
                             .frame(width: bounds.width, height: bounds.height)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ClayPressStyle(depth: 0))
                     .accessibilityLabel("\(building.name), \(building.stage) / \(building.maxStage)단계")
                     .accessibilityHint(building.id == penguinMarketID ? "펭귄 마켓 상세 열기" : "수리 목록에서 이 건물 보기")
                     .position(x: bounds.midX, y: bounds.midY)
@@ -882,7 +845,7 @@ private struct VillageScene: View {
                             Button(action: openPenguinMarket) {
                                 art.contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ClayPressStyle(depth: 0))
                             .accessibilityLabel("펭귄 마켓 건물, \(building.stage)단계, \(status)")
                         } else {
                             art
@@ -912,24 +875,6 @@ private func villageResidents(game: MergeGame, chapter: Int) -> [Guest] {
 }
 
 /** 산 마을 장식을 산책로 둘레에 놓는다 (390×320 기준) */
-private struct VillageClayButtonBackground: View {
-    let top: Color
-    let bottom: Color
-    let edge: Color
-    let radius: CGFloat
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius)
-        shape.fill(edge)
-            .offset(y: 3)
-            .overlay {
-                shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
-                    .overlay(shape.strokeBorder(.white.opacity(0.8), lineWidth: 1.5))
-            }
-            .shadow(color: edge.opacity(0.32), radius: 3, y: 2)
-    }
-}
-
 private struct VillageWarpHeader: View {
     let name: String
     let done: Int
@@ -968,7 +913,7 @@ private struct VillageWarpHeader: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel("워프 지도 열기, \(name), 진행 \(done) / \(total)")
     }
 }

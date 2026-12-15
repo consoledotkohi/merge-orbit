@@ -1,0 +1,208 @@
+import SwiftUI
+
+struct ClayArtShadow: View {
+    let width: CGFloat
+
+    var body: some View {
+        Ellipse().fill(ToyPlanetSurface.ink.opacity(0.17))
+            .frame(width: width, height: 11)
+            .blur(radius: 4)
+            .accessibilityHidden(true)
+    }
+}
+
+struct InfoButton: View {
+    let label: String
+    var iconSize: CGFloat = 20
+    var alignment: Alignment = .topTrailing
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(decorative: "clay-info").resizable().scaledToFit()
+                .frame(width: iconSize, height: iconSize)
+                .frame(width: 44, height: 44, alignment: alignment)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ClayPressStyle())
+        .accessibilityLabel(label)
+    }
+}
+
+struct ClaySurface: View {
+    enum Tone: Equatable {
+        case cream, cushion, selected, mint, gold, locked, violet, shelf
+        case custom(top: Color, bottom: Color)
+    }
+
+    let radius: CGFloat
+    var tone: Tone = .cream
+    var awningStripe = false
+    var inset: CGFloat = 0
+    var shadowTint: Color?
+
+    private var colors: [Color] {
+        switch tone {
+        case .custom(let top, let bottom): [top, bottom]
+        case .cream: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)]
+        case .cushion: [Color(red: 1, green: 0.99, blue: 0.96), Color(red: 0.97, green: 0.90, blue: 0.85)]
+        case .selected: [Color(red: 1, green: 0.91, blue: 0.95), Color(red: 0.96, green: 0.71, blue: 0.84)]
+        case .mint: [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)]
+        case .gold: [Color(red: 1, green: 0.96, blue: 0.77), Color(red: 1, green: 0.79, blue: 0.39)]
+        case .locked: [Color(red: 0.92, green: 0.87, blue: 0.95), Color(red: 0.85, green: 0.79, blue: 0.91)]
+        case .violet: [Color(red: 0.98, green: 0.91, blue: 1), Color(red: 0.81, green: 0.70, blue: 0.96)]
+        case .shelf: [Color(red: 1, green: 0.92, blue: 0.95), Color(red: 0.96, green: 0.83, blue: 0.93)]
+        }
+    }
+
+    var body: some View {
+        let top = awningStripe ? 0 : radius
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: radius,
+                                           bottomTrailingRadius: radius, topTrailingRadius: top)
+            .inset(by: inset)
+        shape
+            .fill(.linearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+            .overlay {
+                shape.fill(.radialGradient(colors: [.white.opacity(0.65), .clear],
+                                            center: .top, startRadius: 1, endRadius: 65))
+            }
+            .overlay {
+                if !awningStripe {
+                    shape.strokeBorder(.linearGradient(colors: [.white.opacity(0.82), .white.opacity(0.12)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                }
+            }
+            .shadow(color: (shadowTint ?? colors[1]).opacity(awningStripe ? 0 : 0.86), radius: 1.5, y: 4)
+            .shadow(color: ToyPlanetSurface.ink.opacity(awningStripe ? 0 : tone == .locked ? 0.06 : 0.18),
+                    radius: 3, y: 4)
+            .accessibilityHidden(true)
+    }
+}
+
+struct ClayPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var depth: CGFloat = 2
+    var shade = 0.06
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(ClayPressFeedback(
+            pressed: configuration.isPressed, depth: reduced ? 0 : depth, shade: shade
+        ))
+    }
+}
+
+private struct ClayPressFeedback: ViewModifier {
+    let pressed: Bool
+    let depth: CGFloat
+    let shade: Double
+
+    func body(content: Content) -> some View {
+        content
+            .brightness(pressed ? -shade : 0)
+            .offset(y: pressed ? depth : 0)
+    }
+}
+
+struct CloseButton: View {
+    enum Size { case standard, compact, glyph }
+
+    var label = "닫기"
+    var size: Size = .standard
+    var tone: ClaySurface.Tone = .selected
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: size == .standard ? 18 : 16, weight: .black))
+                .foregroundStyle(ToyPlanetSurface.ink)
+                .frame(width: size == .standard ? 44 : 31, height: size == .standard ? 44 : 31)
+                .background {
+                    if size != .glyph {
+                        ClaySurface(radius: size == .standard ? 22 : 16, tone: tone)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ClayPressStyle())
+        .accessibilityLabel(label)
+    }
+}
+
+extension View {
+    func clayCard(radius: CGFloat = 22, inset: CGFloat = 12, tone: ClaySurface.Tone = .cream) -> some View {
+        padding(inset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .background { ClaySurface(radius: radius, tone: tone) }
+    }
+}
+
+struct ClayActionStyle: ButtonStyle {
+    enum Tone { case action, currencyPrice, cashPrice, green, gold, sky, grey }
+
+    var tone: Tone = .green
+    var height: CGFloat = 48
+    var radius: CGFloat = 14
+    var insets = EdgeInsets(top: 6, leading: 5, bottom: 6, trailing: 5)
+    var alignment: Alignment = .center
+    var surfaceTone: ClaySurface.Tone?
+    var disabledTone: ClaySurface.Tone = .locked
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    private var surface: ClaySurface.Tone {
+        guard enabled else { return disabledTone }
+        if let surfaceTone { return surfaceTone }
+        switch tone {
+        case .action, .green: return .mint
+        case .currencyPrice, .cashPrice, .gold: return .gold
+        case .sky: return .violet
+        case .grey: return .locked
+        }
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(tone == .action ? .jua(.subheadline) : .system(.subheadline, design: .rounded, weight: .heavy))
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(insets)
+            .frame(minWidth: 44, maxWidth: .infinity, minHeight: max(44, height), alignment: alignment)
+            .background { ClaySurface(radius: radius, tone: surface) }
+            .modifier(ClayPressFeedback(pressed: configuration.isPressed, depth: reduced ? 0 : 2, shade: 0.05))
+            .contentShape(Rectangle())
+    }
+}
+
+struct CurrencyAmount: View {
+    let currency: Currency
+    let amount: Int
+    var iconSize: CGFloat = 21
+    var minimumScale: CGFloat = 0.6
+
+    var body: some View {
+        HStack(spacing: 4) {
+            CurrencyIcon(currency: currency, size: iconSize)
+            Text(amount.formatted())
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(minimumScale)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(currency.name) \(amount.formatted())")
+    }
+}
+
+struct CashPriceLabel: View {
+    let amount: Int
+
+    var body: some View {
+        Text(won(amount))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+    }
+}
