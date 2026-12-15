@@ -30,6 +30,7 @@ struct ShopScreen: View {
 
     let store: GameStore
     let tab: Tab
+    var cosmeticID: String? = nil
     @State private var visibleSection: Tab = .convenience
     @State private var entered = false
     @State private var preview: CosmeticItem?
@@ -70,7 +71,10 @@ struct ShopScreen: View {
                     .task { @MainActor in
                         guard !entered else { return }
                         entered = true
-                        if tab != .cosmetic && tab != .convenience {
+                        if let cosmeticID, CosmeticCatalog.item(cosmeticID) != nil {
+                            await Task.yield()
+                            proxy.scrollTo(cosmeticID, anchor: .top)
+                        } else if tab != .cosmetic && tab != .convenience {
                             await Task.yield()
                             proxy.scrollTo(tab, anchor: .top)
                         }
@@ -183,6 +187,7 @@ struct ShopScreen: View {
             ForEach(items, id: \.id) { item in
                 CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 },
                              shopStyle: true)
+                    .id(item.id)
             }
         }
     }
