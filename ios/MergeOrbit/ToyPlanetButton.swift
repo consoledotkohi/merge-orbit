@@ -34,6 +34,7 @@ struct ToyPlanetButton: View {
     @ScaledMetric(relativeTo: .caption) private var labelSize = 16.0
     let kind: Kind
     var compact = false
+    var iconOnly = false
     var badge: String? = nil
     var highlighted = false
     let action: () -> Void
@@ -42,25 +43,34 @@ struct ToyPlanetButton: View {
         Button(action: action) {
             let pointSize = min(labelSize, 20)
             GeometryReader { proxy in
-                let labelHeight = ceil(pointSize * 1.25)
-                let artHeight = max(0, proxy.size.height - labelHeight - 13)
-                let canvas = min(proxy.size.width * 0.88, artHeight / 0.74, compact ? 70 : 83)
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: artHeight)
-                        .overlay {
-                            Image(kind.asset)
-                                .resizable().scaledToFit()
-                                .frame(width: canvas, height: canvas)
-                                .accessibilityHidden(true)
-                        }
-                    Text(kind.title)
-                        .font(.system(size: pointSize, weight: .heavy, design: .rounded))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(height: labelHeight)
+                if iconOnly {
+                    let side = min(proxy.size.width * 0.90, proxy.size.height * 0.96)
+                    Image(decorative: kind.asset)
+                        .resizable().scaledToFit()
+                        .frame(width: side, height: side)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .offset(y: badge == nil ? 0 : 2)
+                } else {
+                    let labelHeight = ceil(pointSize * 1.25)
+                    let artHeight = max(0, proxy.size.height - labelHeight - 13)
+                    let canvas = min(proxy.size.width * 0.88, artHeight / 0.74, compact ? 70 : 83)
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: artHeight)
+                            .overlay {
+                                Image(kind.asset)
+                                    .resizable().scaledToFit()
+                                    .frame(width: canvas, height: canvas)
+                                    .accessibilityHidden(true)
+                            }
+                        Text(kind.title)
+                            .font(.system(size: pointSize, weight: .heavy, design: .rounded))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(height: labelHeight)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .offset(y: -1)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                .offset(y: -1)
             }
             .foregroundStyle(ToyPlanetSurface.ink)
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
@@ -104,6 +114,7 @@ struct ToyPlanetButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .accessibilityLabel(kind.title)
         .accessibilityValue(badge ?? "")
     }
 

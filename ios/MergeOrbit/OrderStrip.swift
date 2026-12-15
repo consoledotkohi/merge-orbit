@@ -20,32 +20,19 @@ private enum DeliveryTiming {
 }
 
 private struct OrderCounterLayout {
-    static let margin: CGFloat = 0
     static let spacing: CGFloat = 6
     static let touch: CGFloat = 44
-    static let itemGap: CGFloat = 4
-    static let compactArtwork: CGFloat = 30
+    static let itemGap: CGFloat = 3
+    static let compactArtwork: CGFloat = 28
     static let roomyArtwork: CGFloat = 32
     static let roomyPickerWidth: CGFloat = roomyArtwork * 3 + itemGap * 2 + 12
-    static let deliveryDiameter: CGFloat = 50
-    static let compactHeight: CGFloat = 148
-    static let preferredHeight: CGFloat = 184
 
     let width: CGFloat
-    let height: CGFloat
+    let portraitHeight: CGFloat
+    let ticketHeight: CGFloat
 
-    var portraitRowHeight: CGFloat { height - 2 * Self.touch }
-    var portraitDiameter: CGFloat {
-        min(portraitRowHeight + (height == Self.compactHeight ? 40 : 28), ticketWidth * 0.97)
-    }
-    var compact: Bool { height == Self.compactHeight }
-    var ticketHeight: CGFloat { compact ? 52 : 64 }
-    var ticketDrop: CGFloat { compact ? 7 : 2 }
-
-    var ticketWidth: CGFloat {
-        max(Self.touch * 2 + Self.itemGap, (width - 2 * (Self.margin + Self.spacing)) / 3)
-    }
-
+    var portraitDiameter: CGFloat { min(portraitHeight + 10, ticketWidth * 0.94) }
+    var ticketWidth: CGFloat { (width - 2 * Self.spacing) / 3 }
 }
 
 private enum OrderCounterColor {
@@ -56,12 +43,9 @@ private enum OrderCounterColor {
 }
 
 struct OrderStrip: View {
-    static let preferredHeight = OrderCounterLayout.preferredHeight
-    static let compactHeight = OrderCounterLayout.compactHeight
-    static let columnGap = OrderCounterLayout.spacing
-
     let store: GameStore
-    let height: CGFloat
+    let portraitHeight: CGFloat
+    let ticketHeight: CGFloat
     let delivered: (Delivery, CGPoint) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var replacement: SupplyOrder?
@@ -74,9 +58,10 @@ struct OrderStrip: View {
     @State private var launched: Set<Int> = []
     @State private var tasks: [Int: Task<Void, Never>] = [:]
 
-    init(store: GameStore, height: CGFloat, delivered: @escaping (Delivery, CGPoint) -> Void) {
+    init(store: GameStore, portraitHeight: CGFloat, ticketHeight: CGFloat, delivered: @escaping (Delivery, CGPoint) -> Void) {
         self.store = store
-        self.height = height
+        self.portraitHeight = portraitHeight
+        self.ticketHeight = ticketHeight
         self.delivered = delivered
         _slots = State(initialValue: store.game.station.displayOrders.map { Slot(id: $0.id) })
     }
@@ -122,9 +107,11 @@ struct OrderStrip: View {
         return groups
     }
 
+    private var height: CGFloat { portraitHeight + ticketHeight }
+
     var body: some View {
         GeometryReader { proxy in
-            let layout = OrderCounterLayout(width: proxy.size.width, height: height)
+            let layout = OrderCounterLayout(width: proxy.size.width, portraitHeight: portraitHeight, ticketHeight: ticketHeight)
             ScrollView(.horizontal) {
                 HStack(spacing: OrderCounterLayout.spacing) {
                     ForEach(slots) { slot in
@@ -134,9 +121,8 @@ struct OrderStrip: View {
                     }
                 }
                 .scrollTargetLayout()
-                .frame(minWidth: max(0, layout.width - 2 * OrderCounterLayout.margin))
+                .frame(minWidth: layout.width)
             }
-            .contentMargins(.horizontal, OrderCounterLayout.margin, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
@@ -368,15 +354,13 @@ struct OrderStrip: View {
             .accessibilityHidden(true)
     }
 
-    private func requirementButton(_ group: Requirement, orderID: Int, size: CGFloat,
-                                   artworkOffset: CGFloat, departing: Bool) -> some View {
+    private func requirementButton(_ group: Requirement, orderID: Int, size: CGFloat, departing: Bool) -> some View {
         let request = RecipeRequest(orderID: orderID, item: group.item)
         return Button {
             guard !departing else { return }
             openRecipe(request, origin: request)
         } label: {
             requirementArtwork(group, size: size, departing: departing)
-                .offset(y: artworkOffset)
                 .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                 .contentShape(Rectangle())
         }
@@ -386,8 +370,7 @@ struct OrderStrip: View {
         .accessibilityFocused($focusedRequirement, equals: request)
     }
 
-    private func recipePickerButton(_ groups: [Requirement], orderID: Int, width: CGFloat,
-                                    artworkOffset: CGFloat, departing: Bool) -> some View {
+    private func recipePickerButton(_ groups: [Requirement], orderID: Int, width: CGFloat, departing: Bool) -> some View {
         let picker = RecipeRequest(orderID: orderID, item: nil)
         let visible = groups.count > 3 ? groups.prefix(2) : groups.prefix(3)
         let more = groups.count - visible.count
@@ -410,7 +393,6 @@ struct OrderStrip: View {
                         .frame(width: artwork)
                 }
             }
-            .offset(y: artworkOffset)
             .frame(maxWidth: .infinity)
             .frame(height: OrderCounterLayout.touch)
             .contentShape(Rectangle())
@@ -466,7 +448,7 @@ struct OrderStrip: View {
                             }
                         }
                 }
-                .frame(width: layout.ticketWidth, height: layout.portraitRowHeight, alignment: .top)
+                .frame(width: layout.ticketWidth, height: layout.portraitHeight, alignment: .top)
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
         }
@@ -475,78 +457,63 @@ struct OrderStrip: View {
                             + (station.affinityUnlocked ? ", 호감도 \(station.affinity.hearts(order.guest))단계" : ""))
     }
 
-    @ViewBuilder
-    private func deliveryButton(_ order: SupplyOrder, ready: Bool, compact: Bool,
-                                action: @escaping () -> Void) -> some View {
-        if ready {
-            Button(action: action) {
-                Image(decorative: "clay-check")
-                    .resizable().scaledToFit()
-                    .frame(width: OrderCounterLayout.deliveryDiameter, height: OrderCounterLayout.deliveryDiameter)
-                    .offset(y: compact ? -1 : 0)
-                    .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
-                    .contentShape(Rectangle())
-                    .accessibilityHidden(true)
-            }
-            .accessibilityLabel("\(GuestPortrait(name: order.guestName).displayName)에게 납품")
-            .accessibilityIdentifier("deliver-\(order.id)")
-        } else {
-            Color.clear
+    private func deliveryButton(_ order: SupplyOrder, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(decorative: "clay-check")
+                .resizable().scaledToFit()
+                .frame(width: 34, height: 34)
                 .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
-                .allowsHitTesting(false)
+                .contentShape(Rectangle())
                 .accessibilityHidden(true)
         }
+        .accessibilityLabel("\(GuestPortrait(name: order.guestName).displayName)에게 납품")
+        .accessibilityIdentifier("deliver-\(order.id)")
     }
 
     private func card(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
                       layout: OrderCounterLayout, deliver: @escaping () -> Void) -> some View {
-        let guest = guestButton(order, ready: ready, layout: layout)
-        let ticket = ticket(order, groups: groups, ready: ready, departing: departing, layout: layout)
-        let check = deliveryButton(order, ready: ready, compact: layout.compact,
-                                   action: deliver)
-        return VStack(spacing: 0) {
-            guest
-            ticket
-            check
+        VStack(spacing: 0) {
+            guestButton(order, ready: ready, layout: layout)
+            HStack(spacing: 0) {
+                let itemWidth = layout.ticketWidth - (ready ? OrderCounterLayout.touch : 0)
+                ticket(order, groups: groups, departing: departing, width: itemWidth)
+                if ready {
+                    deliveryButton(order, action: deliver)
+                }
+            }
+            .frame(height: layout.ticketHeight)
+            .background {
+                Image(decorative: ready ? "clay-order-ready" : "clay-order-ticket")
+                    .resizable()
+                    .frame(height: layout.ticketHeight + 4)
+                    .offset(y: 1)
+                    .allowsHitTesting(false)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .contain)
     }
 
-    private func ticket(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
-                        layout: OrderCounterLayout) -> some View {
+    @ViewBuilder
+    private func ticket(_ order: SupplyOrder, groups: [Requirement], departing: Bool,
+                        width: CGFloat) -> some View {
         let directWidth = CGFloat(groups.count) * (OrderCounterLayout.touch + OrderCounterLayout.itemGap)
             - OrderCounterLayout.itemGap
-        let width = layout.ticketWidth
-        let artworkOffset = layout.compact ? 4.0 : 2.0
-        return Group {
-            Group {
-                if groups.count <= 3, directWidth <= width {
-                    HStack(spacing: OrderCounterLayout.itemGap) {
-                        ForEach(groups) { group in
-                            requirementButton(group, orderID: order.id,
-                                              size: groups.count == 3 ? OrderCounterLayout.roomyArtwork : 36,
-                                              artworkOffset: artworkOffset,
-                                              departing: departing)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                } else {
-                    recipePickerButton(groups, orderID: order.id, width: width,
-                                       artworkOffset: artworkOffset, departing: departing)
+        if groups.count <= 3, directWidth <= width {
+            HStack(spacing: OrderCounterLayout.itemGap) {
+                ForEach(groups) { group in
+                    requirementButton(group, orderID: order.id,
+                                      size: groups.count == 1 ? 34 : OrderCounterLayout.roomyArtwork,
+                                      departing: departing)
                 }
             }
             .frame(width: width, height: OrderCounterLayout.touch)
-        }
-        .frame(width: width, height: OrderCounterLayout.touch)
-        .background {
-            Image(decorative: ready ? "clay-order-ready" : "clay-order-ticket")
-                .resizable()
-                .frame(height: layout.ticketHeight)
-                .offset(y: layout.ticketDrop)
-                .allowsHitTesting(false)
+        } else {
+            recipePickerButton(groups, orderID: order.id, width: width, departing: departing)
+                .frame(width: width, height: OrderCounterLayout.touch)
         }
     }
+
 }
 
 

@@ -9,19 +9,23 @@ struct MergeScreen: View {
     @State private var boardFrame = CGRect.zero
     @State private var receipts: [Receipt] = []
     @State private var batchBonus: OrderBatchCompletion?
-    @Environment(\.dynamicTypeSize) private var textSize
     @State private var page: StationPage?
     @State private var storageFrame: CGRect = .zero
     @State private var dragLocation: CGPoint?
 
     var body: some View {
         GeometryReader { proxy in
-            let fullHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
-            let layout = StationLayout(size: proxy.size, fullHeight: fullHeight,
-                                       largeText: textSize.isAccessibilitySize)
-            station(layout)
-                .frame(width: layout.width)
-                .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            let layout = StationLayout(size: proxy.size, displayScale: displayScale)
+            if layout.needsScroll {
+                ScrollView {
+                    station(layout)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, StationLayout.edgeInset)
+                }
+            } else {
+                station(layout)
+                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            }
         }
         .background {
             GeometryReader { proxy in
@@ -38,17 +42,18 @@ struct MergeScreen: View {
     }
 
     private func station(_ layout: StationLayout) -> some View {
-        VStack(spacing: StationLayout.gap) {
+        VStack(spacing: 0) {
             TopBar(page: $page, store: store, width: layout.width)
-                .frame(width: layout.width, height: StationLayout.hudHeight)
-            VStack(spacing: 0) {
+                .frame(width: layout.width, height: StationLayout.minimumTouch)
+            Group {
                 if store.game.station.orders.isEmpty {
                     StationHeader(store: store)
                         .frame(height: layout.orderHeight)
-                    Color.clear.frame(height: StationLayout.gaugeHeight)
                 } else {
-                    OrderStrip(store: store, height: layout.orderHeight) { delivery, target in
-                        let start = BoardGrid(frame: boardFrame, displayScale: displayScale).center(of: delivery.position)
+                    OrderStrip(store: store, portraitHeight: layout.portraitHeight,
+                               ticketHeight: layout.ticketHeight) { delivery, target in
+                        let start = BoardGrid(origin: boardFrame.origin, side: layout.cellSide,
+                                              displayScale: displayScale).center(of: delivery.position)
                         if !reduced {
                             receipts.append(Receipt(delivery: delivery, start: start, target: target))
                         }
@@ -57,12 +62,13 @@ struct MergeScreen: View {
                             AccessibilityNotification.Announcement("주문 묶음 완료, 보너스 금화 \(bonus.bonusCredits)개").post()
                         }
                     }
-                    OrderBatchGauge(progress: store.game.station.orderBatch)
-                        .frame(height: StationLayout.gaugeHeight)
                 }
             }
+            .frame(width: layout.width)
+            .padding(.top, layout.rowGap)
             BoardView(
                 store: store,
+                cellSide: layout.cellSide,
                 boardFrame: $boardFrame,
                 onDropOutside: { position, point in
                     if isOverStorage(point) { store.store(from: position) }
@@ -70,6 +76,14 @@ struct MergeScreen: View {
                 onDragMove: { dragLocation = $0 }
             )
             .frame(width: layout.width, height: layout.boardHeight)
+            .overlay(alignment: .top) {
+                if !store.game.station.orders.isEmpty {
+                    OrderBatchGauge(progress: store.game.station.orderBatch)
+                        .frame(height: BoardGrid.rim)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.top, layout.rowGap)
             .task(id: batchBonus?.number) {
                 guard batchBonus != nil else { return }
                 try? await Task.sleep(for: .milliseconds(1_200))
@@ -78,8 +92,8 @@ struct MergeScreen: View {
             }
             BottomBar(page: $page, store: store, layout: layout,
                       isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
-                .frame(width: layout.width, height: layout.controls)
-                .padding(.top, StationLayout.infoGap - StationLayout.gap)
+                .frame(width: layout.width, height: layout.footerHeight)
+                .padding(.top, layout.rowGap)
         }
         .overlay {
             ForEach(receipts) { receipt in
@@ -116,7 +130,7 @@ struct MergeScreen: View {
                         .accessibilityHidden(true)
                     EnergyPanel(store: store)
                         .padding(.top, 42)
-                        .padding(.bottom, layout.controls)
+                        .padding(.bottom, layout.footerHeight)
                         .transition(reduced ? .opacity : .scale(scale: 0.95).combined(with: .opacity))
                 }
             }
@@ -220,33 +234,53 @@ struct MergeScreen: View {
     }
 }
 
-// All station sections share side margins. Only the board takes the remaining height.
+/// Reserve reachable controls, then give the proposed space to the largest square-cell board.
 private struct StationLayout {
-    static let gap: CGFloat = 4
-    static let hudHeight: CGFloat = 44
-    static let gaugeHeight: CGFloat = 8
-    static let controlsGap: CGFloat = 8
-    static let infoGap: CGFloat = 8
+    static let minimumTouch: CGFloat = 44
+    static let edgeInset: CGFloat = 2
+    private static let minimumGap: CGFloat = 4
+    private static let minimumFooter: CGFloat = 48
 
-    let compact: Bool
     let width: CGFloat
+    let cellSide: CGFloat
     let boardHeight: CGFloat
-    let orderHeight: CGFloat
-    let infoHeight: CGFloat
-    let buttonsHeight: CGFloat
+    let portraitHeight: CGFloat
+    let ticketHeight: CGFloat
+    let footerHeight: CGFloat
+    let rowGap: CGFloat
+    let needsScroll: Bool
 
-    var controls: CGFloat { infoHeight + Self.controlsGap + buttonsHeight }
+    var compact: Bool { footerHeight < 62 }
+    var orderHeight: CGFloat { portraitHeight + ticketHeight }
+    var footerGap: CGFloat { compact ? 4 : 6 }
+    var footerActionWidth: CGFloat { max(Self.minimumTouch, min(76, width * 0.17)) }
+    var infoWidth: CGFloat { width - 3 * (footerActionWidth + footerGap) }
 
-    @MainActor init(size: CGSize, fullHeight: CGFloat, largeText: Bool) {
-        let compact = fullHeight < 740
-        self.compact = compact
-        width = min(480, max(0, size.width - 22))
-        orderHeight = compact ? OrderStrip.compactHeight : OrderStrip.preferredHeight
-        infoHeight = compact ? (largeText ? 58 : 54) : (largeText ? 75 : 70)
-        buttonsHeight = compact ? (largeText ? 70 : 68) : (largeText ? 90 : 87)
-        let available = size.height - Self.hudHeight - orderHeight - Self.gaugeHeight
-            - infoHeight - buttonsHeight - Self.controlsGap - Self.infoGap - Self.gap * 2 - (compact ? 14 : 4)
-        boardHeight = min(width * 1.21, max(0, available))
+    init(size: CGSize, displayScale: CGFloat) {
+        let rim = 2 * BoardGrid.rim
+        let maxWidth = min(480, max(0, size.width - 22))
+        let chromeMinimum = Self.minimumTouch * 3 + Self.minimumFooter
+            + 3 * Self.minimumGap + 2 * Self.edgeInset
+        let fitting = BoardGrid.fittingSide(
+            in: CGSize(width: maxWidth - rim, height: size.height - chromeMinimum - rim),
+            displayScale: displayScale
+        )
+        // Keep the controls reachable by scrolling when a very short viewport cannot fit them.
+        let minimum = BoardGrid.fittingSide(
+            in: CGSize(width: min(282, maxWidth) - rim, height: .greatestFiniteMagnitude),
+            displayScale: displayScale
+        )
+        cellSide = max(fitting, minimum)
+        let boardSize = BoardGrid(side: cellSide, displayScale: displayScale).size
+        width = boardSize.width + rim
+        boardHeight = boardSize.height + rim
+        let spare = size.height - boardHeight - chromeMinimum
+        needsScroll = spare < 0
+        let extra = max(0, spare)
+        portraitHeight = Self.minimumTouch + min(56, extra * 0.48)
+        ticketHeight = Self.minimumTouch + min(16, extra * 0.14)
+        footerHeight = Self.minimumFooter + min(28, extra * 0.22)
+        rowGap = Self.minimumGap + min(7, extra * 0.16 / 3)
     }
 }
 
@@ -257,7 +291,7 @@ private struct OrderBatchGauge: View {
         HStack(spacing: 6) {
             ForEach(0..<progress.total, id: \.self) { index in
                 bead(at: index)
-                    .frame(width: 8, height: 12)
+                    .frame(width: 6, height: 7)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -271,18 +305,18 @@ private struct OrderBatchGauge: View {
         let gold = Color(red: 1, green: 0.79, blue: 0.30)
         if index < progress.completed {
             Circle().fill(gold)
-                .frame(width: 8, height: 8)
+                .frame(width: 5, height: 5)
                 .overlay {
                     Image(decorative: "clay-check").resizable().scaledToFit()
                 }
         } else if index < progress.completed + 3 {
             Circle().fill(ToyPlanetSurface.cream)
-                .overlay(Circle().strokeBorder(ToyPlanetSurface.ink, lineWidth: 1.5))
-                .frame(width: 10, height: 10)
+                .overlay(Circle().strokeBorder(ToyPlanetSurface.ink, lineWidth: 1))
+                .frame(width: 6, height: 6)
         } else {
             Circle().fill(Color(red: 0.86, green: 0.79, blue: 1))
                 .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
-                .frame(width: 8, height: 8)
+                .frame(width: 5, height: 5)
         }
     }
 }
@@ -305,13 +339,13 @@ private struct TopBar: View {
 
     private var narrow: Bool { width < 390 }
     private var spacing: CGFloat { narrow ? 2 : 5 }
-    private let levelWidth: CGFloat = 72
-    private var energyWidth: CGFloat { narrow ? 59 : 72 }
     private var hasMultiplier: Bool { store.game.availableMultipliers.count > 1 }
-    private var currencyWidth: CGFloat {
-        let reserved = levelWidth + energyWidth + 44 + (hasMultiplier ? 44 : 0) + 4 * spacing
-        return max(44, (width - reserved) / 2)
+    private var surplus: CGFloat {
+        max(0, width - 4 * spacing - (hasMultiplier ? 264 : 220))
     }
+    private var levelWidth: CGFloat { 44 + surplus * 0.19 }
+    private var energyWidth: CGFloat { 44 + surplus * 0.19 }
+    private var currencyWidth: CGFloat { 44 + surplus * 0.31 }
 
     var body: some View {
         HStack(spacing: spacing) {
@@ -460,15 +494,11 @@ private struct BottomBar: View {
     private struct RecipeItem: Identifiable { let item: Item; var id: Item { item } }
 
     var body: some View {
-        VStack(spacing: StationLayout.controlsGap) {
-            info.frame(width: layout.width, height: layout.infoHeight)
-            HStack(spacing: OrderStrip.columnGap) {
-                let columnWidth = (layout.width - 2 * OrderStrip.columnGap) / 3
-                storage.frame(width: columnWidth)
-                tidy.frame(width: columnWidth)
-                village.frame(width: columnWidth)
-            }
-            .frame(height: layout.buttonsHeight)
+        HStack(spacing: layout.footerGap) {
+            info.frame(width: layout.infoWidth, height: layout.footerHeight)
+            storage.frame(width: layout.footerActionWidth, height: layout.footerHeight)
+            tidy.frame(width: layout.footerActionWidth, height: layout.footerHeight)
+            village.frame(width: layout.footerActionWidth, height: layout.footerHeight)
         }
         .buttonStyle(.plain)
         .fullScreenCover(item: $recipeItem) { request in
@@ -480,7 +510,7 @@ private struct BottomBar: View {
     }
 
     private var storage: some View {
-        ToyPlanetButton(kind: .storage, compact: layout.compact,
+        ToyPlanetButton(kind: .storage, compact: layout.compact, iconOnly: true,
                         badge: "\(store.game.storage.count)/\(store.game.storageCapacity)",
                         highlighted: isStorageHighlighted) {
             store.isStorageOpen.toggle()
@@ -494,19 +524,19 @@ private struct BottomBar: View {
     }
 
     private var tidy: some View {
-        ToyPlanetButton(kind: .tidy, compact: layout.compact, action: store.sortBoard)
+        ToyPlanetButton(kind: .tidy, compact: layout.compact, iconOnly: true, action: store.sortBoard)
     }
 
     private var village: some View {
         let available = store.game.buildings.filter {
             $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.credits } ?? false)
         }.count
-        return ToyPlanetButton(kind: .village, compact: layout.compact,
+        return ToyPlanetButton(kind: .village, compact: layout.compact, iconOnly: true,
                                badge: available > 0 ? String(available) : nil) { page = .village }
     }
 
     private var info: some View {
-        InfoBar(store: store, compact: layout.compact, actionWidth: layout.width * 0.24) {
+        InfoBar(store: store, compact: layout.compact) {
             if let selected = store.selected, case .item(let item) = store.game.board[selected] {
                 recipeItem = RecipeItem(item: item)
             } else {
@@ -521,7 +551,6 @@ private struct InfoBar: View {
     @Environment(\.displayScale) private var displayScale
     let store: GameStore
     let compact: Bool
-    let actionWidth: CGFloat
     let openInfo: () -> Void
     @State private var pending: SkipOffer?
 
@@ -634,30 +663,25 @@ private struct InfoBar: View {
                 case .special(let source):
                     infoText(source.name, selection: selection)
                 default:
-                    Text(hint)
-                        .font(.subheadline.weight(.heavy))
+                    Text(opensEnergy ? "에너지 충전" : "아이템 정보")
+                        .font(.system(.caption, design: .rounded, weight: .heavy))
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                         .multilineTextAlignment(.center)
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
             Rectangle()
                 .fill(ToyPlanetSurface.edge.opacity(0.44))
                 .frame(width: 1 / max(1, displayScale))
                 .padding(.vertical, 9)
                 .accessibilityHidden(true)
-            VStack(spacing: 1) {
-                Image(decorative: offer != nil ? "clay-timer" : opensEnergy ? "toy-planet-hud-bolt" : "clay-info")
-                    .resizable().scaledToFit()
-                    .frame(width: compact ? 25 : 34, height: compact ? 25 : 34)
-                Text(offer != nil ? "대기" : opensEnergy ? "에너지" : "정보")
-                    .font(.system(.caption, design: .rounded, weight: .black))
-                    .lineLimit(1)
-            }
-            .frame(width: actionWidth)
-            .accessibilityHidden(true)
+            Image(decorative: offer != nil ? "clay-timer" : opensEnergy ? "toy-planet-hud-bolt" : "clay-info")
+                .resizable().scaledToFit()
+                .frame(width: compact ? 23 : 29, height: compact ? 23 : 29)
+                .frame(width: compact ? 33 : 42)
+                .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary(selection))
@@ -675,14 +699,14 @@ private struct InfoBar: View {
     }
 
     private func recipePreview(_ item: Item) -> some View {
-        let side: CGFloat = compact ? 48 : 61
+        let side: CGFloat = compact ? 32 : 44
         return HStack(spacing: 5) {
             ItemArt(name: item.assetName)
                 .frame(width: side, height: side)
                 .frame(maxWidth: .infinity)
             if let next = item.merged {
                 Image(systemName: "arrow.right")
-                    .font(.system(size: compact ? 20 : 25, weight: .black))
+                    .font(.system(size: compact ? 13 : 18, weight: .black))
                     .foregroundStyle(Color(red: 0.67, green: 0.37, blue: 0.74))
                 ItemArt(name: next.assetName)
                     .frame(width: side, height: side)
@@ -753,12 +777,12 @@ private struct InfoBar: View {
 private struct InfoCardFace: Shape {
     func path(in rect: CGRect) -> Path {
         var path = RoundedRectangle(cornerRadius: 19).path(in: rect)
-        let x = rect.minX + rect.width * 0.38
+        let x = rect.midX
         path.move(to: CGPoint(x: x - 7, y: rect.minY + 1))
-        path.addQuadCurve(to: CGPoint(x: x, y: rect.minY - 5),
-                          control: CGPoint(x: x - 2, y: rect.minY - 5))
+        path.addQuadCurve(to: CGPoint(x: x, y: rect.minY - 3),
+                          control: CGPoint(x: x - 2, y: rect.minY - 3))
         path.addQuadCurve(to: CGPoint(x: x + 7, y: rect.minY + 1),
-                          control: CGPoint(x: x + 2, y: rect.minY - 5))
+                          control: CGPoint(x: x + 2, y: rect.minY - 3))
         path.closeSubpath()
         return path
     }
