@@ -175,6 +175,7 @@ extension StarlightTests {
         #expect(order.items.filter { $0 == .lighthouseEmber }.count == 1)
         let replacementRejected = !game.replaceOrder(id: order.id, now: now + 120)
         #expect(replacementRejected)
+        #expect(stairs.requiresFinaleDelivery)
         #expect(!game.canBuild(stairs))
         let lockedBuildRejected = !game.build(stairs, now: now)
         #expect(lockedBuildRejected)
@@ -206,11 +207,25 @@ extension StarlightTests {
         #expect(staleBuildRejected)
 
         let matter = game.station.darkMatter
-        for _ in 0..<3 {
+        for _ in 0..<2 {
             let top = try #require(game.buildings.first { $0.id == Building.lighthouseTop })
             let builtStage = game.build(top, now: now)
             #expect(builtStage)
         }
+        let lighting = try #require(game.buildings.first { $0.id == Building.lighthouseTop })
+        let lightingGold = game.station.credits
+        #expect(lighting.requiresLighthouseEmber)
+        #expect(!game.canBuild(lighting))
+        let reusedFinaleEmber = game.build(lighting, now: now)
+        #expect(!reusedFinaleEmber)
+        #expect(game.station.credits == lightingGold)
+        #expect(game.station.darkMatter == matter)
+        #expect(!game.isLighthouseLit)
+        game = try funded(game, credits: lightingGold, dark: matter, chapter: 7, lightingEmber: true)
+        let lit = game.build(lighting, now: now)
+        #expect(lit)
+        #expect(!game.hasLighthouseEmber)
+        #expect(game.station.credits == lightingGold - (lighting.cost ?? 0))
         #expect(game.isLighthouseLit)
         #expect(game.station.darkMatter == matter + 30)
         game = try roundTrip(game)
@@ -220,6 +235,54 @@ extension StarlightTests {
         let regularReplacementSucceeded = game.replaceOrder(id: regular.id, now: now + 120)
         #expect(regularReplacementSucceeded)
         #expect(game.station.orders.allSatisfy { !$0.items.contains(.lighthouseEmber) })
+        let availableOrder = try #require(game.station.orders.first)
+        var postLightingBoard = game.board
+        let freeCells = BoardLayout.allPositions.filter { postLightingBoard[$0] == .empty }
+        for (position, item) in zip(freeCells, availableOrder.items) { postLightingBoard[position] = .item(item) }
+        let postLightingJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(game))
+        var postLightingSave = try #require(postLightingJSON as? [String: Any])
+        postLightingSave["board"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(postLightingBoard))
+        game = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: postLightingSave))
+        let regularDelivery = game.deliver(orderID: availableOrder.id, now: now + 120, using: &rng)
+        #expect(regularDelivery?.order.id == availableOrder.id)
+        #expect(game.isLighthouseLit)
+        #expect(!game.station.orders.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func unfinishedLegacyLightingConsumesExactlyOneEmberWhenAffordable(warehouseOnly: Bool) throws {
+        let stages = ["71": 3, "72": 4, "73": 3, "74": 4, "75": 3, "76": 2]
+        var board = Board()
+        if !warehouseOnly { board[first] = .item(.lighthouseEmber) }
+        let stored = Item(chain: .miner, level: 2)
+        let inventory = [stored, .lighthouseEmber, stored]
+        var game = try game(board: board, stages: stages, credits: 0, matter: 12, storage: inventory, legacy: true)
+        let lighting = try #require(game.buildings.first { $0.id == Building.lighthouseTop })
+        let cost = try #require(lighting.cost)
+        #expect(game.finaleDelivered)
+        #expect(!game.isLighthouseLit)
+        #expect(game.hasLighthouseEmber)
+        #expect(!game.canBuild(lighting))
+        let unfundedBuild = game.build(lighting, now: now)
+        #expect(!unfundedBuild)
+        #expect(game.board == board)
+        #expect(game.storage == inventory)
+        #expect(game.station.credits == 0)
+        #expect(game.station.darkMatter == 12)
+        game = try funded(game, credits: cost, dark: 12, chapter: 7)
+        #expect(game.canBuild(lighting))
+        let fundedBuild = game.build(lighting, now: now)
+        #expect(fundedBuild)
+        #expect(game.isLighthouseLit)
+        #expect(game.board.count(of: .lighthouseEmber) == 0)
+        #expect(game.storage == (warehouseOnly ? [stored, stored] : inventory))
+        #expect(game.station.credits == 0)
+        #expect(game.station.darkMatter == 42)
+        game = try roundTrip(game)
+        let replay = game.build(lighting, now: now)
+        #expect(!replay)
+        #expect(game.storage == (warehouseOnly ? [stored, stored] : inventory))
+        #expect(game.station.darkMatter == 42)
     }
 
     @Test func completedLegacyFinaleKeepsProgressAndLensIsGrantedOnce() throws {

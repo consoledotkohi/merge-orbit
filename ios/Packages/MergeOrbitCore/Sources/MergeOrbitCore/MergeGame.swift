@@ -594,13 +594,14 @@ extension MergeGame {
     public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
     public var finaleDelivered: Bool { station.finaleDelivered }
     public var isLighthouseLit: Bool { station.projects.completed(Building.lighthouseTop) }
-
-    private func meetsFinaleRequirement(_ building: Building) -> Bool {
-        building.id != Building.lighthouseStairs || !building.finishes || finaleDelivered
+    public var hasLighthouseEmber: Bool {
+        board.count(of: .lighthouseEmber) > 0 || storage.contains(.lighthouseEmber)
     }
 
     public func canBuild(_ building: Building) -> Bool {
-        guard buildings.contains(building), building.isUnlocked, meetsFinaleRequirement(building),
+        guard buildings.contains(building), building.isUnlocked,
+              !building.requiresFinaleDelivery || finaleDelivered,
+              !building.requiresLighthouseEmber || hasLighthouseEmber,
               let cost = building.cost, station.canPay(.credits(cost)) else { return false }
         if let chain = building.generatorUnlock, !board.generatorChains.contains(chain) {
             return board.emptyCount > 0
@@ -626,6 +627,13 @@ extension MergeGame {
             placement = (free, Generator(chain: chain))
         }
         guard station.build(building) else { return false }
+        if building.requiresLighthouseEmber {
+            if let position = BoardLayout.allPositions.first(where: { board[$0] == .item(.lighthouseEmber) }) {
+                board[position] = .empty
+            } else if let slot = storage.firstIndex(of: .lighthouseEmber) {
+                storage.remove(at: slot)
+            }
+        }
         if let (position, generator) = placement { board[position] = .generator(generator) }
         if building.id == Building.branchOffice && building.finishes {
             storageCapacity = min(storageCapacity + 1, Self.maximumStorageCapacity)

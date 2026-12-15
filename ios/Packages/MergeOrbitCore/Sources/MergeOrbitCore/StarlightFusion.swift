@@ -15,7 +15,7 @@ public struct StarlightFusion: Codable, Equatable, Sendable {
 
     static let durations: [TimeInterval] = [15, 18, 21, 25, 30].map { $0 * 60 }
 
-    private var duration: TimeInterval { Self.durations[output.level - 1] }
+    public var duration: TimeInterval { Self.durations[output.level - 1] }
 
     func normalized(at now: Date) -> Self {
         if readyAt <= now { return Self(output: output, readyAt: .distantPast) }

@@ -25,7 +25,7 @@ private func stockedGame(lateItems: Bool = false) -> MergeGame {
 
 // 자원과 진행도는 실제 저장 형식을 통해 주입해 게임에 테스트 전용 API를 두지 않는다.
 func funded(_ original: MergeGame, credits: Int = 0, dark: Int = 0,
-            chapter: Int = 1, finaleDelivered: Bool = false) throws -> MergeGame {
+            chapter: Int = 1, finaleDelivered: Bool = false, lightingEmber: Bool = false) throws -> MergeGame {
     let data = try JSONEncoder().encode(original)
     var json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     var station = try #require(json["station"] as? [String: Any])
@@ -34,6 +34,9 @@ func funded(_ original: MergeGame, credits: Int = 0, dark: Int = 0,
     if finaleDelivered { station["deliveredFinale"] = true }
     json["station"] = station
     json["chapter"] = chapter
+    if lightingEmber {
+        json["storage"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(original.storage + [.lighthouseEmber]))
+    }
     return try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: json))
 }
 
@@ -585,7 +588,7 @@ struct ChapterFlowTests {
             // Finale delivery has separate coverage. Keep this test focused on construction prices.
             if chapter == 7 {
                 game = try funded(game, credits: game.station.credits, dark: game.station.darkMatter,
-                                  chapter: chapter, finaleDelivered: true)
+                                  chapter: chapter, finaleDelivered: true, lightingEmber: true)
             }
             let startingGold = game.station.credits
             let easyOrder = game.station.orders[0]

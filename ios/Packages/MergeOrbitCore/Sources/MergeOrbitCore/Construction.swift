@@ -24,6 +24,8 @@ public struct Building: Identifiable, Equatable, Sendable {
     public let isUnlocked: Bool
     public let cost: Int?
     public var isComplete: Bool { stage == maxStage }
+    public var requiresFinaleDelivery: Bool { id == Self.lighthouseStairs && finishes }
+    public var requiresLighthouseEmber: Bool { id == Self.lighthouseTop && finishes }
 
     // ID는 챕터 번호 × 10 + 챕터 내 순서(1부터). 세이브에 표시명 대신 ID를 기록한다.
     static let dockingGate = 11
