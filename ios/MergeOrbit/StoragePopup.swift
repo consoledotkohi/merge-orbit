@@ -256,7 +256,14 @@ struct StoragePopup: View {
     }
 
     private var closeButton: some View {
-        CloseButton(label: "창고 닫기", action: close)
-            .accessibilityIdentifier("storage.close")
+        Button(action: close) {
+            Image(systemName: "xmark")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(ToyPlanetSurface.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("창고 닫기")
+        .accessibilityIdentifier("storage.close")
     }
 }
