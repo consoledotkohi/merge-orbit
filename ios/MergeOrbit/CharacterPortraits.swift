@@ -57,7 +57,7 @@ struct GuestPortrait: View {
     }
 }
 
-/// Crops the existing square artwork around the face for both avatar sizes.
+/// Frames the original artwork for the picker, profile and shared HUD.
 struct ProfilePortraitArt: View {
     let portrait: ProfilePortrait
     let side: CGFloat
@@ -65,6 +65,7 @@ struct ProfilePortraitArt: View {
     private var asset: String {
         switch portrait {
         case .yuri: "yuri-face-smile"
+        case .outfit(let item): item.id
         case .bibo: "vivo-face-joy"
         case .guest(.oldlumen): "oldlumen-clay-face"
         case .guest(let species): "\(species.rawValue)-face"
@@ -72,28 +73,31 @@ struct ProfilePortraitArt: View {
     }
 
     // Normalized artwork coordinates and crop width, centered on the facial features.
-    private var crop: (x: CGFloat, y: CGFloat, width: CGFloat) {
+    private var crop: (x: CGFloat, y: CGFloat, width: CGFloat, aspect: CGFloat) {
         switch portrait {
-        case .yuri: (0.50, 0.58, 0.74)
-        case .bibo: (0.48, 0.50, 0.66)
-        case .guest(.tinkerbot): (0.51, 0.55, 0.76)
-        case .guest(.porong): (0.49, 0.63, 0.76)
-        case .guest(.pengla): (0.48, 0.62, 0.72)
-        case .guest(.owlprof): (0.49, 0.58, 0.76)
-        case .guest(.kkumul): (0.48, 0.50, 0.77)
-        case .guest(.lumiwhale): (0.40, 0.61, 0.77)
-        case .guest(.oldlumen): (0.41, 0.45, 0.75)
-        case .guest: (0.50, 0.50, 0.84)
+        // Frame the face and upper outfit from the original 460 × 590 illustration.
+        case .outfit: (0.50, 260.0 / 590, 330.0 / 460, 590.0 / 460)
+        case .yuri: (0.50, 0.58, 0.74, 1)
+        case .bibo: (0.48, 0.50, 0.66, 1)
+        case .guest(.tinkerbot): (0.51, 0.55, 0.76, 1)
+        case .guest(.porong): (0.49, 0.63, 0.76, 1)
+        case .guest(.pengla): (0.48, 0.62, 0.72, 1)
+        case .guest(.owlprof): (0.49, 0.58, 0.76, 1)
+        case .guest(.kkumul): (0.48, 0.50, 0.77, 1)
+        case .guest(.lumiwhale): (0.40, 0.61, 0.77, 1)
+        case .guest(.oldlumen): (0.41, 0.45, 0.75, 1)
+        case .guest: (0.50, 0.50, 0.84, 1)
         }
     }
 
     var body: some View {
         let crop = crop
-        let artworkSide = side / crop.width
+        let artworkWidth = side / crop.width
+        let artworkHeight = artworkWidth * crop.aspect
         Image(asset)
             .resizable()
-            .frame(width: artworkSide, height: artworkSide)
-            .offset(x: (0.5 - crop.x) * artworkSide, y: (0.5 - crop.y) * artworkSide)
+            .frame(width: artworkWidth, height: artworkHeight)
+            .offset(x: (0.5 - crop.x) * artworkWidth, y: (0.5 - crop.y) * artworkHeight)
             .frame(width: side, height: side)
             .background(Palette.card)
             .clipShape(Circle())

@@ -137,8 +137,8 @@ private struct ProfilePortraitPicker: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(station.affinityUnlocked ? "손님 호감도 첫 하트로 사진을 열어요"
-                                                   : "손님 라운지 수리 후 첫 하트로 사진을 열어요")
+                    Text(station.affinityUnlocked ? "손님 첫 하트와 유리 의상 획득으로 사진을 열어요"
+                                                   : "손님 사진은 라운지 수리 후 첫 하트로, 유리 의상 사진은 의상 획득으로 열어요")
                         .font(.footnote.weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)
                     LazyVGrid(columns: columns, spacing: 8) {
@@ -160,14 +160,15 @@ private struct ProfilePortraitPicker: View {
 
     @ViewBuilder
     private func portraitCard(_ portrait: ProfilePortrait, station: StationProgress) -> some View {
-        let lock = portrait.lockedProgress(in: station.affinity)
+        let progress = portrait.lockedProgress(in: station.affinity)
+        let locked = !station.canSelectProfilePortrait(portrait)
         let selected = portrait == station.profilePortrait
         let shape = RoundedRectangle(cornerRadius: 14)
         let card = VStack(spacing: 3) {
             ProfilePortraitArt(portrait: portrait, side: 58)
-                .opacity(lock == nil ? 1 : 0.6)
+                .opacity(locked ? 0.6 : 1)
                 .overlay(alignment: .bottomTrailing) {
-                    if lock != nil || selected {
+                    if locked || selected {
                         Image(systemName: selected ? "checkmark.circle.fill" : "lock.fill")
                             .font(.system(size: 12, weight: .bold))
                             .frame(width: 20, height: 20)
@@ -178,10 +179,13 @@ private struct ProfilePortraitPicker: View {
                 .font(.jua(13))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            if let lock {
-                Label("\(lock.current)/\(lock.needed)", systemImage: "heart.fill")
+            if let progress {
+                Label("\(progress.current)/\(progress.needed)", systemImage: "heart.fill")
                     .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(ProfileColor.ink)
+            } else if locked {
+                Text("의상 획득 필요")
+                    .font(.system(size: 10, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 6)
@@ -192,10 +196,11 @@ private struct ProfilePortraitPicker: View {
                                     lineWidth: selected ? 2 : 1))
         .contentShape(shape)
 
-        if let lock {
+        if locked {
             card.accessibilityElement(children: .ignore)
                 .accessibilityLabel(portrait.name)
-                .accessibilityValue("잠김, 호감도 첫 하트 필요, 납품 \(lock.current)/\(lock.needed)")
+                .accessibilityValue(progress.map { "잠김, 호감도 첫 하트 필요, 납품 \($0.current)/\($0.needed)" }
+                                    ?? "잠김, 유리 의상 획득 필요")
         } else {
             Button {
                 store.selectProfilePortrait(portrait)
