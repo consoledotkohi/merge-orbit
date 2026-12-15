@@ -360,6 +360,8 @@ struct CellContent: View {
                         }
                 case .energyPiece(let piece):
                     energyPiece(amount: piece.amount, side: side)
+                case .special(let source) where source.kind == .starlightLens:
+                    ItemArt(name: source.assetName)
                 case .special(let source):
                     ItemArt(name: source.assetName)
                         .overlay(alignment: .topLeading) {

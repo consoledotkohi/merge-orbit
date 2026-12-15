@@ -655,6 +655,8 @@ private struct InfoBar: View {
     @ViewBuilder
     private func detail(_ cell: Cell?) -> some View {
         switch cell {
+        case .special(let source) where source.kind == .starlightLens:
+            Text(specialDetail(source))
         case .special(let source):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 3) {

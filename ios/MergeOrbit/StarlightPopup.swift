@@ -97,6 +97,7 @@ struct StarlightLensPopup: View {
                 .font(.caption2.weight(.semibold).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                .accessibilityLabel(fusion.map { remaining > 0 ? "\($0.output.name), \(slotDetail($0, remaining: remaining))" : $0.output.name } ?? "재료 2개")
             if let fusion, !ready {
                 ProgressView(value: 1 - remaining / fusion.duration)
                     .tint(ToyPlanetSurface.ink)
