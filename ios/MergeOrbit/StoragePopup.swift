@@ -17,17 +17,16 @@ struct StoragePopup: View {
         let cost: Int
     }
 
-    private static let ink = Color(red: 0.23, green: 0.12, blue: 0.33)
-    private static let cream = Color(red: 1, green: 0.96, blue: 0.91)
-    private static let rim = Color(red: 0.92, green: 0.57, blue: 0.81)
-    private static let spacing: CGFloat = 8
-    private static let panelInset: CGFloat = 18
+    private static let spacing: CGFloat = 4
+    private static let panelInset: CGFloat = 12
+
+    private var isStorageFull: Bool { game.storage.count >= game.storageCapacity }
 
     private var game: MergeGame { store.game }
 
     var body: some View {
         GeometryReader { geometry in
-            let width = min(geometry.size.width * 0.88, 340)
+            let width = min(max(0, geometry.size.width - 36), 340)
             let insets = geometry.safeAreaInsets
             let top = max(0, insets.bottom - insets.top)
             let bottom = max(0, insets.top - insets.bottom)
@@ -41,7 +40,7 @@ struct StoragePopup: View {
             .padding(.top, top)
             .padding(.bottom, bottom)
         }
-        .background { Color.black.opacity(0.64).ignoresSafeArea() }
+        .background { Color.black.opacity(0.54).ignoresSafeArea() }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
         .onAppear { titleFocused = true }
@@ -64,22 +63,12 @@ struct StoragePopup: View {
     }
 
     private func panel(width: CGFloat) -> some View {
-        let columnCount = textSize.isAccessibilitySize ? 2 : 5
-        let slot = textSize.isAccessibilitySize ? 64
-            : max(44, floor((width - 2 * Self.panelInset - 4 * Self.spacing) / 5))
-        return VStack(spacing: 12) {
-            VStack(spacing: 3) {
-                Text("화물 창고")
-                    .font(.title2.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityFocused($titleFocused)
-                Text("\(game.storage.count)/\(game.storageCapacity)칸 사용 중")
-                    .font(.subheadline)
-                    .accessibilityLabel("\(game.storageCapacity)칸 중 \(game.storage.count)칸 사용 중")
-                    .accessibilityIdentifier("storage.usage")
-            }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 16)
+        let availableWidth = width - 2 * Self.panelInset
+        let columnCount = textSize.isAccessibilitySize ? 2 : min(5, max(1, Int((availableWidth + Self.spacing) / (44 + Self.spacing))))
+        let slot = min(textSize.isAccessibilitySize ? 72 : 60,
+                       floor((availableWidth - CGFloat(columnCount - 1) * Self.spacing) / CGFloat(columnCount)))
+        return VStack(spacing: 8) {
+            header
 
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(slot), spacing: Self.spacing), count: columnCount),
                       spacing: Self.spacing) {
@@ -90,15 +79,18 @@ struct StoragePopup: View {
 
             if let cost = game.storageExpansionCost {
                 let balance = game.station.credits
-                VStack(spacing: 3) {
+                VStack(spacing: 2) {
                     Text("보유 금화 \(balance.formatted())")
                         .accessibilityIdentifier("storage.balance")
                     if !game.canExpandStorage {
-                        Text("금화 \((cost - balance).formatted()) 부족").bold()
+                        Text("금화 \((cost - balance).formatted()) 부족")
+                            .bold()
+                            .foregroundStyle(Color(red: 0.54, green: 0.24, blue: 0.16))
                             .accessibilityIdentifier("storage.shortage")
                     }
                 }
                 .font(.footnote)
+                .monospacedDigit()
                 .multilineTextAlignment(.center)
             }
 
@@ -106,32 +98,70 @@ struct StoragePopup: View {
                 Button {
                     store.store(from: position)
                 } label: {
-                    Label("\(item.name) 넣기", systemImage: "tray.and.arrow.down")
-                        .font(.subheadline.bold())
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 6) {
+                        ItemArt(name: item.assetName)
+                            .frame(width: 30, height: 30)
+                            .accessibilityHidden(true)
+                        Text("\(item.name) 넣기")
+                            .font(.subheadline.bold())
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background {
+                        let shape = RoundedRectangle(cornerRadius: 14)
+                        shape.fill(.linearGradient(
+                            colors: isStorageFull ? [ToyPlanetSurface.cream, ToyPlanetSurface.rose]
+                                : [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)],
+                            startPoint: .top, endPoint: .bottom
+                        ))
+                        .overlay { shape.strokeBorder(.white.opacity(0.65)) }
+                    }
+                    .contentShape(Rectangle())
                 }
-                .disabled(game.storage.count >= game.storageCapacity)
+                .disabled(isStorageFull)
+                .accessibilityIdentifier("storage.deposit")
             }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(Self.ink)
-        .padding(.horizontal, Self.panelInset)
-        .padding(.vertical, Self.panelInset)
+        .buttonStyle(StoragePressStyle())
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .padding(Self.panelInset)
         .frame(width: width)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 28)
-            shape.fill(Self.cream)
-                .overlay { shape.strokeBorder(Self.rim.gradient, lineWidth: 8) }
-                .shadow(color: .black.opacity(0.32), radius: 14, y: 8)
+            RoundedRectangle(cornerRadius: 22)
+                .fill(.linearGradient(
+                    colors: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)],
+                    startPoint: .top, endPoint: .bottom
+                ))
+                .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
                 .accessibilityHidden(true)
         }
-        .overlay(alignment: .topTrailing) {
-            closeButton.offset(x: 4, y: -18)
+        .padding(.vertical, 8)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 4) {
+            Color.clear.frame(width: 44, height: 1)
+                .accessibilityHidden(true)
+            VStack(spacing: 2) {
+                Text("화물 창고")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($titleFocused)
+                Text("\(game.storage.count)/\(game.storageCapacity)칸 사용 중")
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .accessibilityLabel("\(game.storageCapacity)칸 중 \(game.storage.count)칸 사용 중")
+                    .accessibilityIdentifier("storage.usage")
+                if isStorageFull {
+                    Text("창고가 가득 찼어요").font(.footnote.bold())
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+            closeButton
         }
-        .padding(.vertical, 24)
     }
 
     @ViewBuilder
@@ -146,7 +176,7 @@ struct StoragePopup: View {
                 }
             } label: {
                 ItemArt(name: item.assetName)
-                    .frame(width: side - 12, height: side - 12)
+                    .frame(width: side - 2, height: side - 2)
                     .frame(width: side, height: side)
                     .background { tile() }
                     .contentShape(Rectangle())
@@ -154,11 +184,7 @@ struct StoragePopup: View {
             .accessibilityLabel("\(index + 1)번 칸, \(item.name) \(item.level)단계 꺼내기")
             .accessibilityIdentifier("storage.item.\(index)")
         } else if index < game.storageCapacity {
-            tile()
-                .frame(width: side, height: side)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(index + 1)번 칸, 비어 있음")
-                .accessibilityIdentifier("storage.empty.\(index)")
+            inactiveCell(at: index, side: side, locked: false)
         } else if index == game.storageCapacity, let cost = game.storageExpansionCost {
             Button {
                 quote = ExpansionQuote(capacity: index, cost: cost)
@@ -166,39 +192,65 @@ struct StoragePopup: View {
             } label: {
                 VStack(spacing: 2) {
                     HStack(spacing: 3) {
-                        Image(decorative: "clay-plus").resizable().scaledToFit()
-                            .frame(width: 13, height: 13)
+                        Image(decorative: game.canExpandStorage ? "clay-plus" : "clay-lock").resizable().scaledToFit()
+                            .frame(width: 17, height: 17)
                         Image(decorative: "toy-planet-hud-coin").resizable().scaledToFit()
-                            .frame(width: 16, height: 16)
+                            .frame(width: 19, height: 19)
                     }
                     Text(cost.formatted())
-                        .font(.system(size: min(priceSize, side * 0.26), weight: .bold, design: .rounded))
+                        .font(.system(size: min(max(priceSize, 13), side * 0.27), weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
                         .padding(.horizontal, 3)
                 }
                 .frame(width: side, height: side)
-                .background { tile(selected: true) }
+                .background { tile(expansion: true) }
                 .contentShape(Rectangle())
             }
             .disabled(!game.canExpandStorage)
             .accessibilityLabel("\(index + 1)번 칸 확장, 금화 \(cost.formatted())")
             .accessibilityIdentifier("storage.expand")
         } else {
-            Image(decorative: "clay-lock")
-                .resizable().scaledToFit()
-                .frame(width: side * 0.54, height: side * 0.54)
-                .frame(width: side, height: side)
-                .background { tile() }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(index + 1)번 칸, 잠김")
-                .accessibilityIdentifier("storage.locked.\(index)")
+            inactiveCell(at: index, side: side, locked: true)
         }
     }
 
-    private func tile(selected: Bool = false) -> some View {
-        Image(decorative: selected ? "clay-board-selected" : "clay-board-cell").resizable()
+    private func inactiveCell(at index: Int, side: CGFloat, locked: Bool) -> some View {
+        ZStack {
+            tile(locked: locked)
+                .accessibilityHidden(true)
+            if locked {
+                Image(decorative: "clay-lock")
+                    .resizable().scaledToFit()
+                    .frame(width: side * 0.47, height: side * 0.47)
+            }
+            Color.clear
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(locked ? "\(index + 1)번 칸, 잠김" : "\(index + 1)번 칸, 비어 있음")
+                .accessibilityIdentifier(locked ? "storage.locked.\(index)" : "storage.empty.\(index)")
+        }
+        .frame(width: side, height: side)
+    }
+
+    private func tile(locked: Bool = false, expansion: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return Image(decorative: "clay-board-cell").resizable()
+            .scaleEffect(1.27)
+            .saturation(locked ? 0.35 : 0.67)
+            .clipShape(shape)
+            .overlay {
+                if expansion {
+                    shape.fill(Color(red: 1, green: 0.91, blue: 0.67).opacity(0.50))
+                    shape.strokeBorder(Color(red: 0.76, green: 0.48, blue: 0.16).opacity(0.65))
+                }
+            }
+    }
+
+    private struct StoragePressStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.brightness(configuration.isPressed ? -0.08 : 0)
+        }
     }
 
     private var closeButton: some View {
