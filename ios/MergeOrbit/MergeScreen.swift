@@ -67,7 +67,7 @@ struct MergeScreen: View {
 
     private func station(_ layout: StationLayout) -> some View {
         VStack(spacing: 0) {
-            StationHUD(store: store, width: layout.width, spacing: layout.controlGap,
+            StationHUD(store: store, width: layout.width, spacing: layout.controlGap, showsMultiplier: true,
                        onProfile: { page = .profile },
                        onEnergy: { store.isEnergyPanelOpen.toggle() },
                        onMatter: { page = .matter })

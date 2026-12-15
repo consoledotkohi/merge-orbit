@@ -6,6 +6,7 @@ struct StationHUD: View {
     let store: GameStore
     let width: CGFloat
     var spacing: CGFloat = 4
+    var showsMultiplier = false
     var onProfile: (() -> Void)?
     var onEnergy: (() -> Void)?
     var onMatter: (() -> Void)?
@@ -15,21 +16,26 @@ struct StationHUD: View {
     private let touchSide: CGFloat = 44
     private var chipCount: CGFloat { onClose == nil ? 4 : 5 }
 
-    private var narrow: Bool { width < 390 || onClose != nil }
-    private var hasMultiplier: Bool { onEnergy != nil && store.game.availableMultipliers.count > 1 }
+    private var narrow: Bool { chipWidth < 90 }
+    private var hasMultiplier: Bool { showsMultiplier && store.game.availableMultipliers.count > 1 }
     private var availableWidth: CGFloat { width - (chipCount - 1) * spacing - (onClose == nil ? 0 : touchSide) }
     private var energyGroupWidth: CGFloat {
         max(availableWidth / 4, hasMultiplier ? 2 * touchSide : touchSide)
     }
     private var chipWidth: CGFloat { (availableWidth - energyGroupWidth) / 3 }
 
-    private var showsFullBalances: Bool { onEnergy == nil }
-    private var currencyIconSize: CGFloat { showsFullBalances ? min(28, chipWidth * 0.32) : 28 }
+    private var chipIconSize: CGFloat { iconSize(in: chipWidth) }
+    private var energyWidth: CGFloat { energyGroupWidth - (hasMultiplier ? touchSide : 0) }
+
+    private func iconSize(in width: CGFloat) -> CGFloat {
+        min(28, floor(width * 0.34))
+    }
 
     var body: some View {
         HStack(spacing: spacing) {
             control(onProfile) {
-                Chip(narrow: narrow, icon: "toy-planet-hud-star", value: store.game.station.level)
+                Chip(narrow: narrow, icon: "toy-planet-hud-star", value: store.game.station.level,
+                     iconSize: chipIconSize)
                     .overlay(alignment: .bottom) {
                         ProgressView(value: Double(store.game.station.experience),
                                      total: Double(store.game.station.experiencePerLevel))
@@ -50,12 +56,12 @@ struct StationHUD: View {
                         value: store.game.energy.current,
                         dimmed: store.game.energy.current == 0,
                         next: store.game.energy.timeUntilNext(now: store.now),
-                        iconSize: hasMultiplier && energyGroupWidth < 110 ? 16 : 28,
+                        iconSize: iconSize(in: energyWidth),
                         showsFace: false
                     )
                     .pulse(reduced ? 0 : store.energyBumpToken)
                 }
-                .frame(width: energyGroupWidth - (hasMultiplier ? touchSide : 0))
+                .frame(width: energyWidth)
                 .accessibilityLabel("에너지 \(store.game.energy.current), 최대 \(Energy.capacity)")
                 .accessibilityHint(onEnergy == nil ? "" : "에너지 충전 열기")
                 if hasMultiplier {
@@ -85,13 +91,13 @@ struct StationHUD: View {
             }
 
             Chip(narrow: narrow, icon: Currency.credits.icon, value: store.game.station.credits,
-                 iconSize: currencyIconSize, showsFullValue: showsFullBalances)
+                 iconSize: chipIconSize)
                 .accessibilityElement(children: .ignore)
                 .frame(width: chipWidth)
                 .accessibilityLabel("금화 \(store.game.station.credits)")
             control(onMatter) {
                 Chip(narrow: narrow, icon: Currency.darkMatter.icon, value: store.game.station.darkMatter,
-                     iconSize: currencyIconSize, showsFullValue: showsFullBalances)
+                     iconSize: chipIconSize)
             }
             .frame(width: chipWidth)
             .accessibilityLabel("다이아 \(store.game.station.darkMatter)")
@@ -122,25 +128,20 @@ private struct Chip: View {
     var next: TimeInterval?
     var iconSize: CGFloat = 28
     var showsFace = true
-    var showsFullValue = false
 
     private static let numberSize: CGFloat = 15
     private static let minimumNumberScale: CGFloat = 0.7
 
-    private var displayValue: String {
-        if value >= 10_000_000_000_000_000 { return "\(value / 10_000_000_000_000_000)경" }
-        if value >= 1_000_000_000_000 { return "\(value / 1_000_000_000_000)조" }
-        if value >= 100_000_000 { return "\(value / 100_000_000)억" }
-        if value >= 10_000 { return "\(value / 10_000)만" }
-        return String(value)
-    }
-
-    // Keep full values in the controls' accessibility labels. The short fallback
-    // keeps a leading digit and its magnitude when even the compact value is too wide.
-    private var shortestValue: String {
-        let digits = String(value.magnitude)
+    private var compactValue: String {
+        let magnitude = value.magnitude
         let sign = value < 0 ? "-" : ""
-        return "\(sign)\(digits.prefix(1))e\(digits.count - 1)"
+        switch magnitude {
+        case 10_000_000_000_000_000...: return "\(sign)\(magnitude / 10_000_000_000_000_000)경"
+        case 1_000_000_000_000...: return "\(sign)\(magnitude / 1_000_000_000_000)조"
+        case 100_000_000...: return "\(sign)\(magnitude / 100_000_000)억"
+        case 10_000...: return "\(sign)\(magnitude / 10_000)만"
+        default: return value.formatted()
+        }
     }
 
     private func number(_ value: String, size: CGFloat) -> some View {
@@ -158,20 +159,15 @@ private struct Chip: View {
                 .opacity(dimmed ? 0.4 : 1)
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
-                Group {
-                    if showsFullValue {
-                        Text(value.formatted())
-                            .font(.system(size: Self.numberSize, weight: .heavy, design: .rounded))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.1)
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            number(displayValue, size: Self.numberSize)
-                            number(displayValue, size: Self.numberSize * Self.minimumNumberScale)
-                            number(shortestValue, size: Self.numberSize * Self.minimumNumberScale)
-                        }
-                    }
+                ViewThatFits(in: .horizontal) {
+                    number(value.formatted(), size: Self.numberSize)
+                    number(value.formatted(), size: Self.numberSize * Self.minimumNumberScale)
+                    number(compactValue, size: Self.numberSize)
+                    Text(compactValue)
+                        .font(.system(size: Self.numberSize * Self.minimumNumberScale,
+                                      weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
                 }
                 .foregroundStyle(ToyPlanetSurface.ink)
                 .contentTransition(reduced ? .identity : .numericText(value: Double(value)))
