@@ -82,7 +82,7 @@ struct ToyPlanetButton: View {
                                     .accessibilityHidden(true)
                             }
                         Text(kind.title)
-                            .font(.system(size: pointSize, weight: .heavy, design: .rounded))
+                            .font(.jua(pointSize))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .frame(height: labelHeight)

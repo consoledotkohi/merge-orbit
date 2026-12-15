@@ -53,3 +53,27 @@ struct StarField: View {
         .accessibilityHidden(true)
     }
 }
+
+extension Font {
+    static func jua(_ size: CGFloat) -> Font {
+        .custom("Jua-Regular", fixedSize: size)
+    }
+
+    // Match the system text styles at the game's fixed Large content size.
+    static func jua(_ style: Font.TextStyle) -> Font {
+        let size: CGFloat = switch style {
+        case .largeTitle: 34
+        case .title: 28
+        case .title2: 22
+        case .title3: 20
+        case .headline, .body: 17
+        case .callout: 16
+        case .subheadline: 15
+        case .footnote: 13
+        case .caption: 12
+        case .caption2: 11
+        @unknown default: 17
+        }
+        return jua(size)
+    }
+}

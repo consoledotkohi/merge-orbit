@@ -95,7 +95,6 @@ struct OrderStrip: View {
         let item: Item
         var quantity: Int
         var id: Item { item }
-        var title: String { quantity == 1 ? item.name : "\(item.name) ×\(quantity)" }
     }
 
     private func requirements(_ order: SupplyOrder) -> [Requirement] {
@@ -171,7 +170,7 @@ struct OrderStrip: View {
 
         return OrderPopup(close: { replacement = nil }) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(name).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text(name).font(.jua(.title3)).accessibilityAddTraits(.isHeader)
                 Text(orderStatus(order, ready: order.isReady(on: store.game.board)))
                 if station.affinityUnlocked {
                     GuestAffinity(name: order.guestName,
@@ -181,7 +180,9 @@ struct OrderStrip: View {
                 ForEach(requirements(order)) { group in
                     let owned = store.game.board.count(of: group.item)
                     let discovery = store.game.discovered.contains(group.item) ? "" : " · 미발견"
-                    Text("\(group.title) · 보유 \(owned)개\(discovery)")
+                    let itemName = Text(group.item.name).font(.jua(.body))
+                    let quantity = group.quantity == 1 ? "" : " ×\(group.quantity)"
+                    Text("\(itemName)\(quantity) · 보유 \(owned)개\(discovery)")
                 }
                 Text("금화 \(reward.credits) · 경험치 \(reward.experience)")
                 if reward.darkMatter > 0 {
@@ -194,7 +195,7 @@ struct OrderStrip: View {
                             .accessibilityLabel("무료 교체까지 \(left)초")
                         if !store.game.board.isStuck {
                             Text("보유 금화 \(station.credits)")
-                            OrderPopupAction(title: "금화 \(paid)개로 바로 교체", fill: OrderCounterColor.gold) {
+                            OrderPopupAction(title: "금화 \(paid)개로 바로 교체", includesPrice: true, fill: OrderCounterColor.gold) {
                                 if store.replaceOrder(id: order.id, maxCost: paid) { replacement = nil }
                             }
                             .disabled(paid > station.credits)
@@ -606,6 +607,7 @@ private struct OrderPopup<Content: View>: View {
 
 private struct OrderPopupAction: View {
     let title: String
+    var includesPrice = false
     let fill: Color
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
@@ -613,7 +615,7 @@ private struct OrderPopupAction: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.body.bold())
+                .font(includesPrice ? .body.bold() : .jua(.body))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)
@@ -649,7 +651,7 @@ struct OrderRecipePopup: View {
     var body: some View {
         OrderPopup(scrollID: path, back: path.isEmpty ? nil : { path.removeLast() }, close: close) {
             VStack(spacing: 12) {
-                Text(choosing ? "제작법을 볼 품목" : itemTitle(item)).font(.title3.bold())
+                Text(choosing ? "제작법을 볼 품목" : itemTitle(item)).font(.jua(.title3))
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($titleFocused)
@@ -690,7 +692,7 @@ struct OrderRecipePopup: View {
         title: String, result: Item, @ViewBuilder inputs: () -> Inputs
     ) -> some View {
         VStack(spacing: 10) {
-            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(title).font(.jua(.headline)).accessibilityAddTraits(.isHeader)
             inputs()
             Image(systemName: "arrow.down")
                 .foregroundStyle(OrderPopupStyle.ink)
@@ -700,14 +702,14 @@ struct OrderRecipePopup: View {
     }
 
     private func source(for chain: ItemChain) -> some View {
-        let name = "생산원 · \(chain.generatorName)"
+        let name = Text(chain.generatorName).font(.jua(.subheadline))
         let availability: String
         if let building = chain.generatorUnlockBuildingName, !generatorChains.contains(chain) {
             availability = " · 잠김 (\(chain.unlockChapter)장 \(building) 완공)"
         } else {
             availability = ""
         }
-        return Text(name + availability)
+        return Text("생산원 · \(name)\(availability)")
             .font(.subheadline)
             .multilineTextAlignment(.center)
     }
@@ -748,7 +750,7 @@ struct OrderRecipePopup: View {
             art(item.assetName)
             VStack(alignment: .leading, spacing: 2) {
                 if let detail { Text(detail) }
-                Text(itemTitle(item)).bold()
+                Text(itemTitle(item)).font(.jua(.body))
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -901,7 +903,7 @@ struct RewardFlight: View {
             }
             if arrived {
                 VStack {
-                    if result.leveledUp { Text("레벨업!") }
+                    if result.leveledUp { Text("레벨업!").font(.jua(.caption)) }
                     Label {
                         Text("+\(credits) 금화")
                     } icon: {

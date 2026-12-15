@@ -59,7 +59,7 @@ struct CooldownOverlay: View {
             .frame(width: 88, height: 88)
             .accessibilityHidden(true)
 
-            Text(source.name).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(source.name).font(.jua(.headline)).accessibilityAddTraits(.isHeader)
             Text("다시 충전까지 \(String(format: "%02d:%02d", left / 60, left % 60))")
                 .font(.title3.bold()).monospacedDigit()
                 .accessibilityLabel("다시 충전까지 \(left / 60)분 \(left % 60)초")
@@ -111,7 +111,7 @@ struct LevelUpOverlay: View {
                     .scaleEffect(shown || reduced ? 1 : 0.4)
                     .accessibilityHidden(true)
                 Text("레벨업!")
-                    .font(.system(.title2, design: .rounded, weight: .black))
+                    .font(.jua(.title2))
                     .accessibilityLabel("레벨 \(notice.level) 달성")
                     .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 8) {
@@ -124,7 +124,7 @@ struct LevelUpOverlay: View {
                 .frame(maxWidth: .infinity)
                 .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("보상").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("보상").font(.jua(.headline)).accessibilityAddTraits(.isHeader)
                     let layout = textSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(spacing: 8))
                         : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
@@ -194,7 +194,7 @@ struct BuildCompleteOverlay: View {
                 }
                 Button(action: close) {
                     Text("확인")
-                        .font(.headline)
+                        .font(.jua(.headline))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, minHeight: 56)
@@ -243,7 +243,7 @@ struct BuildCompleteOverlay: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(notice.stage - 1)단계에서 \(notice.stage)단계")
             Text("\(notice.name) \(notice.stage)단계 완성!")
-                .font(.system(size: titleSize, weight: .black, design: .rounded))
+                .font(.jua(titleSize))
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
             if notice.buildingID == 11 && notice.stage == 1 {
@@ -255,7 +255,7 @@ struct BuildCompleteOverlay: View {
                     VillageClayIcon("clay-check", symbol: "lock.open.fill")
                         .frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("해금").font(.caption.bold())
+                        Text("해금").font(.jua(.caption))
                         Text(unlock).font(.subheadline.bold())
                     }
                     Spacer(minLength: 0)
@@ -408,7 +408,7 @@ struct CutscenePlayer: View {
 
     private func speaker(_ line: Cutscene.Line) -> some View {
         Text(line.speaker.title)
-            .font(.system(size: labelSize, weight: .heavy, design: .rounded))
+            .font(.jua(labelSize))
             .foregroundStyle(.white)
             .padding(.horizontal, 18).padding(.vertical, 5)
             .background(line.speaker.tint, in: Capsule())
@@ -466,7 +466,7 @@ struct AffinityOverlay: View {
                     .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
                     .accessibilityHidden(true)
                 Text(guest.name)
-                    .font(.system(.title2, design: .rounded, weight: .heavy))
+                    .font(.jua(.title2))
                     .accessibilityAddTraits(.isHeader)
                 Text(movedIn ? "\(guest.name)이(가) 마을에 입주했어요!" : "호감도 \(stage)단계")
                     .font(.headline)
@@ -530,7 +530,7 @@ struct WarpMap: View {
             HStack(spacing: 10) {
                 CloseButton(label: "워프 지도 닫기") { dismiss() }
                 Text("워프 지도")
-                    .font(.system(.title3, design: .rounded, weight: .heavy))
+                    .font(.jua(.title3))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
@@ -608,7 +608,7 @@ struct WarpMap: View {
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text(name)
-                    .font(.system(.headline, design: .rounded, weight: .heavy))
+                    .font(.jua(.headline))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 5) {
                     if !current {

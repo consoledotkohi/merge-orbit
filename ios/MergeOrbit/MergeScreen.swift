@@ -733,10 +733,14 @@ private struct InfoBar: View {
         default:
             (guidance.text, "")
         }
+        let titleFont: Font = switch selection {
+        case .item, .generator, .special: .jua(.subheadline)
+        default: .system(.subheadline, design: .rounded, weight: .heavy)
+        }
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(summary.0)
-                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .font(titleFont)
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
                     .layoutPriority(1)
@@ -798,7 +802,7 @@ private struct InfoBar: View {
                 }
                 if let offer {
                     HStack(spacing: 3) {
-                        Text("건너뛰기")
+                        Text("건너뛰기").font(.jua(.caption))
                         Image(decorative: "toy-planet-hud-darkmatter").resizable().frame(width: 13, height: 13)
                             .clipShape(Circle()).accessibilityLabel("다크 매터")
                         Text("\(offer.cost)")
@@ -850,7 +854,7 @@ private struct EnergyPanel: View {
         VStack(spacing: 8) {
             HStack {
                 Label {
-                    Text("에너지 \(energy.current) / \(Energy.capacity)")
+                    Text("\(Text("에너지").font(.jua(.headline))) \(energy.current) / \(Energy.capacity)")
                 } icon: {
                     Image(decorative: "toy-planet-hud-bolt").resizable().scaledToFit()
                         .frame(width: 28, height: 28)
@@ -976,7 +980,7 @@ private struct EnergyPanel: View {
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(title).bold()
+                    Text(title).font(.jua(.subheadline))
                     Spacer(minLength: 4)
                     HStack(spacing: 3) {
                         Image(decorative: "toy-planet-hud-bolt").resizable().scaledToFit()
@@ -1067,8 +1071,8 @@ private struct DiscoveryBanner: View {
             ItemArt(name: item.assetName).frame(width: 46, height: 46)
                 .background(ToyPlanetPanels.lavender, in: Circle())
             VStack(alignment: .leading, spacing: 0) {
-                Text("도감에 추가!").font(.system(size: 12, weight: .heavy, design: .rounded))
-                Text(item.name).font(.system(size: 18, weight: .heavy, design: .rounded))
+                Text("도감에 추가!").font(.jua(12))
+                Text(item.name).font(.jua(18))
             }
             Spacer(minLength: 8)
             Text("Lv\(item.level)").font(.system(size: 12, weight: .heavy, design: .rounded))
@@ -1117,7 +1121,7 @@ private struct StationHeader: View {
                 .accessibilityHint("탭하여 닫기")
                 .dynamicTypeSize(...DynamicTypeSize.xLarge)
             } else {
-                Text("오빗 7호").font(.headline.bold())
+                Text("오빗 7호").font(.jua(.headline))
             }
             Spacer(minLength: 0)
             Image("cell-scrap").resizable().frame(width: 30, height: 30)
@@ -1156,7 +1160,7 @@ struct StorageExpansion: View {
                 HStack {
                     Image(decorative: credits ? "toy-planet-hud-coin" : "toy-planet-hud-darkmatter")
                         .resizable().scaledToFit().frame(width: 24, height: 24)
-                    Text("한 칸 확장 · \(credits ? "금화" : "다크 매터") \(price.amount)")
+                    Text("\(Text("한 칸 확장").font(.jua(.caption))) · \(credits ? "금화" : "다크 매터") \(price.amount)")
                     Text("보유 \(balance)").foregroundStyle(.secondary)
                 }
                 .font(.caption.bold()).frame(height: 44)

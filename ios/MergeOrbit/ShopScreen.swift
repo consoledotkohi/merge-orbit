@@ -83,7 +83,7 @@ struct ShopScreen: View {
             } label: {
                 HStack(spacing: 8) {
                     Text(selectedTitle)
-                        .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                        .font(.jua(.subheadline))
                         .fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
@@ -109,7 +109,7 @@ struct ShopScreen: View {
     private var heading: some View {
         ZStack(alignment: .leading) {
             Text("상점")
-                .font(.system(.title2, design: .rounded, weight: .heavy))
+                .font(.jua(.title2))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 52)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -171,7 +171,7 @@ struct ShopScreen: View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(CosmeticKind.allCases, id: \.self) { kind in
                 Text(kind.title)
-                    .font(.system(.headline, design: .rounded, weight: .heavy))
+                    .font(.jua(.headline))
                     .accessibilityAddTraits(.isHeader)
                 productGrid(CosmeticCatalog.all.filter { $0.kind == kind }, columns: columns) { item, neighbor in
                     CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 },
@@ -205,7 +205,7 @@ struct ShopScreen: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         return VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(.headline, design: .rounded, weight: .heavy))
+            Text(title).font(.jua(.headline))
                 .accessibilityAddTraits(.isHeader)
             Text("\(subtitle) · \(tag)").font(.subheadline)
             layout {
@@ -380,7 +380,7 @@ private struct ShopActionStyle: ButtonStyle {
             }
         }
         configuration.label
-            .font(.system(.subheadline, design: .rounded, weight: .heavy))
+            .font(tone == .action ? .jua(.subheadline) : .system(.subheadline, design: .rounded, weight: .heavy))
             .foregroundStyle(ToyPlanetSurface.ink)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
@@ -432,7 +432,7 @@ private struct ShopPriceLabel: View {
 
     private var priceText: some View {
         let value = price.label.replacingOccurrences(of: "다크 매터", with: unbrokenDarkMatter)
-        return Text("\(title) ·\u{00A0}\(value)")
+        return Text("\(Text(title).font(.jua(.subheadline))) ·\u{00A0}\(value)")
     }
 }
 
@@ -485,7 +485,7 @@ private struct ShopStorageCard: View {
                     .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("창고 칸 확장").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("창고 칸 확장").font(.jua(.headline)).accessibilityAddTraits(.isHeader)
                     Text(price == nil ? "\(capacity)칸" : "\(capacity)칸 → \(capacity + 1)칸")
                         .font(.subheadline.bold())
                 }
@@ -701,8 +701,7 @@ struct CosmeticTile: View {
             .accessibilityLabel("\(item.name) 미리보기")
             .accessibilityHidden(!shopStyle || item.art == nil || preview == nil)
             Text(item.name)
-                .font(shopStyle ? .system(.subheadline, design: .rounded, weight: .bold)
-                      : .system(size: 12, weight: .bold, design: .rounded))
+                .font(shopStyle ? .jua(.subheadline) : .jua(12))
                 .lineLimit(shopStyle ? nil : 1)
                 .fixedSize(horizontal: false, vertical: shopStyle)
                 .multilineTextAlignment(.center)
@@ -729,7 +728,11 @@ struct CosmeticTile: View {
                 ShopStatusLabel(title: "착용 중", symbol: .check, fill: ToyPlanetPanels.mint, fillsRow: true)
                     .accessibilityLabel("\(item.name), 착용 중")
             } else {
-                Button(equipped ? "착용 중" : "착용") { store.equipCosmetic(item.id) }
+                Button {
+                    store.equipCosmetic(item.id)
+                } label: {
+                    Text(equipped ? "착용 중" : "착용").font(.jua(.subheadline))
+                }
                     .cosmeticAction(shopStyle: shopStyle, tone: .action, legacy: equipped ? .grey : .sky)
                     .disabled(equipped)
                     .accessibilityLabel(equipped ? "\(item.name), 착용 중" : "\(item.name) 착용")
@@ -823,7 +826,7 @@ private struct CosmeticPreview: View {
         VStack(spacing: 8) {
             HStack {
                 CloseButton { dismiss() }
-                Text(item.name).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text(item.name).font(.jua(.title3)).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
             }
             ScrollView {
@@ -925,7 +928,7 @@ private struct SeasonPassTab: View {
             seasonTime(pass, now: store.now)
             VStack(alignment: .leading, spacing: 10) {
                 Text("받을 수 있는 무료 보상")
-                    .font(.headline).accessibilityAddTraits(.isHeader)
+                    .font(.jua(.headline)).accessibilityAddTraits(.isHeader)
                 if let receipt {
                     Label {
                         Text(receipt)
@@ -995,7 +998,7 @@ private struct SeasonPassTab: View {
                     }
                 }
             } label: {
-                Text("무료 보상 기록과 다음 단계").font(.headline)
+                Text("무료 보상 기록과 다음 단계").font(.jua(.headline))
             }
             .disclosureGroupStyle(SeasonDisclosureStyle(asset: ClayIcon.Kind.gift.asset))
 
@@ -1013,7 +1016,7 @@ private struct SeasonPassTab: View {
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("프리미엄 보상 미리보기").font(.headline)
+                    Text("프리미엄 보상 미리보기").font(.jua(.headline))
                     Text("\(won(9_900)) · 결제 준비 중").font(.subheadline)
                 }
             }
@@ -1061,7 +1064,7 @@ private struct SeasonPassTab: View {
     private func progressCard(_ pass: SeasonPass, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(pass.info.title)
-                .font(.title2.weight(.heavy)).accessibilityAddTraits(.isHeader)
+                .font(.jua(.title2)).accessibilityAddTraits(.isHeader)
             Text("\(pass.tier)/\(SeasonInfo.tiers) 단계")
                 .font(.subheadline.bold().monospacedDigit())
             if let progress = pass.progress {
@@ -1127,7 +1130,7 @@ private struct SeasonPassTab: View {
 
     private func rewardDetails(_ title: String, state: String, symbol: ClayIcon.Kind) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.headline)
+            Text(title).font(.jua(.headline))
             Label {
                 Text(state)
             } icon: {

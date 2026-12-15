@@ -90,7 +90,7 @@ struct ProfileSheet: View {
     }
 
     private var profileName: some View {
-        Text("유리").font(.system(size: nameSize, weight: .heavy, design: .rounded))
+        Text("유리").font(.jua(nameSize))
     }
 
     private func profileLevel(_ level: Int) -> some View {
@@ -129,13 +129,13 @@ private struct Catalog: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(chain.generatorName).font(.headline.bold()).fixedSize()
+                    Text(chain.generatorName).font(.jua(.headline)).fixedSize()
                     Text("\(known.count) / \(ItemChain.maxLevel)").font(.subheadline.bold()).fixedSize()
                     Spacer(minLength: 0)
                     Text("전체 \(discovered.count) / 61").font(.caption.bold()).fixedSize()
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(chain.generatorName).font(.headline.bold())
+                    Text(chain.generatorName).font(.jua(.headline))
                     Text("\(known.count) / \(ItemChain.maxLevel) · 전체 \(discovered.count) / 61")
                         .font(.subheadline.bold())
                 }
@@ -236,7 +236,7 @@ private struct Catalog: View {
                         art
                     }
                     VStack(alignment: .leading, spacing: 3) {
-                        if discovered { Text(item.name).font(.headline.bold()) }
+                        if discovered { Text(item.name).font(.jua(.headline)) }
                         Text(discovered ? "발견함" : "미발견").font(.subheadline.bold())
                         if !discovered { Text(hint).font(.subheadline) }
                     }
@@ -248,7 +248,7 @@ private struct Catalog: View {
                     levelChip
                     art
                     Text(discovered ? item.name : "미발견")
-                        .font(.caption.bold()).multilineTextAlignment(.center)
+                        .font(discovered ? .jua(.caption) : .caption.bold()).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -295,7 +295,7 @@ private struct GuestList: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 8))
             heading {
-                Text("손님 호감도").font(.headline.bold()).accessibilityAddTraits(.isHeader)
+                Text("손님 호감도").font(.jua(.headline)).accessibilityAddTraits(.isHeader)
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                 Text("입주 \(store.game.station.residents.count) / \(Guest.all.count)").font(.caption.bold())
             }
@@ -368,7 +368,7 @@ private struct GuestList: View {
             .brightness(story == nil ? -1 : 0).opacity(story == nil ? 0.4 : 1)
             .accessibilityHidden(true)
         let title = VStack(alignment: .leading, spacing: 2) {
-            Text(story == nil ? "아직 못 만난 손님" : guest.name).font(.headline.bold())
+            Text(story == nil ? "아직 못 만난 손님" : guest.name).font(story == nil ? .headline.bold() : .jua(.headline))
             if story == nil {
                 Text("챕터 \(guest.chapter) 마을에서 만나요").font(.caption)
             }
@@ -425,7 +425,7 @@ private struct GuestList: View {
     }
 
     private var storyBadge: some View {
-        Text("사연 보기").font(.subheadline.bold())
+        Text("사연 보기").font(.jua(.subheadline))
             .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
             .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 12))
             .accessibilityHidden(true)
@@ -442,7 +442,7 @@ private struct GuestVisitors: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("방문객").font(.headline.bold()).accessibilityAddTraits(.isHeader)
+            Text("방문객").font(.jua(.headline)).accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 52, maximum: 72), spacing: 8)], spacing: 8) {
                 ForEach(Self.portraits, id: \.0) { asset, name in
                     Image(asset)
@@ -494,7 +494,7 @@ private struct GuestStorySheet: View {
             HStack(alignment: .top, spacing: 10) {
                 GuestFullBody(guest: guest).frame(width: 72, height: 92)
                     .accessibilityHidden(true)
-                Text(guest.name).font(.headline.bold()).accessibilityAddTraits(.isHeader)
+                Text(guest.name).font(.jua(.headline)).accessibilityAddTraits(.isHeader)
             }
             Hearts(stage: hearts, size: 16)
             status(affinity)
@@ -579,7 +579,7 @@ private struct WardrobePanel: View {
                             Image(decorative: kind == .outfit ? "clay-outfit" : "clay-paint")
                                 .resizable().scaledToFit().frame(width: 24, height: 24)
                         }
-                        Text(kind.title).font(.headline.bold())
+                        Text(kind.title).font(.jua(.headline))
                             .accessibilityAddTraits(.isHeader)
                     }
                     let count = typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3
@@ -609,7 +609,7 @@ private struct WardrobePanel: View {
                     }
                 }
                 .accessibilityHidden(true)
-            Text(item.name).font(.subheadline.bold())
+            Text(item.name).font(.jua(.subheadline))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if item.kind.isEquippable {
@@ -651,7 +651,7 @@ private struct WardrobePanel: View {
     }
 
     private func wardrobeStatus(_ text: String, fill: Color) -> some View {
-        Text(text).font(.caption.bold())
+        Text(text).font(.jua(.caption))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 4)

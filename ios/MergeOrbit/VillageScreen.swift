@@ -46,7 +46,7 @@ struct VillageScreen: View {
                     if isRevisiting {
                         Button { visitingChapter = nil } label: {
                             Label("현재 마을로", systemImage: "chevron.left")
-                                .font(.subheadline.bold())
+                                .font(.jua(.subheadline))
                                 .padding(.horizontal, 12)
                                 .frame(minWidth: 44, minHeight: 44)
                                 .background(Self.cream, in: Capsule())
@@ -109,7 +109,7 @@ struct VillageScreen: View {
                     VillageClayIcon("clay-merge", symbol: "square.grid.3x3.fill")
                         .frame(width: 37, height: 37)
                     Text("머지")
-                        .font(.system(size: mergeLabelSize, weight: .heavy, design: .rounded))
+                        .font(.jua(mergeLabelSize))
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 5)
@@ -253,7 +253,7 @@ struct VillageScreen: View {
                 : AnyLayout(HStackLayout(spacing: 8))
             heading {
                 Text(isRevisiting ? "복구 완료 건물" : "수리")
-                    .font(.headline).accessibilityAddTraits(.isHeader)
+                    .font(.jua(.headline)).accessibilityAddTraits(.isHeader)
                 if !isRevisiting {
                     Text("지금 고칠 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.credits }.count)")
                         .font(.caption.bold())
@@ -267,7 +267,7 @@ struct VillageScreen: View {
             if !isRevisiting, chapter > 2 {
                 Button { showsPenguinMarket = true } label: {
                     HStack {
-                        Label("펭귄 마켓", systemImage: "building.2")
+                        Label("펭귄 마켓", systemImage: "building.2").font(.jua(.subheadline))
                         Spacer()
                         Image(systemName: "chevron.right")
                     }
@@ -378,7 +378,7 @@ struct VillageScreen: View {
 
     private func summary(_ building: Building) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(building.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text(building.name).font(.jua(.headline)).fixedSize(horizontal: false, vertical: true)
             if building.isComplete || !building.isUnlocked {
                 HStack(spacing: 4) {
                     VillageClayIcon(building.isComplete ? "clay-check" : "clay-lock",
@@ -429,7 +429,7 @@ private struct PenguinMarketSheet: View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
                 Text("펭귄 마켓")
-                    .font(.system(.title2, design: .rounded, weight: .heavy))
+                    .font(.jua(.title2))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
@@ -521,7 +521,7 @@ private struct PenguinMarketSheet: View {
                     .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 14))
                     .accessibilityHidden(true)
                 Text(chain.generatorName)
-                    .font(.headline)
+                    .font(.jua(.headline))
                     .accessibilityAddTraits(.isHeader)
                 if let level {
                     if price != nil {
@@ -550,7 +550,7 @@ private struct PenguinMarketSheet: View {
                                 .resizable().scaledToFit()
                                 .frame(width: 24, height: 24)
                                 .accessibilityHidden(true)
-                            Text("구매")
+                            Text("구매").font(.jua(.subheadline))
                             Text("금화 \(price.formatted())").monospacedDigit()
                         }
                     }
@@ -948,7 +948,7 @@ private struct VillageWarpHeader: View {
                         .font(.system(size: 22, weight: .bold))
                         .accessibilityHidden(true)
                     Text(name)
-                        .font(.title3.weight(.heavy))
+                        .font(.jua(.title3))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

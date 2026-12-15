@@ -172,7 +172,7 @@ struct TabPills<Tab: Hashable>: View {
                 withAnimation(reduced ? nil : .easeInOut(duration: 0.2)) { selection = tab }
             } label: {
                 Text(title)
-                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .font(.jua(.subheadline))
                     .foregroundStyle(ToyPlanetSurface.ink)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: singleLine, vertical: true)
@@ -294,7 +294,7 @@ struct OverlayActionLabel: View {
                     .frame(width: 24, height: 24)
                     .accessibilityHidden(true)
             }
-            Text(title)
+            Text(title).font(.jua(.subheadline))
         }
     }
 }

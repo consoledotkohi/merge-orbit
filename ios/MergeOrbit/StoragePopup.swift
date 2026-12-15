@@ -103,7 +103,7 @@ struct StoragePopup: View {
                             .frame(width: 30, height: 30)
                             .accessibilityHidden(true)
                         Text("\(item.name) 넣기")
-                            .font(.subheadline.bold())
+                            .font(.jua(.subheadline))
                             .multilineTextAlignment(.center)
                     }
                     .padding(.horizontal, 12)
@@ -146,7 +146,7 @@ struct StoragePopup: View {
                 .accessibilityHidden(true)
             VStack(spacing: 2) {
                 Text("화물 창고")
-                    .font(.title2.bold())
+                    .font(.jua(.title2))
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($titleFocused)
                 Text("\(game.storage.count)/\(game.storageCapacity)칸 사용 중")
