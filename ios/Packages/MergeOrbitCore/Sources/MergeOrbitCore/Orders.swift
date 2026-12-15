@@ -161,12 +161,20 @@ public struct StationProgress: Codable, Equatable, Sendable {
     private var profilePortraitID: String?
     public var profilePortrait: ProfilePortrait {
         guard let profilePortraitID, let portrait = ProfilePortrait(id: profilePortraitID),
-              portrait.lockedProgress(in: affinity) == nil else { return .yuri }
+              canSelectProfilePortrait(portrait) else { return .yuri }
         return portrait
     }
 
+    public func canSelectProfilePortrait(_ portrait: ProfilePortrait) -> Bool {
+        // Read ownership directly so purchases, rewards and existing saves share one unlock rule.
+        if case .outfit(let item) = portrait {
+            return item.kind == .outfit && !item.isStarter && wardrobe.owns(item.id)
+        }
+        return portrait.lockedProgress(in: affinity) == nil
+    }
+
     mutating func selectProfilePortrait(_ portrait: ProfilePortrait) -> Bool {
-        guard portrait.lockedProgress(in: affinity) == nil, portrait != profilePortrait else { return false }
+        guard canSelectProfilePortrait(portrait), portrait != profilePortrait else { return false }
         profilePortraitID = portrait == .yuri ? nil : portrait.id
         return true
     }

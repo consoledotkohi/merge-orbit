@@ -43,15 +43,17 @@ public enum GuestSpecies: String, CaseIterable, Codable, Sendable {
 
 /// A profile portrait is independent of the characters' equipped cosmetics.
 public enum ProfilePortrait: Hashable, Sendable {
-    case yuri, bibo, guest(GuestSpecies)
+    case yuri, bibo, guest(GuestSpecies), outfit(CosmeticItem)
 
-    public static let all: [Self] = [.yuri, .bibo] + GuestSpecies.allCases.map(Self.guest)
+    public static let all: [Self] = [.yuri, .bibo] + GuestSpecies.allCases.map(Self.guest) +
+        CosmeticCatalog.all.filter { $0.kind == .outfit && !$0.isStarter }.map(Self.outfit)
 
     public var id: String {
         switch self {
         case .yuri: "yuri"
         case .bibo: "bibo"
         case .guest(let species): species.rawValue
+        case .outfit(let item): item.id
         }
     }
 
@@ -60,8 +62,13 @@ public enum ProfilePortrait: Hashable, Sendable {
         case "yuri": self = .yuri
         case "bibo": self = .bibo
         default:
-            guard let species = GuestSpecies(rawValue: id) else { return nil }
-            self = .guest(species)
+            if let species = GuestSpecies(rawValue: id) {
+                self = .guest(species)
+            } else if let item = CosmeticCatalog.item(id), item.kind == .outfit, !item.isStarter {
+                self = .outfit(item)
+            } else {
+                return nil
+            }
         }
     }
 
@@ -70,13 +77,14 @@ public enum ProfilePortrait: Hashable, Sendable {
         case .yuri: "유리"
         case .bibo: "비보"
         case .guest(let species): species.name
+        case .outfit(let item): item.name
         }
     }
 
-    /// A lock exists only until the corresponding guest earns their first heart.
+    /// Progress toward a guest portrait; outfit portraits use wardrobe ownership.
     public func lockedProgress(in affinity: Affinity) -> (current: Int, needed: Int)? {
         switch self {
-        case .yuri, .bibo, .guest(.tinkerbot), .guest(.porong):
+        case .yuri, .bibo, .guest(.tinkerbot), .guest(.porong), .outfit:
             return nil
         case .guest(let species):
             guard affinity.hearts(species) == 0, let progress = affinity.progress(species) else { return nil }

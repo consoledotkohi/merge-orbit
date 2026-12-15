@@ -82,9 +82,8 @@ struct AffinityTests {
     @Test func profilePortraitUnlocksAtFirstHeartWithoutAddingAffinityState() throws {
         let fresh = try game(lounge: false)
         #expect(fresh.station.profilePortrait == .yuri)
-        #expect(ProfilePortrait.all.count == 16)
-        #expect(Set(ProfilePortrait.all.map(\.id)).count == 16)
-        #expect(ProfilePortrait.all.filter { $0.lockedProgress(in: fresh.station.affinity) == nil }
+        #expect(Set(ProfilePortrait.all.map(\.id)).count == ProfilePortrait.all.count)
+        #expect(ProfilePortrait.all.filter(fresh.station.canSelectProfilePortrait)
                 == [.yuri, .bibo, .guest(.tinkerbot), .guest(.porong)])
 
         let seeded = try game(lounge: true, points: ["fros": 2])
