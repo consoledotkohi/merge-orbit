@@ -223,6 +223,16 @@ struct MergeScreen: View {
                 .presentationBackground(.clear)
                 .interactiveDismissDisabled()
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { store.starlightLensPosition != nil },
+            set: { if !$0 { store.starlightLensPosition = nil } }
+        )) {
+            if let lens = store.starlightLensPosition {
+                StarlightLensPopup(store: store, lens: lens) { store.starlightLensPosition = nil }
+                    .presentationBackground(.clear)
+                    .interactiveDismissDisabled()
+            }
+        }
         // 마을이 열려 있으면 마을 화면이 컷신을 띄운다
         .fullScreenCover(item: Binding(get: { page == nil ? store.cutscene : nil }, set: { store.cutscene = $0 })) { scene in
             CutscenePlayer(scene: scene) { store.finishCutscene(scene) }
@@ -636,6 +646,7 @@ private struct InfoBar: View {
     }
 
     private func specialDetail(_ source: SpecialGenerator) -> String {
+        if source.kind == .starlightLens { return "탭해서 별빛 융합" }
         let remaining = "남은 \(source.remaining(at: store.now))회"
         guard let offer else { return remaining }
         return "\(remaining). 다이아 \(offer.cost)개로 건너뛰기"

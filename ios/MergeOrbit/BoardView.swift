@@ -172,6 +172,7 @@ struct BoardView: View {
         case .scrap: "고철"
         case .item(let item): "\(item.name), \(item.level)단계"
         case .generator(let generator): "\(generator.name), \(generator.level)단계, 생성기"
+        case .special(let source) where source.kind == .starlightLens: source.name
         case .special(let source): "\(source.name), 남은 횟수 \(source.remaining(at: store.now))"
         case .energyBox(let box): "에너지 상자, 남은 \(box.remainingDrops)회"
         case .energyPiece(let piece): "에너지 \(piece.amount) 조각"

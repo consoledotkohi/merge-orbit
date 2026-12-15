@@ -31,9 +31,10 @@ private struct OrderCounterLayout {
     let width: CGFloat
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
+    var minimumTicketWidth = 2 * Self.touch
 
     var portraitDiameter: CGFloat { min(portraitHeight + 10, ticketWidth * 0.94) }
-    var ticketWidth: CGFloat { max(2 * Self.touch, (width - 2 * Self.spacing) / 3) }
+    var ticketWidth: CGFloat { max(minimumTicketWidth, (width - 2 * Self.spacing) / 3) }
 }
 
 private enum OrderCounterColor {
@@ -118,7 +119,11 @@ struct OrderStrip: View {
                 HStack(spacing: OrderCounterLayout.spacing) {
                     ForEach(slots) { slot in
                         if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
-                            cell(order, departing: slot.leaving != nil, layout: layout)
+                            let cardLayout = order.isFinale
+                                ? OrderCounterLayout(width: layout.width, portraitHeight: portraitHeight,
+                                                     ticketHeight: ticketHeight, minimumTicketWidth: 158)
+                                : layout
+                            cell(order, departing: slot.leaving != nil, layout: cardLayout)
                         }
                     }
                 }
@@ -188,7 +193,7 @@ struct OrderStrip: View {
                 if reward.darkMatter > 0 {
                     Text("다이아 \(reward.darkMatter)개")
                 }
-                if managedOrder {
+                if managedOrder && !order.isFinale {
                     if waiting {
                         Text("무료 교체까지 \(left / 60):\(String(format: "%02d", left % 60))")
                             .monospacedDigit()
@@ -216,7 +221,7 @@ struct OrderStrip: View {
     }
 
     private func orderStatus(_ order: SupplyOrder, ready: Bool) -> String {
-        var status = [order.isDaily ? "일일 주문" : "주문"]
+        var status = [order.isFinale ? "피날레 주문" : order.isDaily ? "일일 주문" : "주문"]
         if order.isExpress(at: store.now), let until = order.expressUntil {
             let seconds = Int(ceil(until.timeIntervalSince(store.now)))
             status.append("급행 \(seconds / 60)분 \(seconds % 60)초 남음")
@@ -378,15 +383,16 @@ struct OrderStrip: View {
         .accessibilityFocused($focusedRequirement, equals: request)
     }
 
-    private func recipePickerButton(_ groups: [Requirement], orderID: Int, width: CGFloat, departing: Bool) -> some View {
+    private func recipePickerButton(_ groups: [Requirement], orderID: Int, width: CGFloat,
+                                    departing: Bool, showsAll: Bool) -> some View {
         let picker = RecipeRequest(orderID: orderID, item: nil)
-        let visible = groups.count > 3 ? groups.prefix(2) : groups.prefix(3)
+        let visible = showsAll ? groups[...] : groups.prefix(groups.count > 3 ? 2 : 3)
         let more = groups.count - visible.count
         let target = width >= OrderCounterLayout.roomyPickerWidth
             ? OrderCounterLayout.roomyArtwork : OrderCounterLayout.compactArtwork
         let columns = CGFloat(visible.count + (more > 0 ? 1 : 0))
         let gap = OrderCounterLayout.itemGap
-        let artwork = min(target, (width - 4 - gap * (columns - 1)) / columns)
+        let artwork = max(0, min(target, (width - 4 - gap * (columns - 1)) / columns))
         return Button {
             guard !departing else { return }
             openRecipe(picker, origin: picker, groups: groups)
@@ -428,7 +434,7 @@ struct OrderStrip: View {
         let express = order.isExpress(at: store.now)
         let remaining = order.expressUntil?.timeIntervalSince(store.now) ?? 0
         let fraction = CGFloat(min(1, max(0, remaining / StationProgress.expressWindow)))
-        let badge = express ? "timer" : order.isDaily ? "calendar" : "arrow.clockwise"
+        let badge = order.isFinale ? "sparkles" : express ? "timer" : order.isDaily ? "calendar" : "arrow.clockwise"
         let station = store.game.station
         return Button {
             if !hasModal { replacement = order }
@@ -461,7 +467,7 @@ struct OrderStrip: View {
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
         }
-        .accessibilityLabel("\(portrait.displayName) 주문 상세 및 교체")
+        .accessibilityLabel(order.isFinale ? "\(portrait.displayName) 피날레 주문 상세" : "\(portrait.displayName) 주문 상세 및 교체")
         .accessibilityValue(orderStatus(order, ready: ready)
                             + (station.affinityUnlocked ? ", 호감도 \(station.affinity.hearts(order.guest))단계" : ""))
     }
@@ -518,7 +524,7 @@ struct OrderStrip: View {
             }
             .frame(width: width, height: OrderCounterLayout.touch)
         } else {
-            recipePickerButton(groups, orderID: order.id, width: width, departing: departing)
+            recipePickerButton(groups, orderID: order.id, width: width, departing: departing, showsAll: order.isFinale)
                 .frame(width: width, height: OrderCounterLayout.touch)
         }
     }

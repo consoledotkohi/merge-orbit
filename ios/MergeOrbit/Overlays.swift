@@ -193,7 +193,7 @@ struct BuildCompleteOverlay: View {
                     ScrollView { celebration }
                 }
                 Button(action: close) {
-                    Text("확인")
+                    Text(notice.lightsLighthouse ? "새 항로 보기" : "확인")
                         .font(.jua(.headline))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -242,10 +242,14 @@ struct BuildCompleteOverlay: View {
             .background(lavender, in: Capsule())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(notice.stage - 1)단계에서 \(notice.stage)단계")
-            Text("\(notice.name) \(notice.stage)단계 완성!")
+            Text(notice.lightsLighthouse ? "등대에 불이 켜졌어요" : "\(notice.name) \(notice.stage)단계 완성!")
                 .font(.jua(titleSize))
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
+            if notice.lightsLighthouse {
+                Label("챕터 보상 · 다이아 30", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.bold())
+            }
             if notice.buildingID == 11 && notice.stage == 1 {
                 Label("비보: 받은 금화로 도킹 게이트에 불을 켰어요.", systemImage: "lightbulb.fill")
                     .font(.subheadline.bold())
@@ -277,6 +281,7 @@ struct BuildNotice: Identifiable, Equatable {
     let stage: Int
     let maxStage: Int
     let unlock: String?
+    var lightsLighthouse: Bool { chapter == 7 && buildingID == 76 && stage == maxStage }
 
     func art(stage: Int) -> String? {
         VillageSite.site(for: name)?.art(chapter: chapter, stage: stage)
@@ -520,6 +525,7 @@ struct WarpMap: View {
     let chapter: Int
     var visitableChapters: Set<Int> = []
     var revisitHint = "마을의 워프 지도에서 이전 행성을 방문할 수 있어요"
+    var showsNewRoute = false
     var onVisit: ((Int) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -540,6 +546,12 @@ struct WarpMap: View {
             ScrollViewReader { scroll in
                 ScrollView {
                     VStack(spacing: 12) {
+                        if showsNewRoute {
+                            Label("새 항로가 희미하게 보여요", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                                .font(.jua(.subheadline))
+                                .clayCard(tone: .locked)
+                                .id(8)
+                        }
                         ForEach(planets.indices.reversed(), id: \.self) { index in
                             destination(index + 1, name: planets[index])
                                 .id(index + 1)
@@ -555,7 +567,10 @@ struct WarpMap: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
                 }
-                .onAppear { scroll.scrollTo(chapter, anchor: .center) }
+                .onAppear {
+                    if showsNewRoute { scroll.scrollTo(8, anchor: .top) }
+                    else { scroll.scrollTo(chapter, anchor: .center) }
+                }
             }
         }
         .foregroundStyle(ToyPlanetSurface.ink)

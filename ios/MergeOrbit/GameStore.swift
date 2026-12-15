@@ -76,6 +76,7 @@ final class GameStore {
     var isEnergyPanelOpen = false
     /** O2: 쿨다운 중인 특수 생성기를 탭하면 그 칸 */
     var cooldownPosition: BoardPosition?
+    var starlightLensPosition: BoardPosition?
     /** O3: 납품 보상 연출이 끝난 뒤 띄운다 */
     var levelUp: LevelUpNotice?
     /** O6: 레벨업 창이 닫힌 뒤 차례로 띄운다 */
@@ -146,7 +147,7 @@ final class GameStore {
                 cutscene = .intro
             }
         }
-        game.placePendingSpecials()
+        if !game.placePendingSpecials(allowStarlightLens: true).isEmpty { writeSave() }
         Appearance.shared.update(game.station.wardrobe)
         for position in BoardLayout.allPositions where game.board[position].isMovable {
             addPiece(at: position, entrance: .none)
@@ -186,6 +187,9 @@ final class GameStore {
             openEnergyBox(at: position)
         case .energyPiece:
             tapEnergyPiece(at: position)
+        case .special(let source) where source.kind == .starlightLens:
+            selected = position
+            starlightLensPosition = position
         case .special:
             selected = position
             openSpecial(at: position)
@@ -419,6 +423,7 @@ final class GameStore {
     @discardableResult
     func build(_ building: Building) -> Bool {
         let residentsBefore = game.station.residents
+        let storageCount = game.storage.count
         guard game.build(building, now: .now) else {
             if game.board.emptyCount == 0 && game.buildings.contains(building) && building.isUnlocked,
                let cost = building.cost, game.station.credits >= cost {
@@ -426,6 +431,11 @@ final class GameStore {
             }
             return false
         }
+        for piece in pieceList where !game.board[piece.position].isMovable {
+            removePiece(piece.id)
+            if selected == piece.position { selected = nil }
+        }
+        if game.storage.count != storageCount { storageBumpToken += 1 }
         for position in BoardLayout.allPositions where game.board[position].isMovable {
             if let id = pieceID(at: position) {
                 if pieces[id]?.cell != game.board[position] { pieces[id]?.cell = game.board[position] }
@@ -813,7 +823,7 @@ final class GameStore {
 
     private func save() {
         if !game.pendingSpecials.isEmpty {
-            for position in game.placePendingSpecials() {
+            for position in game.placePendingSpecials(allowStarlightLens: true) {
                 addPiece(at: position, entrance: .pop)
             }
         }

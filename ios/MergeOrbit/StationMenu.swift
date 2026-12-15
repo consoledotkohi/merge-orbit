@@ -24,7 +24,7 @@ struct StationCover: View {
     var body: some View {
         switch page {
         case .village: VillageScreen(store: store)
-        case .map: WarpMap(chapter: store.game.chapter)
+        case .map: WarpMap(chapter: store.game.chapter, showsNewRoute: store.game.isLighthouseLit)
         case .matter: ShopScreen(store: store, tab: .darkMatter)
         default: ShopScreen(store: store, tab: Self.debugTab ?? .cosmetic)
         }
