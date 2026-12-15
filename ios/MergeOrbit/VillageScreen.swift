@@ -18,6 +18,7 @@ struct VillageScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let horizontalInset: CGFloat = 16
+    private static let hudSpacing: CGFloat = 4
     private static let cream = Color(red: 1, green: 246 / 255, blue: 232 / 255)
     private static let purple = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
     private static let lavender = Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)
@@ -27,12 +28,12 @@ struct VillageScreen: View {
     var body: some View {
         GeometryReader { proxy in
             ScrollViewReader { scroll in
-                village(scroll: scroll, compactCards: proxy.size.width < 400 && !typeSize.isAccessibilitySize)
+                village(scroll: scroll, width: proxy.size.width, compactCards: proxy.size.width < 400 && !typeSize.isAccessibilitySize)
             }
         }
     }
 
-    private func village(scroll: ScrollViewProxy, compactCards: Bool) -> some View {
+    private func village(scroll: ScrollViewProxy, width: CGFloat, compactCards: Bool) -> some View {
         let game = store.game
         let revisitedBuildings = visitingChapter.flatMap { game.revisitBuildings(in: $0) }
         let viewedChapter = revisitedBuildings == nil ? game.chapter : visitingChapter ?? game.chapter
@@ -56,8 +57,15 @@ struct VillageScreen: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Self.horizontalInset)
                     }
-                    villageHUD(level: game.station.level, credits: game.station.credits,
-                               darkMatter: game.station.darkMatter, isRevisiting: isRevisiting)
+                    if !isRevisiting {
+                        HStack(spacing: Self.hudSpacing) {
+                            StationHUD(store: store, width: width - 2 * Self.horizontalInset - 44 - Self.hudSpacing,
+                                       spacing: Self.hudSpacing)
+                            ToyPlanetButton(kind: .shop, compact: true, iconOnly: true) { showsShop = true }
+                                .frame(width: 44, height: 44)
+                        }
+                        .padding(.horizontal, Self.horizontalInset)
+                    }
                     let mapHeader = VillageWarpHeader(name: Self.planets[viewedChapter - 1], done: done, total: total) {
                         showsMap = true
                     }
@@ -177,68 +185,6 @@ struct VillageScreen: View {
             CutscenePlayer(scene: scene) { store.finishCutscene(scene) }
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-    }
-
-    @ViewBuilder
-    private func villageHUD(level: Int, credits: Int, darkMatter: Int, isRevisiting: Bool) -> some View {
-        if !isRevisiting {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    hudBalance("toy-planet-hud-star", label: "레벨", value: level)
-                    hudBalance("toy-planet-hud-coin", label: "금화", value: credits)
-                    hudBalance("toy-planet-hud-darkmatter", label: "다이아", value: darkMatter)
-                    Spacer(minLength: 0)
-                    villageShopButton
-                }
-                VStack(spacing: 6) {
-                    HStack(spacing: 5) {
-                        hudBalance("toy-planet-hud-star", label: "레벨", value: level)
-                        hudBalance("toy-planet-hud-coin", label: "금화", value: credits)
-                    }
-                    HStack(spacing: 5) {
-                        hudBalance("toy-planet-hud-darkmatter", label: "다이아", value: darkMatter)
-                        villageShopButton
-                    }
-                }
-                VStack(spacing: 6) {
-                    HStack(spacing: 5) {
-                        hudBalance("toy-planet-hud-star", label: "레벨", value: level, fitWidth: true)
-                        hudBalance("toy-planet-hud-darkmatter", label: "다이아", value: darkMatter, fitWidth: true)
-                        villageShopButton
-                    }
-                    hudBalance("toy-planet-hud-coin", label: "금화", value: credits, fitWidth: true)
-                }
-            }
-            .padding(.horizontal, 12)
-        }
-    }
-
-    private func hudBalance(_ art: String, label: String, value: Int, fitWidth: Bool = false) -> some View {
-        HStack(spacing: 4) {
-            Image(art).resizable().scaledToFit().frame(width: 25, height: 25).accessibilityHidden(true)
-            Text(value.formatted()).font(.system(.subheadline, design: .rounded, weight: .heavy)).monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(fitWidth ? 0.36 : 1)
-                .fixedSize(horizontal: !fitWidth, vertical: false)
-        }
-        .padding(.horizontal, 8)
-        .frame(minHeight: 34)
-        .background(Self.cream, in: Capsule())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label) \(value.formatted())")
-    }
-
-    private var villageShopButton: some View {
-        Button { showsShop = true } label: {
-            Image("toy-planet-hud-shop-bag")
-                .resizable().scaledToFit()
-                .frame(width: 34, height: 34)
-                .frame(width: 44, height: 44)
-                .background(Self.cream, in: Circle())
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(ClayPressStyle(depth: 0))
-        .accessibilityLabel("상점")
     }
 
     private func buildList(_ buildings: [Building], chapter: Int, isRevisiting: Bool, compactCards: Bool) -> some View {

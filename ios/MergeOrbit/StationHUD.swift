@@ -23,7 +23,8 @@ struct StationHUD: View {
     }
     private var chipWidth: CGFloat { (availableWidth - energyGroupWidth) / 3 }
 
-    private var currencyIconSize: CGFloat { onClose == nil ? 28 : min(28, chipWidth * 0.32) }
+    private var showsFullBalances: Bool { onEnergy == nil }
+    private var currencyIconSize: CGFloat { showsFullBalances ? min(28, chipWidth * 0.32) : 28 }
 
     var body: some View {
         HStack(spacing: spacing) {
@@ -83,12 +84,14 @@ struct StationHUD: View {
                     .frame(height: Chip.faceHeight)
             }
 
-            Chip(narrow: narrow, icon: "toy-planet-hud-coin", value: store.game.station.credits, iconSize: currencyIconSize, showsFullValue: onClose != nil)
+            Chip(narrow: narrow, icon: Currency.credits.icon, value: store.game.station.credits,
+                 iconSize: currencyIconSize, showsFullValue: showsFullBalances)
                 .accessibilityElement(children: .ignore)
                 .frame(width: chipWidth)
                 .accessibilityLabel("금화 \(store.game.station.credits)")
             control(onMatter) {
-                Chip(narrow: narrow, icon: "toy-planet-hud-darkmatter", value: store.game.station.darkMatter, iconSize: currencyIconSize, showsFullValue: onClose != nil)
+                Chip(narrow: narrow, icon: Currency.darkMatter.icon, value: store.game.station.darkMatter,
+                     iconSize: currencyIconSize, showsFullValue: showsFullBalances)
             }
             .frame(width: chipWidth)
             .accessibilityLabel("다이아 \(store.game.station.darkMatter)")
