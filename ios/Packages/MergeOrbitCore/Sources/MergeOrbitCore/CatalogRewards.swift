@@ -20,8 +20,8 @@ public struct CatalogRewards: Sendable {
     public static let sectionEnergy = 8
     public static let completionEnergy = 100
 
-    private static let itemsBySection = Dictionary(uniqueKeysWithValues: ItemChain.allCases.map { chain in
-        (chain, Set((1...ItemChain.maxLevel).map { Item(chain: chain, level: $0) }))
+    private static let itemsBySection = Dictionary(uniqueKeysWithValues: ItemChain.catalogChains.map { chain in
+        (chain, Set((1...chain.maximumLevel).map { Item(chain: chain, level: $0) }))
     })
 
     private let claims: CatalogRewardClaims
@@ -32,7 +32,7 @@ public struct CatalogRewards: Sendable {
     public var canClaimAll: Bool { pendingTotal > 0 && pendingTotal <= remainingCapacity }
 
     public static func itemEnergy(_ item: Item) -> Int {
-        item.level <= 4 ? 1 : 2
+        item.chain == .starlight || item.level > 4 ? 2 : 1
     }
 
     init(discovered: Set<Item>, claims: CatalogRewardClaims, remainingCapacity: Int) {
@@ -44,13 +44,13 @@ public struct CatalogRewards: Sendable {
         for (chain, items) in Self.itemsBySection {
             pending.items.formUnion(items.intersection(discovered).subtracting(claims.items))
             if items.isSubset(of: discovered) {
-                completeSections += 1
+                if chain != .starlight { completeSections += 1 }
                 if !claims.sections.contains(chain) {
                     pending.sections.insert(chain)
                 }
             }
         }
-        pending.completion = completeSections == Self.itemsBySection.count && !claims.completion
+        pending.completion = completeSections == ItemChain.allCases.count && !claims.completion
         self.pending = pending
         pendingTotal = pending.items.map(Self.itemEnergy).reduce(0, +)
             + pending.sections.count * Self.sectionEnergy

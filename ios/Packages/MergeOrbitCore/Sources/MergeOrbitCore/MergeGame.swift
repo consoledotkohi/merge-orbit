@@ -59,6 +59,8 @@ public struct MergeGame: Codable, Sendable {
     public private(set) var pendingSpecials: [SpecialGenerator] = []
     /** 처음 만들어 본 아이템 (도감) */
     public private(set) var discovered: Set<Item>
+    public static let starlightSlotCount = 3
+    public private(set) var starlightSlots: [StarlightFusion?] = Array(repeating: nil, count: starlightSlotCount)
     private var catalogRewardClaims = CatalogRewardClaims()
     /** 이전 저장에는 없다. 처음 불러온 시각을 시즌 1 시작으로 둔다 */
     private var seasonPassState: SeasonPass?
@@ -398,6 +400,7 @@ public struct MergeGame: Codable, Sendable {
     /** 앱 재개: 자리를 비운 동안의 회복(100까지)과 05시 갱신을 반영한다 */
     public mutating func resume(now: Date) {
         energy.regenerate(now: now)
+        starlightSlots = starlightSlots.map { $0?.normalized(at: now) }
         refreshDay(now: now)
         startSeasonIfNeeded(now: now)
     }
@@ -510,8 +513,8 @@ public struct MergeGame: Codable, Sendable {
                 return nil
             }
             .sorted { lhs, rhs in
-                let l = ItemChain.allCases.firstIndex(of: lhs.chain)!
-                let r = ItemChain.allCases.firstIndex(of: rhs.chain)!
+                let l = ItemChain.allCases.firstIndex(of: lhs.chain) ?? ItemChain.allCases.count
+                let r = ItemChain.allCases.firstIndex(of: rhs.chain) ?? ItemChain.allCases.count
                 if l != r { return l < r }
                 return lhs.level > rhs.level
             }
@@ -561,6 +564,14 @@ extension MergeGame {
         storageCapacity = try values.decode(Int.self, forKey: .storageCapacity)
         chapter = try values.decode(Int.self, forKey: .chapter)
         discovered = try values.decode(Set<Item>.self, forKey: .discovered)
+        starlightSlots = try values.decodeIfPresent([StarlightFusion?].self, forKey: .starlightSlots)
+            ?? Array(repeating: nil, count: Self.starlightSlotCount)
+        guard starlightSlots.count == Self.starlightSlotCount,
+              starlightSlots.compactMap({ $0 }).allSatisfy({
+                  $0.output.chain == .starlight && (1...ItemChain.starlight.maximumLevel).contains($0.output.level)
+              }) else {
+            throw DecodingError.dataCorruptedError(forKey: .starlightSlots, in: values, debugDescription: "Invalid starlight fusion slots")
+        }
         catalogRewardClaims = try values.decodeIfPresent(CatalogRewardClaims.self, forKey: .catalogRewardClaims)
             ?? CatalogRewardClaims()
         pendingSpecials = try values.decodeIfPresent([SpecialGenerator].self, forKey: .pendingSpecials) ?? []
@@ -570,6 +581,7 @@ extension MergeGame {
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
             ?? StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
         station.prepareOrderBatch(board: board, chapter: chapter, now: energy.lastRegenAt)
+        station.issueFinaleIfNeeded(board: board, chapter: chapter, now: energy.lastRegenAt)
         // 자정 갱신을 쓰던 저장은 첫 갱신 때 실행 시각을 함께 보고 05시 기준으로 옮긴다 (StationProgress.migrateResetSchedule)
         // 특수 생성기 도입 전에 창고를 완성한 저장에는 현재 단계의 상자만 보충한다.
         if station.projects.completed(13) {
@@ -580,6 +592,21 @@ extension MergeGame {
     }
 
     public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
+    public var finaleDelivered: Bool { station.finaleDelivered }
+    public var isLighthouseLit: Bool { station.projects.completed(Building.lighthouseTop) }
+
+    private func meetsFinaleRequirement(_ building: Building) -> Bool {
+        building.id != Building.lighthouseStairs || !building.finishes || finaleDelivered
+    }
+
+    public func canBuild(_ building: Building) -> Bool {
+        guard buildings.contains(building), building.isUnlocked, meetsFinaleRequirement(building),
+              let cost = building.cost, station.canPay(.credits(cost)) else { return false }
+        if let chain = building.generatorUnlock, !board.generatorChains.contains(chain) {
+            return board.emptyCount > 0
+        }
+        return true
+    }
 
     public var canRevisitPlanets: Bool { station.projects.completed(Building.lightningRail) }
 
@@ -592,7 +619,7 @@ extension MergeGame {
 
     /// 이전 단계의 요청을 재전송해도 금화가 두 번 빠지지 않도록 현재 견적과 비교한다.
     public mutating func build(_ building: Building, now: Date) -> Bool {
-        guard buildings.contains(building) else { return false }
+        guard canBuild(building) else { return false }
         var placement: (BoardPosition, Generator)?
         if let chain = building.generatorUnlock, !board.generatorChains.contains(chain) {
             guard let free = board.nearestEmpty(to: BoardPosition(column: 3, row: 7)) else { return false }
@@ -747,5 +774,91 @@ extension MergeGame {
         case .starlightLens:
             return .notSpecial
         }
+    }
+}
+
+extension MergeGame {
+    private func hasStarlightLens(at position: BoardPosition) -> Bool {
+        guard BoardLayout.contains(position), case .special(let generator) = board[position] else { return false }
+        return generator.kind == .starlightLens
+    }
+
+    public func starlightFusionQuote(
+        lens: BoardPosition, first: BoardPosition, second: BoardPosition
+    ) -> StarlightFusionQuote? {
+        guard hasStarlightLens(at: lens), first != second,
+              BoardLayout.contains(first), BoardLayout.contains(second),
+              case .item(let a) = board[first], case .item(let b) = board[second],
+              a.chain != b.chain, a.chain != .starlight, b.chain != .starlight,
+              a.level == b.level, (3...7).contains(a.level) else { return nil }
+        return StarlightFusionQuote(
+            lens: lens, first: first, second: second, inputs: [a, b],
+            output: Item(chain: .starlight, level: a.level - 2),
+            duration: StarlightFusion.durations[a.level - 3]
+        )
+    }
+
+    @discardableResult
+    public mutating func startStarlightFusion(_ quote: StarlightFusionQuote, slot: Int, now: Date) -> Bool {
+        guard starlightSlots.indices.contains(slot), starlightSlots[slot] == nil,
+              quote == starlightFusionQuote(lens: quote.lens, first: quote.first, second: quote.second) else { return false }
+        board[quote.first] = .empty
+        board[quote.second] = .empty
+        starlightSlots[slot] = StarlightFusion(output: quote.output, readyAt: now.addingTimeInterval(quote.duration))
+        return true
+    }
+
+    public mutating func claimStarlightFusion(slot: Int, lens: BoardPosition, now: Date) -> StarlightClaimResult {
+        guard hasStarlightLens(at: lens), starlightSlots.indices.contains(slot),
+              let fusion = starlightSlots[slot] else { return .unavailable }
+        guard fusion.remaining(at: now) == 0 else { return .waiting }
+        let result: StarlightClaimResult
+        if let position = board.nearestEmpty(to: lens) {
+            board[position] = .item(fusion.output)
+            result = .board(fusion.output, position)
+        } else if storage.count < storageCapacity {
+            storage.append(fusion.output)
+            result = .storage(fusion.output)
+        } else {
+            return .full
+        }
+        discovered.insert(fusion.output)
+        starlightSlots[slot] = nil
+        return result
+    }
+
+    @discardableResult
+    public mutating func skipStarlightFusion(
+        slot: Int, lens: BoardPosition, now: Date, maxCost: Int
+    ) -> Bool {
+        guard hasStarlightLens(at: lens), starlightSlots.indices.contains(slot),
+              let fusion = starlightSlots[slot], let cost = fusion.skipCost(at: now),
+              cost <= maxCost, station.pay(StoragePrice(currency: .darkMatter, amount: cost)) else { return false }
+        starlightSlots[slot] = StarlightFusion(output: fusion.output, readyAt: .distantPast)
+        return true
+    }
+}
+
+extension MergeGame {
+    @discardableResult
+    public mutating func claimStarlightCooldownAd(
+        _ outcome: AdRewardOutcome, slot: Int, lens: BoardPosition, now: Date
+    ) -> Bool {
+        guard hasStarlightLens(at: lens), starlightSlots.indices.contains(slot),
+              let fusion = starlightSlots[slot], fusion.skipCost(at: now) != nil,
+              station.recordCooldownAd(outcome, now: now) else { return false }
+        starlightSlots[slot] = StarlightFusion(output: fusion.output, readyAt: .distantPast)
+        return true
+    }
+
+    @discardableResult
+    public mutating func claimSpecialCooldownAd(
+        _ outcome: AdRewardOutcome, at position: BoardPosition, now: Date
+    ) -> Bool {
+        guard BoardLayout.contains(position), case .special(var source) = board[position],
+              source.skipCost(at: now) != nil, station.recordCooldownAd(outcome, now: now) else { return false }
+        source.skip()
+        board[position] = .special(source)
+        return true
     }
 }

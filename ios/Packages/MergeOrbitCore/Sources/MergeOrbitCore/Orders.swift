@@ -17,10 +17,13 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     private let preferencesUnlocked: Bool?
     /** 체인과 무관하게 찾아온 손님 (챕터 7의 올드 루멘, 노바). 이전 저장에는 없다 */
     private let visitor: GuestSpecies?
+    private var finale: Bool?
+    public var isFinale: Bool { finale == true }
 
     init(id: Int, item: Item, additionalItems: [Item] = [], isDaily: Bool,
          freeReplacementAt: Date, expressUntil: Date? = nil, preferencesUnlocked: Bool = false,
-         visitor: GuestSpecies? = nil) {
+         visitor: GuestSpecies? = nil, isFinale: Bool = false) {
+        self.finale = isFinale ? true : nil
         self.visitor = visitor
         self.id = id
         self.item = item
@@ -34,7 +37,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     func withDailyStatus(_ isDaily: Bool) -> Self {
         Self(id: id, item: item, additionalItems: additionalItems ?? [], isDaily: isDaily,
              freeReplacementAt: freeReplacementAt, expressUntil: expressUntil,
-             preferencesUnlocked: preferencesUnlocked == true, visitor: visitor)
+             preferencesUnlocked: preferencesUnlocked == true, visitor: visitor, isFinale: isFinale)
     }
 
     public var items: [Item] { [item] + (additionalItems ?? []) }
@@ -70,6 +73,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         case .cargoDock: return id.isMultiple(of: 2) ? .octo : .lumiwhale
         case .plasma: return id.isMultiple(of: 2) ? .sparky : .lepto
         case .relic: return id.isMultiple(of: 2) ? .echoling : .owlprof
+        case .starlight: return .nova
         }
     }
     public var guestID: String { guest.rawValue }
@@ -151,6 +155,10 @@ public struct Delivery: Equatable, Sendable {
 /// 주문 ID와 보상도 보드와 같은 세이브에 기록한다.
 public struct StationProgress: Codable, Equatable, Sendable {
     private var construction: Construction?
+    private var deliveredFinale: Bool?
+    public var finaleDelivered: Bool { deliveredFinale == true || projects.completed(Building.lighthouseStairs) }
+    public var cooldownAdSkipsRemaining: Int { max(0, 3 - (cooldownAdSkips ?? 0)) }
+    private var cooldownAdSkips: Int?
     var projects: Construction { construction ?? Construction() }
     /** 이전 저장에는 없다 (기본 정비복, 기본 민트, 기본 보드만 보유) */
     private var wardrobeState: Wardrobe?
@@ -281,6 +289,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         deliveries = try values.decode(Int.self, forKey: .deliveries)
         nextID = try values.decode(Int.self, forKey: .nextID)
         construction = try values.decodeIfPresent(Construction.self, forKey: .construction)
+        deliveredFinale = try values.decodeIfPresent(Bool.self, forKey: .deliveredFinale)
+        cooldownAdSkips = try values.decodeIfPresent(Int.self, forKey: .cooldownAdSkips)
         wardrobeState = try values.decodeIfPresent(Wardrobe.self, forKey: .wardrobeState)
         guestAffinity = try values.decodeIfPresent(Affinity.self, forKey: .guestAffinity)
         profilePortraitID = try? values.decodeIfPresent(String.self, forKey: .profilePortraitID)
@@ -428,6 +438,12 @@ public struct StationProgress: Codable, Equatable, Sendable {
                 requested = onBoard
             }
         }
+        if visitor == .nova, projects.completed(Building.lensWorkshop), !isStuck,
+           let piece = (1...4).map({ Item(chain: .starlight, level: $0) }).first(where: { candidate in
+               board.count(of: candidate) > orders.filter { $0.items.contains(candidate) }.count
+           }) {
+            requested[requested.count - 1] = piece
+        }
         nextID += 1
         let order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
                                 isDaily: isDaily, freeReplacementAt: now.addingTimeInterval(Self.freeWait),
@@ -450,7 +466,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         for position in BoardLayout.allPositions {
             let cell = board[position]
             if case .special(let source) = cell, source.kind == .capsule { return nil }
-            if case .item(let item) = cell { candidates.append(item) }
+            if case .item(let item) = cell, item != .lighthouseEmber { candidates.append(item) }
         }
         let ordinary = candidates.filter { $0.chain != .relic }
         let pool = ordinary.isEmpty ? candidates : ordinary
@@ -462,7 +478,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
     /// 챕터 단계 안의 물건을 먼저, 그다음 낮은 단계부터 고르고 보드에 있는 수만큼만 요구한다.
     private func stuckRequirements(count: Int, board: Board, levels: ClosedRange<Int>) -> [Item]? {
         let items = BoardLayout.allPositions.compactMap { position -> Item? in
-            if case .item(let item) = board[position] { return item }
+            if case .item(let item) = board[position], item != .lighthouseEmber { return item }
             return nil
         }
         let ranked = items.sorted { lhs, rhs in
@@ -490,6 +506,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         dailyCompleted = 0
         adEnergyRefills = nil
         supplyEnergyRefills = nil
+        cooldownAdSkips = nil
         return true
     }
 
@@ -512,8 +529,9 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     private var dailyOrderIndex: Int? {
         if let daily = orders.firstIndex(where: \.isDaily) { return daily }
-        guard let slots = batch?.slots else { return orders.indices.first }
-        return slots.firstIndex(of: 2) ?? slots.firstIndex(where: { $0 > 2 }) ?? orders.indices.first
+        let regular = orders.indices.filter { !orders[$0].isFinale }
+        guard let slots = batch?.slots else { return regular.first }
+        return regular.first { slots[$0] == 2 } ?? regular.first { slots[$0] > 2 } ?? regular.first
     }
 
     private mutating func updateDailyOrder(board: Board, chapter: Int, now: Date, newDay: Bool = false) {
@@ -532,6 +550,40 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let newDay = resetDailyCountersIfNeeded(now: now)
         prepareOrderBatch(board: board, chapter: chapter, now: now)
         updateDailyOrder(board: board, chapter: chapter, now: now, newDay: newDay)
+        issueFinaleIfNeeded(board: board, chapter: chapter, now: now)
+        // Keep a replaceable route for clearing a stuck board if only the finale remains.
+        if orders.count == 1, let finale = orders.first, finale.isFinale,
+           board.isStuck, !finale.isReady(on: board) {
+            issue(slot: 0, board: board, chapter: chapter, now: now, freeWithFullStorage: true)
+        }
+    }
+
+    mutating func issueFinaleIfNeeded(board: Board, chapter: Int, now: Date) {
+        guard chapter == 7, !finaleDelivered, !orders.contains(where: \.isFinale),
+              let stairs = projects.buildings(chapter: chapter).first(where: { $0.id == Building.lighthouseStairs }),
+              stairs.isUnlocked, stairs.finishes,
+              let index = orders.lastIndex(where: { !$0.isDaily }) ?? orders.indices.last else { return }
+        let active = board.generatorChains
+        let chains = ItemChain.allCases.filter { active.contains($0) }
+        let producers = chains.count >= 3 ? chains : ItemChain.allCases
+        let requirements = (0..<min(4, producers.count)).map { offset in
+            let chain = producers[(nextID + offset) % producers.count]
+            return (6...8).map { Item(chain: chain, level: $0) }.first { board.count(of: $0) > 0 }
+                ?? Item(chain: chain, level: 6)
+        }
+        nextID += 1
+        orders[index] = SupplyOrder(id: nextID, item: requirements[0],
+                                    additionalItems: Array(requirements.dropFirst()) + [.lighthouseEmber],
+                                    isDaily: false, freeReplacementAt: now, visitor: .oldlumen, isFinale: true)
+    }
+
+    mutating func recordCooldownAd(_ outcome: AdRewardOutcome, now: Date) -> Bool {
+        guard case .rewarded(let token) = outcome, !token.isEmpty, !hasClaimedAdReward(token) else { return false }
+        resetDailyCountersIfNeeded(now: now)
+        guard cooldownAdSkipsRemaining > 0 else { return false }
+        cooldownAdSkips = (cooldownAdSkips ?? 0) + 1
+        rememberAdToken(token)
+        return true
     }
 
     mutating func completeChapter() {
@@ -582,11 +634,13 @@ public struct StationProgress: Codable, Equatable, Sendable {
         case .ad: adEnergyRefills = (adEnergyRefills ?? 0) + 1
         case .supply: supplyEnergyRefills = (supplyEnergyRefills ?? 0) + 1
         }
-        if let adToken {
-            var claimed = claimedAdRewards ?? []
-            claimed.append(adToken)
-            claimedAdRewards = Array(claimed.suffix(Self.claimedAdRewardMemory))
-        }
+        if let adToken { rememberAdToken(adToken) }
+    }
+
+    private mutating func rememberAdToken(_ token: String) {
+        var claimed = claimedAdRewards ?? []
+        claimed.append(token)
+        claimedAdRewards = Array(claimed.suffix(Self.claimedAdRewardMemory))
     }
 
     mutating func build(_ building: Building) -> Bool {
@@ -647,6 +701,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     mutating func replace(id: Int, board: Board, storageFull: Bool, chapter: Int, now: Date, maxCost: Int) -> Bool {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return false }
+        guard !orders[slot].isFinale else { return false }
         let price = orders[slot].replacementCost(at: now)
         guard price <= maxCost, spendCredits(price) else { return false }
         // 후반 묶음에서 쉬운 주문이 모두 끝났으면 남은 카드도 무료 교체로 낮출 수 있다.
@@ -679,6 +734,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             change = AffinityChange(species: species, heartsBefore: before, heartsAfter: updated.hearts(species),
                                     movedIn: !wasResident && isResident(species))
         }
+        if order.isFinale { deliveredFinale = true }
         if order.isDaily { dailyCompleted += 1 }
         deliveries += 1
         experience += reward.experience

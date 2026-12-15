@@ -90,6 +90,9 @@ struct SpecialGeneratorTests {
         game = try reload(game)
         #expect(game.pendingSpecials == [lens])
 
+        // Isolate the reward queue from order delivery, which frees cells.
+        game = try funded(game, credits: game.station.credits, dark: game.station.darkMatter,
+                          chapter: 7, finaleDelivered: true)
         // 이미 대기 중인 렌즈 뒤에 챕터 완료 캡슐이 생겨도 기존 지급을 막지 않는다.
         for site in game.buildings where !site.isComplete {
             for _ in site.stage..<site.maxStage {

@@ -1,4 +1,4 @@
-/** 기본 생성기 체인 7종 (기획서 "기본 생성기") */
+/** 기본 생성기 체인 7종과 별빛 렌즈 전용 체인 */
 public enum ItemChain: String, CaseIterable, Codable, Sendable {
     case miner
     case hydrofarm
@@ -7,6 +7,14 @@ public enum ItemChain: String, CaseIterable, Codable, Sendable {
     case cargoDock = "cargo-dock"
     case plasma
     case relic
+    case starlight
+
+    /// The seven producer chains. Starlight is produced by fusion.
+    public static let allCases: [Self] = [.miner, .hydrofarm, .cometTank, .sporeFarm, .cargoDock, .plasma, .relic]
+
+    public static let catalogChains = allCases + [.starlight]
+
+    public var maximumLevel: Int { self == .starlight ? 5 : Self.maxLevel }
 
     /** 체인당 최고 단계 */
     public static let maxLevel = 8
@@ -20,6 +28,7 @@ public enum ItemChain: String, CaseIterable, Codable, Sendable {
         case .cargoDock: 4
         case .plasma: 5
         case .relic: 6
+        case .starlight: 7
         }
     }
 }
@@ -29,13 +38,15 @@ public struct Item: Hashable, Codable, Sendable {
     public let chain: ItemChain
     public let level: Int
 
+    public static let lighthouseEmber = Self(chain: .starlight, level: 5)
+
     public init(chain: ItemChain, level: Int) {
-        precondition((1...ItemChain.maxLevel).contains(level), "아이템 단계는 1~\(ItemChain.maxLevel)")
+        precondition((1...chain.maximumLevel).contains(level), "아이템 단계는 1~\(chain.maximumLevel)")
         self.chain = chain
         self.level = level
     }
 
-    public var isMaxLevel: Bool { level == ItemChain.maxLevel }
+    public var isMaxLevel: Bool { level == chain.maximumLevel }
 
     /** 합치면 나오는 아이템. 최고 단계면 nil */
     public var merged: Item? {
