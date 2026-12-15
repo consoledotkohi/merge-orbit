@@ -15,13 +15,15 @@ struct MergeScreen: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let layout = StationLayout(size: proxy.size, displayScale: displayScale)
+            let layout = StationLayout(size: proxy.size, displayScale: displayScale,
+                                       safeBottom: proxy.safeAreaInsets.bottom)
             if layout.needsScroll {
                 ScrollView {
                     station(layout)
                         .padding(.leading, layout.origin.x)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, StationLayout.edgeInset)
+                        .padding(.top, StationLayout.edgeInset)
+                        .padding(.bottom, layout.bottomInset)
                 }
             } else {
                 station(layout)
@@ -42,11 +44,22 @@ struct MergeScreen: View {
         .preferredColorScheme(.dark)
     }
 
+    private func village(_ layout: StationLayout) -> some View {
+        let available = store.game.buildings.filter {
+            $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.credits } ?? false)
+        }.count
+        return ToyPlanetButton(kind: .village, compact: layout.compact, iconOnly: true,
+                               badge: available > 0 ? String(available) : nil) { page = .village }
+            .buttonStyle(.plain)
+            .frame(width: layout.actionSide, height: layout.actionSide)
+    }
+
     private func station(_ layout: StationLayout) -> some View {
         VStack(spacing: 0) {
             TopBar(page: $page, store: store, width: layout.width)
                 .frame(width: layout.width, height: StationLayout.minimumTouch)
-            Group {
+            HStack(alignment: .top, spacing: layout.controlGap) {
+                village(layout)
                 if store.game.station.orders.isEmpty {
                     StationHeader(store: store)
                         .frame(height: layout.orderHeight)
@@ -94,7 +107,7 @@ struct MergeScreen: View {
             BottomBar(page: $page, store: store, layout: layout,
                       isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
                 .frame(width: layout.width, height: layout.footerHeight)
-                .padding(.top, layout.rowGap)
+                .padding(.top, StationLayout.boardFooterGap)
         }
         .overlay {
             ForEach(receipts) { receipt in
@@ -240,7 +253,8 @@ private struct StationLayout {
     static let minimumTouch: CGFloat = 44
     static let edgeInset: CGFloat = 2
     private static let minimumGap: CGFloat = 4
-    private static let footerInset: CGFloat = 1
+    static let boardFooterGap: CGFloat = 8
+    private static let footerInset: CGFloat = 3
 
     let width: CGFloat
     let cellSide: CGFloat
@@ -249,21 +263,23 @@ private struct StationLayout {
     let ticketHeight: CGFloat
     let footerHeight: CGFloat
     let rowGap: CGFloat
+    let bottomInset: CGFloat
     let needsScroll: Bool
     let origin: CGPoint
 
     var compact: Bool { cellSide < 52 }
     var orderHeight: CGFloat { portraitHeight + ticketHeight }
-    var height: CGFloat { Self.minimumTouch + orderHeight + boardHeight + footerHeight + 3 * rowGap }
-    var footerGap: CGFloat { compact ? 4 : 6 }
-    var footerActionSide: CGFloat { max(Self.minimumTouch, cellSide) }
-    var infoWidth: CGFloat { width - 2 * (footerActionSide + footerGap) }
+    var height: CGFloat { Self.minimumTouch + orderHeight + boardHeight + footerHeight + 2 * rowGap + Self.boardFooterGap }
+    var controlGap: CGFloat { compact ? 4 : 6 }
+    var actionSide: CGFloat { max(Self.minimumTouch, cellSide) }
+    var infoWidth: CGFloat { width - actionSide - controlGap }
 
-    init(size: CGSize, displayScale: CGFloat) {
+    init(size: CGSize, displayScale: CGFloat, safeBottom: CGFloat) {
         let rim = 2 * BoardGrid.rim
         let maxWidth = min(480, max(0, size.width - 22))
-        let chromeMinimum = Self.minimumTouch * 3 + 2 * Self.footerInset
-            + 3 * Self.minimumGap + 2 * Self.edgeInset
+        bottomInset = max(0, 7.5 - safeBottom)
+        let chromeMinimum = 2 * Self.minimumTouch + OrderStrip.minimumTicketHeight + 2 * Self.footerInset
+            + 2 * Self.minimumGap + Self.boardFooterGap + Self.edgeInset + bottomInset
         let room = size.height - chromeMinimum - rim
         let scale = max(1, displayScale)
         func pixels(_ value: CGFloat) -> CGFloat { floor(value * scale) / scale }
@@ -291,18 +307,18 @@ private struct StationLayout {
         needsScroll = spare < -0.0001
         let extra = max(0, spare)
 
-        let portrait = Self.minimumTouch + pixels(min(62, extra * 0.48))
-        let ticket = Self.minimumTouch + pixels(min(18, extra * 0.14))
-        let footer = buttonSide + 2 * Self.footerInset + pixels(min(10, extra * 0.10))
-        let gap = Self.minimumGap + pixels(min(13, extra * 0.28 / 3))
+        let portrait = Self.minimumTouch + pixels(min(72, extra * 0.60))
+        let ticket = OrderStrip.minimumTicketHeight + pixels(min(20, extra * 0.15))
+        let footer = buttonSide + 2 * Self.footerInset
+        let gap = Self.minimumGap + pixels(min(13, extra * 0.25 / 2))
         portraitHeight = portrait
         ticketHeight = ticket
         footerHeight = footer
         rowGap = gap
 
-        let height = Self.minimumTouch + portrait + ticket + boardHeight + footer + 3 * gap
+        let height = Self.minimumTouch + portrait + ticket + boardHeight + footer + 2 * gap + Self.boardFooterGap
         origin = CGPoint(x: pixels(max(0, (size.width - width) / 2)),
-                         y: pixels(max(0, (size.height - height) / 2)))
+                         y: pixels(max(0, size.height - height - bottomInset)))
     }
 }
 
@@ -516,8 +532,8 @@ private struct BottomBar: View {
     private struct RecipeItem: Identifiable { let item: Item; var id: Item { item } }
 
     var body: some View {
-        let side = layout.footerActionSide
-        HStack(spacing: layout.footerGap) {
+        let side = layout.actionSide
+        HStack(spacing: layout.controlGap) {
             storage.frame(width: side, height: side)
             HStack(spacing: 0) {
                 info.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -532,7 +548,6 @@ private struct BottomBar: View {
                     .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 3, y: 3)
                     .allowsHitTesting(false)
             }
-            village.frame(width: side, height: side)
         }
         .buttonStyle(.plain)
         .fullScreenCover(item: $recipeItem) { request in
@@ -561,14 +576,6 @@ private struct BottomBar: View {
         ToyPlanetButton(kind: .tidy, compact: layout.compact, iconOnly: true, action: store.sortBoard)
     }
 
-    private var village: some View {
-        let available = store.game.buildings.filter {
-            $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.credits } ?? false)
-        }.count
-        return ToyPlanetButton(kind: .village, compact: layout.compact, iconOnly: true,
-                               badge: available > 0 ? String(available) : nil) { page = .village }
-    }
-
     private var info: some View {
         InfoBar(store: store, compact: layout.compact) {
             if let selected = store.selected, case .item(let item) = store.game.board[selected] {
@@ -581,8 +588,6 @@ private struct BottomBar: View {
 }
 
 private struct InfoBar: View {
-    @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.displayScale) private var displayScale
     let store: GameStore
     let compact: Bool
     let openInfo: () -> Void
@@ -605,47 +610,54 @@ private struct InfoBar: View {
         return SkipOffer(position: position, pieceID: pieceID, source: source, cost: cost)
     }
 
-    private static let energyHint = "에너지 칸을 눌러 봐!"
-    private static let firstOrderHint = "납품하면 수리에 쓸 금화를 받아요."
+    private enum BoardGuidance {
+        case deliver, merge, store, boardFull, storageFull, energy, tidy, empty
 
-    private var isBeforeFirstDelivery: Bool {
-        store.game.chapter == 1 && store.game.station.deliveries == 0
-    }
-
-    private var hint: String {
-        let game = store.game
-        if game.station.orders.contains(where: { $0.isReady(on: game.board) }) {
-            return isBeforeFirstDelivery ? Self.firstOrderHint : "완료를 눌러 납품해 봐!"
-        }
-        var seen = Set<Cell>()
-        for piece in store.pieceList {
-            if !seen.insert(piece.cell).inserted, MergeGame.merge(piece.cell, piece.cell) != nil {
-                return "같은 물건을 겹쳐 봐!"
+        var text: String {
+            switch self {
+            case .deliver: "완료를 눌러 납품해 보세요."
+            case .merge: "같은 아이템을 겹쳐 보세요."
+            case .store: "아이템을 창고로 옮겨 보세요."
+            case .boardFull: "보드가 꽉 찼어요."
+            case .storageFull: "보드와 창고가 꽉 찼어요."
+            case .energy: "에너지가 부족해요."
+            case .tidy: "정리 버튼은 아이템을 종류별로 모아요."
+            case .empty: "납품할 아이템이 아직 없어요."
             }
         }
+    }
+
+    private var guidance: BoardGuidance {
+        let game = store.game
+        if game.station.orders.contains(where: { $0.isReady(on: game.board) }) { return .deliver }
+        var candidates: [Cell] = []
+        var hasItem = false
+        for position in BoardLayout.allPositions {
+            let cell = game.board[position]
+            guard cell.isMovable else { continue }
+            if candidates.contains(where: { MergeGame.merge($0, cell) != nil }) { return .merge }
+            candidates.append(cell)
+            if case .item = cell { hasItem = true }
+        }
         if game.board.emptyCount == 0 {
-            return game.storage.count < game.storageCapacity
-                ? "창고로 물건을 옮겨 봐!"
-                : "보드와 창고가 꽉 찼어."
+            let hasRoom = game.storage.count < game.storageCapacity
+            if hasRoom && hasItem { return .store }
+            return hasRoom ? .boardFull : .storageFull
         }
-        if game.energy.current < game.multiplier.energyCost { return Self.energyHint }
-        if isBeforeFirstDelivery && game.discovered.isEmpty {
-            return "할머님 정거장이에요. 채굴기부터!"
-        }
-        if game.chapter == 1, game.station.deliveries > 0,
-           let gate = game.buildings.first(where: { $0.id == 11 && $0.stage == 0 }), let cost = gate.cost {
-            return game.station.credits >= cost
-                ? "마을에서 도킹 게이트에 불을 켜요!"
-                : "금화를 더 모아 게이트에 불을 켜요!"
-        }
-        if let selected = store.selected, case .generator = game.board[selected] {
-            return "탭하면 ⚡\(game.multiplier.energyCost)로 생산"
-        }
-        return "번개 표시 생성기를 눌러 봐!"
+        if game.energy.current < game.multiplier.energyCost { return .energy }
+        return hasItem ? .tidy : .empty
     }
 
     var body: some View {
         let current = offer
+        let selection = store.selected.map { store.game.board[$0] }
+        let boardGuidance = guidance
+        let opensEnergy = switch selection {
+        case .item, .special: false
+        case .generator: store.game.board.emptyCount > 0
+            && store.game.energy.current < store.game.multiplier.energyCost
+        default: boardGuidance == .energy
+        }
         Button {
             if let current {
                 if pending == nil && offer == current { pending = current }
@@ -655,7 +667,8 @@ private struct InfoBar: View {
                 openInfo()
             }
         } label: {
-            content.dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            content(selection, guidance: boardGuidance, opensEnergy: opensEnergy)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .contextMenu {
             if current != nil {
@@ -678,105 +691,71 @@ private struct InfoBar: View {
         }
     }
 
-    private var opensEnergy: Bool {
-        switch store.selected.map({ store.game.board[$0] }) {
-        case .item, .special: false
-        default: hint == Self.energyHint
+    private func content(_ selection: Cell?, guidance: BoardGuidance, opensEnergy: Bool) -> some View {
+        let summary = switch selection {
+        case .item(let item):
+            ("\(item.name) \(item.level)단계", item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")
+        case .generator(let generator):
+            ("\(generator.name) \(generator.level)단계", generatorDetail)
+        case .special(let source):
+            (source.name, specialDetail(source))
+        default:
+            (guidance.text, "")
         }
-    }
-
-    private var content: some View {
-        let selection = store.selected.map { store.game.board[$0] }
         return HStack(spacing: 0) {
-            Group {
-                switch selection {
-                case .item(let item):
-                    recipePreview(item)
-                case .generator(let generator):
-                    infoText("\(generator.name) · Lv\(generator.level)", selection: selection)
-                case .special(let source):
-                    infoText(source.name, selection: selection)
-                default:
-                    Text(opensEnergy ? "에너지 충전" : "아이템 정보")
-                        .font(.system(.caption, design: .rounded, weight: .heavy))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(summary.0)
+                    .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                    .layoutPriority(1)
+                if case .special = selection {
+                    detail(selection)
+                        .font(.system(.caption, design: .rounded, weight: .semibold))
                         .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.75)
+                } else if !summary.1.isEmpty {
+                    Text(summary.1)
+                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.75)
                 }
             }
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
-            Rectangle()
-                .fill(ToyPlanetSurface.edge.opacity(0.44))
-                .frame(width: 1 / max(1, displayScale))
-                .padding(.vertical, 9)
-                .accessibilityHidden(true)
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             Image(decorative: offer != nil ? "clay-timer" : opensEnergy ? "toy-planet-hud-bolt" : "clay-info")
                 .resizable().scaledToFit()
-                .frame(width: compact ? 23 : 29, height: compact ? 23 : 29)
-                .frame(width: compact ? 33 : 42)
+                .frame(width: compact ? 21 : 26, height: compact ? 21 : 26)
+                .frame(width: compact ? 29 : 35)
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary(selection))
+        .accessibilityLabel(summary.1.isEmpty ? summary.0 : "\(summary.0). \(summary.1)")
         .accessibilityHint(offer != nil ? "대기 건너뛰기" : opensEnergy ? "에너지 충전 열기" : "정보 열기")
         .foregroundStyle(ToyPlanetSurface.ink)
         .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
         .contentShape(Rectangle())
     }
 
-    private func recipePreview(_ item: Item) -> some View {
-        let side: CGFloat = compact ? 32 : 44
-        return HStack(spacing: 5) {
-            ItemArt(name: item.assetName)
-                .frame(width: side, height: side)
-                .frame(maxWidth: .infinity)
-            if let next = item.merged {
-                Image(systemName: "arrow.right")
-                    .font(.system(size: compact ? 13 : 18, weight: .black))
-                    .foregroundStyle(Color(red: 0.67, green: 0.37, blue: 0.74))
-                ItemArt(name: next.assetName)
-                    .frame(width: side, height: side)
-                    .frame(maxWidth: .infinity)
-            } else {
-                Text("최고 단계")
-                    .font(.caption.bold())
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-            }
-        }
+    private var generatorDetail: String {
+        let game = store.game
+        if game.board.emptyCount == 0 { return "보드가 꽉 찼어요." }
+        let cost = game.multiplier.energyCost
+        if game.energy.current < cost { return "에너지가 부족해요." }
+        return "탭하면 에너지 \(cost)로 생산"
     }
 
-    private func infoText(_ title: String, selection: Cell?) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.system(.subheadline, design: .rounded, weight: .heavy))
-                .lineLimit(2)
-                .minimumScaleFactor(0.75)
-            if offer != nil || !textSize.isAccessibilitySize {
-                detail(selection)
-                    .font(.system(.caption, design: .rounded, weight: .semibold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func accessibilitySummary(_ cell: Cell?) -> String {
-        switch cell {
-        case .item(let item): "\(item.name) \(item.level)단계. \(item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")"
-        case .generator(let generator): "\(generator.name) \(generator.level)단계. \(hint)"
-        case .special(let source): "\(source.name). 남은 \(source.remaining(at: store.now))회"
-        default: hint
-        }
+    private func specialDetail(_ source: SpecialGenerator) -> String {
+        let remaining = "남은 \(source.remaining(at: store.now))회"
+        guard let offer else { return remaining }
+        return "\(remaining). 다크 매터 \(offer.cost)개로 건너뛰기"
     }
 
     @ViewBuilder
     private func detail(_ cell: Cell?) -> some View {
         switch cell {
-        case .generator:
-            Text(hint)
         case .special(let source):
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 3) {

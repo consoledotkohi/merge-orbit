@@ -21,7 +21,8 @@ private enum DeliveryTiming {
 
 private struct OrderCounterLayout {
     static let spacing: CGFloat = 6
-    static let touch: CGFloat = 44
+    // Allow for pixel rounding in the accessibility frame.
+    static let touch: CGFloat = 45
     static let itemGap: CGFloat = 3
     static let compactArtwork: CGFloat = 28
     static let roomyArtwork: CGFloat = 32
@@ -32,7 +33,7 @@ private struct OrderCounterLayout {
     let ticketHeight: CGFloat
 
     var portraitDiameter: CGFloat { min(portraitHeight + 10, ticketWidth * 0.94) }
-    var ticketWidth: CGFloat { (width - 2 * Self.spacing) / 3 }
+    var ticketWidth: CGFloat { max(2 * Self.touch, (width - 2 * Self.spacing) / 3) }
 }
 
 private enum OrderCounterColor {
@@ -43,6 +44,8 @@ private enum OrderCounterColor {
 }
 
 struct OrderStrip: View {
+    static var minimumTicketHeight: CGFloat { OrderCounterLayout.touch }
+
     let store: GameStore
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
@@ -346,7 +349,7 @@ struct OrderStrip: View {
                 if owned >= group.quantity {
                     Image(decorative: "clay-check")
                         .resizable().scaledToFit()
-                        .frame(width: 16, height: 16)
+                        .frame(width: min(16, size * 0.7), height: min(16, size * 0.7))
                         .padding(.bottom, 1)
                         .allowsHitTesting(false)
                 }
@@ -376,8 +379,9 @@ struct OrderStrip: View {
         let more = groups.count - visible.count
         let target = width >= OrderCounterLayout.roomyPickerWidth
             ? OrderCounterLayout.roomyArtwork : OrderCounterLayout.compactArtwork
-        let artwork = min(target, (width - 4) / CGFloat(visible.count + (more > 0 ? 1 : 0)))
-        let gap = max(0, min(OrderCounterLayout.itemGap, (width - 3 * artwork) / 2))
+        let columns = CGFloat(visible.count + (more > 0 ? 1 : 0))
+        let gap = OrderCounterLayout.itemGap
+        let artwork = min(target, (width - 4 - gap * (columns - 1)) / columns)
         return Button {
             guard !departing else { return }
             openRecipe(picker, origin: picker, groups: groups)
