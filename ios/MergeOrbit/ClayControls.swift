@@ -33,7 +33,7 @@ struct ClaySurface: View {
     enum Elevation { case standard, low }
 
     enum Tone: Equatable {
-        case cream, cushion, selected, mint, gold, locked, violet, shelf
+        case cream, cushion, selected, mint, gold, locked, gray, violet, shelf
         case custom(top: Color, bottom: Color)
     }
 
@@ -53,6 +53,7 @@ struct ClaySurface: View {
         case .mint: [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)]
         case .gold: [Color(red: 1, green: 0.96, blue: 0.77), Color(red: 1, green: 0.79, blue: 0.39)]
         case .locked: [Color(red: 0.92, green: 0.87, blue: 0.95), Color(red: 0.85, green: 0.79, blue: 0.91)]
+        case .gray: [Color(white: 0.94), Color(white: 0.82)]
         case .violet: [Color(red: 0.98, green: 0.91, blue: 1), Color(red: 0.81, green: 0.70, blue: 0.96)]
         case .shelf: [Color(red: 1, green: 0.92, blue: 0.95), Color(red: 0.96, green: 0.83, blue: 0.93)]
         }

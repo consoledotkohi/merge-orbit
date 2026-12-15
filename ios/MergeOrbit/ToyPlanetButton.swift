@@ -4,7 +4,7 @@ import SwiftUI
 /// Supply a parent width to use it in either a compact row or an equal-width toolbar.
 struct ToyPlanetButton: View {
     enum Kind {
-        case storage, tidy, village, shop
+        case storage, tidy, village, shop, merge, wardrobe
 
         var title: LocalizedStringKey {
             switch self {
@@ -12,6 +12,8 @@ struct ToyPlanetButton: View {
             case .tidy: "정리"
             case .village: "마을"
             case .shop: "상점"
+            case .merge: "머지"
+            case .wardrobe: "옷장"
             }
         }
 
@@ -21,6 +23,8 @@ struct ToyPlanetButton: View {
             case .tidy: "toy-planet-tidy"
             case .village: "toy-planet-village"
             case .shop: "toy-planet-hud-shop-bag"
+            case .merge: "clay-merge"
+            case .wardrobe: "clay-outfit"
             }
         }
 
@@ -36,8 +40,8 @@ struct ToyPlanetButton: View {
         fileprivate var tone: ClaySurface.Tone {
             switch self {
             case .storage: .mint
-            case .tidy: .gold
-            case .village, .shop: .selected
+            case .tidy, .merge: .gold
+            case .village, .shop, .wardrobe: .selected
             }
         }
     }
@@ -49,6 +53,9 @@ struct ToyPlanetButton: View {
     var badge: String? = nil
     var highlighted = false
     var faceInset: CGFloat = 0
+    var side: CGFloat?
+    var tone: ClaySurface.Tone?
+    var artworkScale: CGFloat = 1
     let action: () -> Void
 
     var body: some View {
@@ -71,9 +78,12 @@ struct ToyPlanetButton: View {
                         .offset(offset)
                 } else {
                     let labelHeight = ceil(pointSize * 1.25)
-                    let artHeight = max(0, proxy.size.height - labelHeight - 13)
-                    let canvas = min(proxy.size.width * 0.88, artHeight / 0.74, compact ? 70 : 83)
-                    VStack(spacing: 0) {
+                    let artworkGap: CGFloat = side == nil ? 0 : 3
+                    let verticalInsets: CGFloat = side == nil ? 13 : 8
+                    let artHeight = max(0, proxy.size.height - labelHeight - verticalInsets - artworkGap)
+                    let artworkHeight = side == nil ? artHeight / 0.74 * artworkScale : artHeight * min(1, artworkScale)
+                    let canvas = min(proxy.size.width * 0.88, artworkHeight, compact ? 70 : 83)
+                    VStack(spacing: artworkGap) {
                         Color.clear.frame(height: artHeight)
                             .overlay {
                                 Image(kind.asset)
@@ -95,7 +105,7 @@ struct ToyPlanetButton: View {
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .background {
                 let shape = RoundedRectangle(cornerRadius: compact ? 19 : 22).inset(by: faceInset)
-                ClaySurface(radius: compact ? 19 : 22, tone: kind.tone, inset: faceInset)
+                ClaySurface(radius: compact ? 19 : 22, tone: tone ?? kind.tone, inset: faceInset)
                     .overlay {
                         if highlighted {
                             shape.strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
@@ -122,6 +132,7 @@ struct ToyPlanetButton: View {
         .buttonStyle(ClayPressStyle(depth: 0, shade: 0.08))
         .accessibilityLabel(kind.title)
         .accessibilityValue(badge ?? "")
+        .frame(width: side, height: side)
     }
 
 }

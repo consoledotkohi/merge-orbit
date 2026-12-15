@@ -63,27 +63,23 @@ struct VillageScreen: View {
                 } else {
                     Button { visitingChapter = nil } label: {
                         Label("현재 마을로", systemImage: "chevron.left")
-                            .font(.jua(.subheadline))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 44)
-                            .background { ClaySurface(radius: 16) }
                     }
-                    .buttonStyle(ClayPressStyle(depth: 0))
+                    .buttonStyle(ClayActionStyle(tone: .action, height: 44, surfaceTone: .cream))
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     VillageWarpHeader(name: Self.planets[chapter - 1], done: done, total: total) {
                         showsMap = true
                     }
-                    .background { ClaySurface(radius: 16) }
+                    Spacer(minLength: 0)
                     if !isRevisiting && chapter > 2 {
                         Button { showsPenguinMarket = true } label: {
                             Image(systemName: "building.2.fill")
-                                .font(.system(size: 19, weight: .bold))
-                                .frame(width: 44, height: 44)
-                                .background { ClaySurface(radius: 16) }
+                                .font(.system(size: 17, weight: .bold))
                         }
-                        .buttonStyle(ClayPressStyle(depth: 0))
+                        .buttonStyle(ClayActionStyle(tone: .action, height: 44, surfaceTone: .cream))
+                        .frame(width: 44)
                         .accessibilityLabel("펭귄 마켓")
                     }
                 }
@@ -165,32 +161,20 @@ struct VillageScreen: View {
     }
 
     private var navigation: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            villageAction(title: "상점", art: "toy-planet-hud-shop-bag", symbol: "bag.fill",
-                          tone: .selected, width: 64, height: 56) { showsShop = true }
-            villageAction(title: "머지", art: "clay-merge", symbol: "square.grid.3x3.fill",
-                          tone: .gold, width: 116, height: 64) { dismiss() }
-                .accessibilityLabel("머지로 돌아가기")
-            villageAction(title: "옷장", art: "clay-outfit", symbol: "tshirt.fill",
-                          tone: .selected, width: 64, height: 56) { showsWardrobe = true }
-                .accessibilityHint("프로필 꾸미기 열기")
+        HStack(spacing: 10) {
+            ToyPlanetButton(kind: .shop, compact: true, side: 64, tone: .selected, artworkScale: 0.95) {
+                showsShop = true
+            }
+            ToyPlanetButton(kind: .merge, compact: true, side: 64, tone: .gold, artworkScale: 0.98) {
+                dismiss()
+            }
+            .accessibilityLabel("머지로 돌아가기")
+            ToyPlanetButton(kind: .wardrobe, compact: true, side: 64, tone: .selected, artworkScale: 0.95) {
+                showsWardrobe = true
+            }
+            .accessibilityHint("프로필 꾸미기 열기")
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private func villageAction(title: String, art: String, symbol: String, tone: ClaySurface.Tone,
-                               width: CGFloat, height: CGFloat, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 1) {
-                VillageClayIcon(art, symbol: symbol)
-                    .frame(width: height - 30, height: height - 30)
-                Text(title).font(.jua(16))
-            }
-            .frame(width: width, height: height)
-            .background { ClaySurface(radius: 19, tone: tone) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(ClayPressStyle(depth: 0, shade: 0.08))
     }
 
     private func selectBuilding(_ id: Int) {
@@ -200,11 +184,11 @@ struct VillageScreen: View {
     }
 
     private func buildingCard(_ building: Building, isRevisiting: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(building.name)
-                        .font(.jua(.headline))
+                        .font(.jua(.subheadline))
                         .accessibilityAddTraits(.isHeader)
                     Text(buildingStatus(building))
                         .font(.caption.weight(.semibold))
@@ -222,15 +206,12 @@ struct VillageScreen: View {
                 if building.id == penguinMarketID {
                     Button { showsPenguinMarket = true } label: {
                         Label("펭귄 마켓 상세", systemImage: "building.2")
-                            .font(.jua(.subheadline))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background { ClaySurface(radius: 14) }
                     }
-                    .buttonStyle(ClayPressStyle(depth: 0))
+                    .buttonStyle(ClayActionStyle(tone: .action, height: 44, surfaceTone: .cream))
                 }
             }
         }
-        .padding(10)
+        .padding(7)
         .background { ClaySurface(radius: 18, tone: .cream) }
         .accessibilityElement(children: .contain)
         .task(id: building.id) { focusesBuildingCard = true }
@@ -247,31 +228,27 @@ struct VillageScreen: View {
 
     private func upgradeButton(_ building: Building, cost: Int) -> some View {
         let shortfall = max(0, cost - store.game.station.credits)
-        return Button { build(building) } label: {
-            VStack(spacing: 2) {
-                HStack(spacing: 5) {
+        return VStack(spacing: 3) {
+            Button { build(building) } label: {
+                HStack(spacing: 6) {
                     Text("업그레이드").font(.jua(.subheadline))
-                    Image(decorative: "toy-planet-hud-coin").resizable().scaledToFit()
-                        .frame(width: 21, height: 21)
-                    Text(cost.formatted()).font(.subheadline.bold()).monospacedDigit()
-                }
-                if shortfall > 0 {
-                    Text("금화 \(shortfall.formatted()) 부족").font(.caption.weight(.semibold))
+                    CurrencyAmount(currency: .credits, amount: cost, iconSize: 18)
+                        .font(.subheadline.bold())
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background {
-                ClaySurface(radius: 14, tone: shortfall == 0 ? .mint : .locked)
-                    .saturation(shortfall == 0 ? 1 : 0)
+            .buttonStyle(ClayActionStyle(tone: .action, height: 44,
+                                         insets: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8),
+                                         disabledTone: .gray))
+            .disabled(shortfall > 0)
+            .accessibilityLabel("업그레이드, 금화 \(cost.formatted())")
+            .accessibilityValue(shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "")
+
+            if shortfall > 0 {
+                Text("금화 \(shortfall.formatted()) 부족")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ClayPressStyle(depth: 0))
-        .disabled(shortfall > 0)
-        .accessibilityLabel("업그레이드, 금화 \(cost.formatted())")
-        .accessibilityValue(shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "")
     }
 
     private func build(_ building: Building) {
@@ -349,7 +326,7 @@ private struct PenguinMarketSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
-                CloseButton { dismiss() }
+                CloseButton(label: "펭귄 마켓 닫기", size: .compact) { dismiss() }
             }
             .padding(16)
             .background(ToyPlanetSurface.cream)
@@ -466,7 +443,7 @@ private struct PenguinMarketSheet: View {
                             CurrencyAmount(currency: .credits, amount: price, iconSize: 24)
                         }
                     }
-                    .buttonStyle(ClayActionStyle(tone: .currencyPrice, height: 56))
+                    .buttonStyle(ClayActionStyle(tone: .currencyPrice, height: 56, disabledTone: .gray))
                     .disabled(quote == nil)
                     .accessibilityLabel("\(chain.generatorName) 구매, 금화 \(price.formatted())")
                 }
@@ -615,40 +592,22 @@ private struct VillageWarpHeader: View {
     let done: Int
     let total: Int
     let action: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 22, weight: .bold))
-                        .accessibilityHidden(true)
-                    Text(name)
-                        .font(.jua(.title3))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 6) {
-                    Text("\(done)/\(total)")
-                        .font(.caption.bold())
-                        .monospacedDigit()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 14, weight: .heavy))
-                        .accessibilityHidden(true)
-                }
-                .fixedSize()
+            HStack(spacing: 8) {
+                Image(systemName: "map.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .accessibilityHidden(true)
+                Text(name)
+                Text("\(done)/\(total)")
+                    .font(.caption.weight(.heavy))
+                    .monospacedDigit()
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 4)
         }
-        .buttonStyle(ClayPressStyle(depth: 0))
+        .buttonStyle(ClayActionStyle(tone: .action, height: 44, surfaceTone: .cream))
+        .fixedSize(horizontal: true, vertical: false)
         .accessibilityLabel("워프 지도 열기, \(name), 진행 \(done) / \(total)")
     }
 }
