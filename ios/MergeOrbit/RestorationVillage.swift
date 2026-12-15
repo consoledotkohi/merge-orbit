@@ -17,10 +17,11 @@ struct RestorationVillageArt {
             }
         }
 
-        func hitFrame(in size: CGSize) -> CGRect {
-            let side = max(44, 52 * size.width / 390)
-            return CGRect(x: center.x * size.width / 390 - side / 2,
-                          y: center.y * size.height / 320 - side / 2, width: side, height: side)
+        func hitPath(in size: CGSize) -> Path {
+            let transform = CGAffineTransform(scaleX: size.width / 390, y: size.height / 320)
+            let point = center.applying(transform)
+            let minimumTarget = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+            return outline.applying(transform).union(Path(minimumTarget))
         }
     }
 
@@ -29,7 +30,7 @@ struct RestorationVillageArt {
     let sites: [Site]
 
     func image(_ complete: Bool) -> Image {
-        Image("restoration-\(chapter)-\(complete ? "complete" : "ruin")")
+        Image(decorative: "restoration-\(chapter)-\(complete ? "complete" : "ruin")")
     }
 
     // Ground positions on both paintings, in lantern, pot, flag, picnic order.
@@ -200,10 +201,56 @@ private struct RestorationPanel: View {
     }
 }
 
+// Keep the island and all interactive overlays in the painting's coordinate space.
+struct RestorationLandscape<Scene: View>: View {
+    let art: RestorationVillageArt
+    @ViewBuilder let scene: (CGFloat) -> Scene
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let width = min(size.width * 1.035, size.height * art.aspectRatio)
+            let height = width / art.aspectRatio
+            ZStack {
+                sky(in: size)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                scene(width / 390)
+                    .frame(width: width, height: height)
+                    .position(x: size.width / 2, y: size.height * 0.47)
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+        }
+    }
+
+    private func sky(in size: CGSize) -> some View {
+        ZStack {
+            skyPainting(in: size, magnification: 1)
+            skyPainting(in: size, magnification: 1.6)
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0.63),
+                        .init(color: .black, location: 0.89)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
+        }
+    }
+
+    private func skyPainting(in size: CGSize, magnification: CGFloat) -> some View {
+        let aspectRatio = 852.0 / 1846
+        let width = max(size.width * magnification, size.height * aspectRatio)
+        return Image(decorative: "clay-sky").resizable()
+            .frame(width: width, height: width / aspectRatio)
+            .frame(width: size.width, height: size.height, alignment: .bottom)
+            .clipped()
+    }
+}
+
 struct RestorationVillageScene<Foreground: View>: View {
     let art: RestorationVillageArt
     let buildings: [Building]
-    let isRevisiting: Bool
+    let selectedID: Int?
     let selectBuilding: (Int) -> Void
     @ViewBuilder let foreground: () -> Foreground
 
@@ -218,53 +265,59 @@ struct RestorationVillageScene<Foreground: View>: View {
                     .mask {
                         LinearGradient(stops: [
                             .init(color: .clear, location: 0),
-                            .init(color: .white, location: art.chapter == 7 ? 0.025 : 0.07),
-                            .init(color: .white, location: art.chapter == 7 ? 0.96 : 0.92),
+                            .init(color: .black, location: art.chapter == 1 ? 0.17 : 0.025),
+                            .init(color: .black, location: 0.88),
                             .init(color: .clear, location: 1)
                         ], startPoint: .top, endPoint: .bottom)
+                    }
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0.02),
+                            .init(color: .black, location: 0.087),
+                            .init(color: .black, location: 0.913),
+                            .init(color: .clear, location: 0.98)
+                        ], startPoint: .leading, endPoint: .trailing)
                     }
                     .accessibilityHidden(true)
                 foreground()
                     .allowsHitTesting(false)
                 ForEach(art.sites, id: \.sceneID) { site in
                     if let building = byID[site.id] {
-                        let bounds = site.hitFrame(in: proxy.size)
-                        if isRevisiting {
-                            Color.clear
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("\(building.name), \(building.stage)단계, 완성")
+                        let hitPath = site.hitPath(in: proxy.size)
+                        let bounds = hitPath.boundingRect
+                        let target = hitPath.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+                        Button { selectBuilding(site.id) } label: {
+                            target.fill(.clear)
+                                .overlay(alignment: .top) {
+                                    if selectedID == site.id {
+                                        Image(systemName: "chevron.down.circle.fill")
+                                            .font(.system(size: 17, weight: .bold))
+                                            .foregroundStyle(ToyPlanetSurface.ink, .white)
+                                            .offset(y: -7)
+                                            .accessibilityHidden(true)
+                                            .allowsHitTesting(false)
+                                    }
+                                }
                                 .frame(width: bounds.width, height: bounds.height)
-                                .position(x: bounds.midX, y: bounds.midY)
-                                .allowsHitTesting(false)
-                        } else {
-                            Button { selectBuilding(site.id) } label: {
-                                Color.clear
-                                    .frame(width: bounds.width, height: bounds.height)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(ClayPressStyle(depth: 0))
-                            .accessibilityLabel("\(building.name), \(building.stage) / \(building.maxStage)단계")
-                            .accessibilityHint(site.id == 25 ? "펭귄 마켓 상세 열기" : "수리 목록에서 이 건물 보기")
-                            .position(x: bounds.midX, y: bounds.midY)
+                                .contentShape(target)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(building.name)
+                        .accessibilityValue(status(building))
+                        .accessibilityHint("건물 카드 열기")
+                        .accessibilityAddTraits(selectedID == site.id ? .isSelected : [])
+                        .accessibilityIdentifier(site.sceneID)
+                        .position(x: bounds.midX, y: bounds.midY)
                     }
                 }
             }
-            .overlay {
-                if !isRevisiting {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture(coordinateSpace: .local) { point in
-                            if let site = art.sites.first(where: {
-                                byID[$0.id] != nil && $0.hitFrame(in: proxy.size).contains(point)
-                            }) {
-                                selectBuilding(site.id)
-                            }
-                        }
-                        .accessibilityHidden(true)
-                }
-            }
         }
+    }
+
+    private func status(_ building: Building) -> String {
+        if building.isComplete { return "완성" }
+        if !building.isUnlocked { return "잠김" }
+        return "\(building.stage) / \(building.maxStage)단계"
     }
 }
 

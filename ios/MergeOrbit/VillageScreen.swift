@@ -12,134 +12,89 @@ struct VillageScreen: View {
     @State private var showsShop = false
     @State private var showsPenguinMarket = false
     @State private var notice: BuildNotice?
-    @ScaledMetric(relativeTo: .caption) private var mergeLabelSize = 12.0
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var selectedBuildingID: Int?
+    @State private var showsWardrobe = false
+    @AccessibilityFocusState private var focusesBuildingCard: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let horizontalInset: CGFloat = 16
     private static let hudSpacing: CGFloat = 4
-    private static let cream = Color(red: 1, green: 246 / 255, blue: 232 / 255)
     private static let purple = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
-    private static let lavender = Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)
-    private static let lavenderLight = Color(red: 245 / 255, green: 232 / 255, blue: 252 / 255)
     private static let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
 
     var body: some View {
         GeometryReader { proxy in
-            ScrollViewReader { scroll in
-                village(scroll: scroll, width: proxy.size.width, compactCards: proxy.size.width < 400 && !typeSize.isAccessibilitySize)
-            }
+            village(width: proxy.size.width)
         }
+        .dynamicTypeSize(MergeOrbitApp.gameTextSize)
     }
 
-    private func village(scroll: ScrollViewProxy, width: CGFloat, compactCards: Bool) -> some View {
+    private func village(width: CGFloat) -> some View {
         let game = store.game
         let revisitedBuildings = visitingChapter.flatMap { game.revisitBuildings(in: $0) }
-        let viewedChapter = revisitedBuildings == nil ? game.chapter : visitingChapter ?? game.chapter
+        let chapter = revisitedBuildings == nil ? game.chapter : visitingChapter ?? game.chapter
         let buildings = revisitedBuildings ?? game.buildings
         let isRevisiting = revisitedBuildings != nil
         let done = buildings.reduce(0) { $0 + $1.stage }
         let total = buildings.reduce(0) { $0 + $1.maxStage }
-        return VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 8) {
-                    if isRevisiting {
-                        Button { visitingChapter = nil } label: {
-                            Label("현재 마을로", systemImage: "chevron.left")
-                                .font(.jua(.subheadline))
-                                .padding(.horizontal, 12)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .background(Self.cream, in: Capsule())
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(ClayPressStyle(depth: 0))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, Self.horizontalInset)
+
+        return ZStack {
+            if let art = RestorationVillageArt.chapter(chapter) {
+                RestorationLandscape(art: art) { scale in
+                    RestorationVillageScene(art: art, buildings: buildings, selectedID: selectedBuildingID,
+                                            selectBuilding: selectBuilding) {
+                        Decorations(items: game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale, art: art)
+                        Residents(guests: villageResidents(game: game, chapter: chapter), scale: scale, reduced: reduced)
+                        VillageYuriWalker(store: store, chapter: chapter)
+                            .id(chapter)
                     }
-                    if !isRevisiting {
-                        HStack(spacing: Self.hudSpacing) {
-                            StationHUD(store: store, width: width - 2 * Self.horizontalInset - 44 - Self.hudSpacing,
-                                       spacing: Self.hudSpacing)
-                            ToyPlanetButton(kind: .shop, compact: true, iconOnly: true) { showsShop = true }
-                                .frame(width: 44, height: 44)
-                        }
-                        .padding(.horizontal, Self.horizontalInset)
+                }
+                .ignoresSafeArea()
+            }
+            VStack(spacing: 6) {
+                if !isRevisiting {
+                    StationHUD(store: store, width: width - 2 * Self.horizontalInset, spacing: Self.hudSpacing)
+                } else {
+                    Button { visitingChapter = nil } label: {
+                        Label("현재 마을로", systemImage: "chevron.left")
+                            .font(.jua(.subheadline))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background { ClaySurface(radius: 16) }
                     }
-                    let mapHeader = VillageWarpHeader(name: Self.planets[viewedChapter - 1], done: done, total: total) {
+                    .buttonStyle(ClayPressStyle(depth: 0))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 6) {
+                    VillageWarpHeader(name: Self.planets[chapter - 1], done: done, total: total) {
                         showsMap = true
                     }
-                    if typeSize.isAccessibilitySize {
-                        mapHeader
-                    }
-                    let restoration = RestorationVillageArt.chapter(viewedChapter)
-                    GeometryReader { proxy in
-                        let select: (Int) -> Void = { id in
-                            if id == penguinMarketID {
-                                showsPenguinMarket = true
-                            } else {
-                                withAnimation(reduced ? nil : .easeInOut(duration: 0.25)) {
-                                    scroll.scrollTo(id, anchor: .top)
-                                }
-                            }
+                    .background { ClaySurface(radius: 16) }
+                    if !isRevisiting && chapter > 2 {
+                        Button { showsPenguinMarket = true } label: {
+                            Image(systemName: "building.2.fill")
+                                .font(.system(size: 19, weight: .bold))
+                                .frame(width: 44, height: 44)
+                                .background { ClaySurface(radius: 16) }
                         }
-                        if let restoration {
-                            RestorationVillageScene(art: restoration, buildings: buildings, isRevisiting: isRevisiting,
-                                                    selectBuilding: select) {
-                                let scale = proxy.size.width / 390
-                                Decorations(items: game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale, art: restoration)
-                                Residents(guests: villageResidents(game: game, chapter: viewedChapter), scale: scale, reduced: reduced)
-                            }
-                        } else if let prefix = VillageSite.layeredPrefix(chapter: viewedChapter, isRevisiting: isRevisiting) {
-                            LayeredVillageScene(store: store, width: proxy.size.width, chapter: viewedChapter,
-                                                prefix: prefix, buildings: buildings, isRevisiting: isRevisiting,
-                                                selectBuilding: select)
-                        } else {
-                            VillageScene(store: store, width: proxy.size.width, chapter: viewedChapter, buildings: buildings,
-                                         openPenguinMarket: isRevisiting ? nil : { showsPenguinMarket = true })
-                        }
+                        .buttonStyle(ClayPressStyle(depth: 0))
+                        .accessibilityLabel("펭귄 마켓")
                     }
-                    .aspectRatio(restoration?.aspectRatio ?? 390.0 / 320, contentMode: .fit)
-                    .overlay(alignment: .top) {
-                        if !typeSize.isAccessibilitySize {
-                            mapHeader
-                        }
-                    }
-                    buildList(buildings, chapter: viewedChapter, isRevisiting: isRevisiting, compactCards: compactCards)
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 12)
                 }
-            }
-            .id(viewedChapter)
-            .clipped()
-            Button { dismiss() } label: {
-                VStack(spacing: 1) {
-                    VillageClayIcon("clay-merge", symbol: "square.grid.3x3.fill")
-                        .frame(width: 37, height: 37)
-                    Text("머지")
-                        .font(.jua(mergeLabelSize))
+                Spacer(minLength: 0)
+                if let building = buildings.first(where: { $0.id == selectedBuildingID }) {
+                    buildingCard(building, isRevisiting: isRevisiting)
+                        .frame(maxWidth: 460)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 5)
-                .frame(minWidth: 108, minHeight: 62)
-                .background {
-                    ClaySurface(radius: 19, tone: .selected)
-                }
-                .contentShape(Rectangle())
+                navigation
             }
-            .buttonStyle(ClayPressStyle(depth: 0))
-            .accessibilityLabel("머지로 돌아가기")
-            .frame(maxWidth: .infinity)
-            .padding(.top, 5)
-            .padding(.bottom, 4)
-            .background {
-                LinearGradient(colors: [.clear, ToyPlanetPanels.pink.opacity(0.22)], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                    .allowsHitTesting(false)
-            }
+            .padding(.horizontal, Self.horizontalInset)
+            .padding(.top, 4)
+            .padding(.bottom, 13)
         }
         .foregroundStyle(Self.purple)
-        .background { VillageSky().ignoresSafeArea() }
+        .onChange(of: chapter) { selectedBuildingID = nil }
         .preferredColorScheme(.light)
         .allowsHitTesting(notice == nil)
         .accessibilityHidden(notice != nil)
@@ -177,6 +132,10 @@ struct VillageScreen: View {
             ShopScreen(store: store, tab: .cosmetic)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
+        .sheet(isPresented: $showsWardrobe) {
+            ProfileSheet(store: store, tab: .wardrobe)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
         .sheet(isPresented: $showsPenguinMarket) {
             PenguinMarketSheet(store: store)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
@@ -187,161 +146,113 @@ struct VillageScreen: View {
         }
     }
 
-    private func buildList(_ buildings: [Building], chapter: Int, isRevisiting: Bool, compactCards: Bool) -> some View {
-        let available = buildings.filter { $0.isUnlocked && $0.cost != nil }
-        let ordered = buildings.sorted { rank($0) < rank($1) }
-        return VStack(alignment: .leading, spacing: 6) {
-            let heading = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                : AnyLayout(HStackLayout(spacing: 8))
-            heading {
-                Text(isRevisiting ? "복구 완료 건물" : "수리")
-                    .font(.jua(.headline)).accessibilityAddTraits(.isHeader)
-                if !isRevisiting {
-                    Text("지금 고칠 수 있는 것 \(available.filter { ($0.cost ?? .max) <= store.game.station.credits }.count)")
-                        .font(.caption.bold())
-                }
-                if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-                if !isRevisiting, store.game.station.dailyLimit > 0 {
-                    Text("일일 주문 \(store.game.station.dailyCompleted)/\(store.game.station.dailyLimit)")
-                        .font(.caption.bold())
-                }
-            }
-            if !isRevisiting, chapter > 2 {
-                Button { showsPenguinMarket = true } label: {
-                    HStack {
-                        Label("펭귄 마켓", systemImage: "building.2").font(.jua(.subheadline))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                    }
-                    .font(.subheadline.bold())
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .frame(minHeight: 44)
-                    .lightCard(radius: 12)
-                }
-                .buttonStyle(ClayPressStyle(depth: 0))
-                .accessibilityLabel("펭귄 마켓 상세")
-            }
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
-                                count: typeSize.isAccessibilitySize ? 1 : 2)
-            LazyVGrid(columns: columns, alignment: .center, spacing: 10) {
-                ForEach(ordered) { building in
-                    row(building, chapter: chapter, isRevisiting: isRevisiting, compactCards: compactCards)
-                        .id(building.id)
-                }
-            }
+    private var navigation: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            villageAction(title: "상점", art: "toy-planet-hud-shop-bag", symbol: "bag.fill",
+                          tone: .selected, width: 64, height: 56) { showsShop = true }
+            villageAction(title: "머지", art: "clay-merge", symbol: "square.grid.3x3.fill",
+                          tone: .gold, width: 116, height: 64) { dismiss() }
+                .accessibilityLabel("머지로 돌아가기")
+            villageAction(title: "옷장", art: "clay-outfit", symbol: "tshirt.fill",
+                          tone: .selected, width: 64, height: 56) { showsWardrobe = true }
+                .accessibilityHint("프로필 꾸미기 열기")
         }
-        .padding(14)
-        .background { ClaySurface(radius: 30) }
-        .overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(.white.opacity(0.8), lineWidth: 2))
+        .frame(maxWidth: .infinity)
     }
 
-    private func rank(_ building: Building) -> Int {
-        if building.isComplete { return 3 }
-        if !building.isUnlocked { return 2 }
-        return (building.cost ?? .max) <= store.game.station.credits ? 0 : 1
-    }
-
-    private func row(_ building: Building, chapter: Int, isRevisiting: Bool, compactCards: Bool) -> some View {
-        let site = VillageSite.site(for: building.name)
-        let shortfall = building.cost.map { max(0, $0 - store.game.station.credits) }
-        let affordable = shortfall == 0
-        return VStack(alignment: .leading, spacing: 6) {
-            Group {
-                if let art = RestorationVillageArt.chapter(chapter), let spot = art.sites.first(where: { $0.id == building.id }) {
-                    RestorationThumbnail(art: art, site: spot, stage: building.stage, maximum: building.maxStage)
-                } else if let site {
-                    Image(site.art(chapter: chapter, stage: building.stage, isRevisiting: isRevisiting))
-                        .resizable().scaledToFit()
-                } else {
-                    Image(systemName: "building.2")
-                }
+    private func villageAction(title: String, art: String, symbol: String, tone: ClaySurface.Tone,
+                               width: CGFloat, height: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                VillageClayIcon(art, symbol: symbol)
+                    .frame(width: height - 30, height: height - 30)
+                Text(title).font(.jua(16))
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: compactCards ? 58 : 72)
-            .accessibilityHidden(true)
-            if !isRevisiting, building.id == penguinMarketID {
-                Button { showsPenguinMarket = true } label: {
-                    HStack(spacing: 6) {
-                        summary(building)
-                        Image(systemName: "chevron.right").font(.caption.bold())
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(ClayPressStyle(depth: 0))
-                .accessibilityHint("펭귄 마켓 상세 열기")
-            } else {
-                summary(building)
-            }
-            if !isRevisiting, let cost = building.cost, let shortfall, building.isUnlocked {
-                Button {
-                    build(building)
-                } label: {
-                    VStack(spacing: 2) {
-                        HStack(spacing: 4) {
-                            Image("toy-planet-hud-coin").resizable().scaledToFit()
-                                .frame(width: 21, height: 21).accessibilityHidden(true)
-                            Text(cost.formatted()).monospacedDigit()
-                        }
-                        if !affordable {
-                            Text("금화 \(shortfall.formatted()) 부족").font(.caption)
-                        }
-                    }
-                    .font(.subheadline.bold())
-                    .foregroundStyle(Palette.ink)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .frame(minWidth: 56)
-                    .background {
-                        ClaySurface(radius: 22, tone: affordable ? .mint : .locked)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(ClayPressStyle(depth: 0))
-                .disabled(!affordable)
-                .accessibilityLabel(affordable ? "짓기, 금화 \(cost)" : "짓기, 금화 \(cost), 금화 \(shortfall) 부족")
-            }
+            .frame(width: width, height: height)
+            .background { ClaySurface(radius: 19, tone: tone) }
+            .contentShape(Rectangle())
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, minHeight: 155, alignment: .topLeading)
-        .background { ClaySurface(radius: 20, tone: .cushion) }
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.85), lineWidth: 1.5))
-        .accessibilityElement(children: .contain)
+        .buttonStyle(ClayPressStyle(depth: 0, shade: 0.08))
     }
 
-    private func summary(_ building: Building) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(building.name).font(.jua(.headline)).fixedSize(horizontal: false, vertical: true)
-            if building.isComplete || !building.isUnlocked {
-                HStack(spacing: 4) {
-                    VillageClayIcon(building.isComplete ? "clay-check" : "clay-lock",
-                                    symbol: building.isComplete ? "checkmark.circle.fill" : "lock.fill")
-                        .frame(width: 21, height: 21)
-                    Text(subtitle(building))
+    private func selectBuilding(_ id: Int) {
+        focusesBuildingCard = false
+        selectedBuildingID = id
+    }
+
+    private func buildingCard(_ building: Building, isRevisiting: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(building.name)
+                        .font(.jua(.headline))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(buildingStatus(building))
                         .font(.caption.weight(.semibold))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .foregroundStyle(Self.purple)
-            } else {
-                Text("\(building.stage)단계 → \(building.stage + 1)단계")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Self.purple)
-                    .accessibilityLabel(subtitle(building))
+                .accessibilityElement(children: .combine)
+                .accessibilityFocused($focusesBuildingCard)
+                Spacer(minLength: 0)
+                CloseButton(label: "건물 카드 닫기", size: .compact) { selectedBuildingID = nil }
             }
-            ProgressView(value: Double(building.stage), total: Double(building.maxStage)).tint(Theme.credit)
-                .accessibilityLabel("복구 진행")
-                .accessibilityValue("\(building.stage) / \(building.maxStage)단계")
+            if !isRevisiting {
+                if let cost = building.cost, building.isUnlocked {
+                    upgradeButton(building, cost: cost)
+                }
+                if building.id == penguinMarketID {
+                    Button { showsPenguinMarket = true } label: {
+                        Label("펭귄 마켓 상세", systemImage: "building.2")
+                            .font(.jua(.subheadline))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background { ClaySurface(radius: 14) }
+                    }
+                    .buttonStyle(ClayPressStyle(depth: 0))
+                }
+            }
         }
+        .padding(10)
+        .background { ClaySurface(radius: 20, tone: .cushion) }
+        .accessibilityElement(children: .contain)
+        .task(id: building.id) { focusesBuildingCard = true }
     }
 
-    private func subtitle(_ building: Building) -> String {
-        let unlock = VillageSite.unlock(for: building.name)
-        if building.isComplete { return "완성 · \(unlock)" }
+    private func buildingStatus(_ building: Building) -> String {
+        if building.isComplete {
+            let unlock = VillageSite.unlock(for: building.name)
+            return unlock.isEmpty ? "완성" : "완성 · \(unlock)"
+        }
         if !building.isUnlocked { return "잠김 · 다른 건물을 먼저 고쳐요" }
-        return "\(building.stage)단계 → \(building.stage + 1)단계 · \(unlock)"
+        return "\(building.stage)단계 → \(building.stage + 1)단계"
+    }
+
+    private func upgradeButton(_ building: Building, cost: Int) -> some View {
+        let shortfall = max(0, cost - store.game.station.credits)
+        return Button { build(building) } label: {
+            VStack(spacing: 2) {
+                HStack(spacing: 5) {
+                    Text("업그레이드").font(.jua(.subheadline))
+                    Image(decorative: "toy-planet-hud-coin").resizable().scaledToFit()
+                        .frame(width: 21, height: 21)
+                    Text(cost.formatted()).font(.subheadline.bold()).monospacedDigit()
+                }
+                if shortfall > 0 {
+                    Text("금화 \(shortfall.formatted()) 부족").font(.caption.weight(.semibold))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background {
+                ClaySurface(radius: 14, tone: shortfall == 0 ? .mint : .locked)
+                    .saturation(shortfall == 0 ? 1 : 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ClayPressStyle(depth: 0))
+        .disabled(shortfall > 0)
+        .accessibilityLabel("업그레이드, 금화 \(cost.formatted())")
+        .accessibilityValue(shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "")
     }
 
     private func build(_ building: Building) {
@@ -622,197 +533,6 @@ private struct PenguinMarketBalanceRows: Layout {
 
 // MARK: - 행성 전경과 주민
 
-private struct LayeredVillageScene: View {
-    private struct Placement {
-        let contact: CGPoint
-        let touch: CGPoint
-        var size = CGSize(width: 120, height: 120)
-        var contactOffset = CGPoint(x: 60, y: 98)
-
-        func center(scale: CGFloat) -> CGPoint {
-            CGPoint(x: (contact.x - contactOffset.x + size.width / 2) * scale,
-                    y: (contact.y - contactOffset.y + size.height / 2) * scale)
-        }
-
-        func touchBounds(scale: CGFloat, size: CGSize) -> CGRect {
-            CGRect(x: touch.x * scale - size.width / 2, y: touch.y * scale - size.height / 2,
-                   width: size.width, height: size.height)
-        }
-    }
-
-    // 레이어 전경은 같은 배치 규격을 쓴다. CSV의 z 오름차순으로 좌표와 건물 키를 연결한다.
-    private static let placements = [
-        Placement(contact: CGPoint(x: 198, y: 184), touch: CGPoint(x: 198, y: 150),
-                  size: CGSize(width: 142, height: 180), contactOffset: CGPoint(x: 71, y: 154.8)),
-        Placement(contact: CGPoint(x: 96, y: 204), touch: CGPoint(x: 96, y: 172)),
-        Placement(contact: CGPoint(x: 302, y: 208), touch: CGPoint(x: 302, y: 180)),
-        Placement(contact: CGPoint(x: 94, y: 252), touch: CGPoint(x: 94, y: 230)),
-        Placement(contact: CGPoint(x: 166, y: 258), touch: CGPoint(x: 166, y: 234)),
-        Placement(contact: CGPoint(x: 262, y: 260), touch: CGPoint(x: 262, y: 236))
-    ]
-    private static let keysByChapter = [
-        1: ["gate", "greenhouse", "storage", "attic", "lounge", "control"],
-        2: ["ice-dock", "comet-mine", "aurora-spa", "ice-cave", "boiler-room", "penguin-market"],
-        3: ["mushroom-pad", "spore-farm", "caravan-camp", "grandma-hut", "treehouse", "glow-garden"],
-        4: ["cloud-pier", "cargo-bay", "whale-mooring", "merchant-guild", "turbine-tower", "hyperlink-branch"],
-        5: ["rod-pad", "plasma-plant", "lizard-workshop", "lightning-rail", "storm-observatory", "ancient-archive"],
-        6: ["echo-valley-gate", "dig-site", "owl-library", "sealed-door", "resonance-tower", "echo-plaza"],
-        7: ["lighthouse-top", "lens-workshop", "lighthouse-stairs", "grandma-room", "star-child-garden", "island-pier"]
-    ]
-
-    let store: GameStore
-    let width: CGFloat
-    let chapter: Int
-    let prefix: String
-    let buildings: [Building]
-    let isRevisiting: Bool
-    let selectBuilding: (Int) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    var body: some View {
-        let scale = width / 390
-        let byKey = Dictionary(uniqueKeysWithValues: buildings.compactMap { building in
-            VillageSite.site(for: building.name).map { ($0.key, building) }
-        })
-        let keys = Self.keysByChapter[chapter, default: []]
-        let sites = Array(zip(keys, Self.placements))
-        // 가장 가까운 터치 중심의 세로 차이는 56이다.
-        let touchSize = CGSize(width: max(44, 56 * scale), height: max(44, min(52 * scale, 56 * scale - 4.5)))
-        ZStack(alignment: .topLeading) {
-            Image("\(prefix)-background")
-                .resizable()
-                .frame(width: width, height: 320 * scale)
-                .accessibilityHidden(true)
-            ForEach(sites, id: \.0) { key, placement in
-                if let building = byKey[key] {
-                    Image("\(prefix)-\(key)-\(building.stage)")
-                        .resizable()
-                        .frame(width: placement.size.width * scale, height: placement.size.height * scale)
-                        .accessibilityLabel("\(building.name), \(building.stage)단계, 완성")
-                        .accessibilityHidden(!isRevisiting)
-                        .position(placement.center(scale: scale))
-                }
-            }
-            Decorations(items: store.game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale)
-            Residents(guests: villageResidents(game: store.game, chapter: chapter), scale: scale, reduced: reduced)
-            ForEach(sites, id: \.0) { key, placement in
-                if !isRevisiting, let building = byKey[key] {
-                    let bounds = placement.touchBounds(scale: scale, size: touchSize)
-                    Button { selectBuilding(building.id) } label: {
-                        Color.clear
-                            .frame(width: bounds.width, height: bounds.height)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ClayPressStyle(depth: 0))
-                    .accessibilityLabel("\(building.name), \(building.stage) / \(building.maxStage)단계")
-                    .accessibilityHint(building.id == penguinMarketID ? "펭귄 마켓 상세 열기" : "수리 목록에서 이 건물 보기")
-                    .position(x: bounds.midX, y: bounds.midY)
-                }
-            }
-        }
-        .frame(width: width, height: 320 * scale)
-        .overlay {
-            if !isRevisiting {
-                // 직접 탭 좌표를 검사해 건물 사이에서 인접 버튼이 선택되는 것을 막는다.
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture(coordinateSpace: .local) { point in
-                        for (key, placement) in sites {
-                            if placement.touchBounds(scale: scale, size: touchSize).contains(point),
-                               let building = byKey[key] {
-                                selectBuilding(building.id)
-                                break
-                            }
-                        }
-                    }
-                    .accessibilityHidden(true)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-    }
-}
-
-private struct VillageScene: View {
-    let store: GameStore
-    let width: CGFloat
-    let chapter: Int
-    let buildings: [Building]
-    let openPenguinMarket: (() -> Void)?
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    var body: some View {
-        let scale = width / 390
-        ZStack(alignment: .topLeading) {
-            Image("village-ch\(chapter)-background").resizable().frame(width: width, height: 320 * scale)
-                .accessibilityHidden(true)
-            ForEach(buildings.sorted { slot($0).y < slot($1).y }) { building in
-                if let site = VillageSite.site(for: building.name) {
-                    let spot = site.slot
-                    let size = spot.size * scale
-                    let affordable = building.cost.map { $0 <= store.game.station.credits } ?? false
-                    let canBuild = building.isUnlocked && affordable
-                    let status = if building.isComplete {
-                        "완성"
-                    } else if !building.isUnlocked {
-                        "잠김"
-                    } else {
-                        canBuild ? "수리 가능" : "금화 부족"
-                    }
-                    let ring = if building.isComplete || canBuild {
-                        Theme.energy
-                    } else if building.isUnlocked {
-                        Color(red: 0.62, green: 0.85, blue: 1)
-                    } else {
-                        Color(red: 0.68, green: 0.71, blue: 0.77)
-                    }
-                    let art = ZStack(alignment: .top) {
-                        Ellipse().stroke(.black.opacity(0.86), lineWidth: 5)
-                            .overlay {
-                                Ellipse().stroke(ring, style: StrokeStyle(lineWidth: 2, dash: building.isComplete || canBuild ? [] : [4, 3]))
-                            }
-                            .frame(width: size * 0.72, height: size * 0.22)
-                            .offset(y: size * 0.69)
-                        Image("village-ch\(chapter)-\(site.key)-\(building.stage)")
-                            .resizable().frame(width: size, height: size)
-                        if building.isComplete || !building.isUnlocked || canBuild {
-                            Image(systemName: building.isComplete ? "checkmark" : canBuild ? "arrow.up" : "lock.fill")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(ring)
-                                .frame(width: 22, height: 22)
-                                .background(.black.opacity(0.9), in: Circle())
-                                .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
-                                .offset(x: size * 0.27, y: size * 0.75)
-                        }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(building.name), \(building.stage)단계, \(status)")
-                    Group {
-                        if building.id == penguinMarketID, let openPenguinMarket {
-                            Button(action: openPenguinMarket) {
-                                art.contentShape(Rectangle())
-                            }
-                            .buttonStyle(ClayPressStyle(depth: 0))
-                            .accessibilityLabel("펭귄 마켓 건물, \(building.stage)단계, \(status)")
-                        } else {
-                            art
-                        }
-                    }
-                    .position(x: spot.x * scale, y: (spot.y - spot.size * 96 / 120 + spot.size / 2) * scale)
-                }
-            }
-            Decorations(items: store.game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale)
-            Residents(guests: villageResidents(game: store.game, chapter: chapter), scale: scale, reduced: reduced)
-        }
-        .frame(width: width, height: 320 * scale)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-    }
-
-    private func slot(_ building: Building) -> CGPoint {
-        VillageSite.site(for: building.name).map { CGPoint(x: $0.slot.x, y: $0.slot.y) } ?? .zero
-    }
-}
-
-/// 방문한 행성에서는 그곳의 입주민을 보여 준다. 현재 마을에는 앞선 행성의 입주민도 들른다.
 private func villageResidents(game: MergeGame, chapter: Int) -> [Guest] {
     let movedIn = game.station.residents.filter { $0.chapter <= chapter }
     let local = movedIn.filter { $0.chapter == chapter }
@@ -861,21 +581,6 @@ private struct VillageWarpHeader: View {
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel("워프 지도 열기, \(name), 진행 \(done) / \(total)")
-    }
-}
-
-private struct VillageSky: View {
-    var body: some View {
-        GeometryReader { proxy in
-            if UIImage(named: "clay-sky") != nil {
-                Image("clay-sky").resizable().scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-            } else {
-                ToyPlanetPanels.sky
-            }
-        }
-        .accessibilityHidden(true)
     }
 }
 

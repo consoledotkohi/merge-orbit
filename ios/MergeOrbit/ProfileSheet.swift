@@ -17,7 +17,12 @@ struct ProfileSheet: View {
     enum Tab: Hashable { case catalog, guests, wardrobe, settings }
 
     let store: GameStore
-    @State var tab: Tab
+    @State private var tab: Tab
+
+    init(store: GameStore, tab: Tab) {
+        self.store = store
+        _tab = State(initialValue: tab)
+    }
     @State private var guest: Guest?
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .headline) private var nameSize = 18.0
