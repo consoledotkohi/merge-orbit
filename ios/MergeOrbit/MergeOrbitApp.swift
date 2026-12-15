@@ -2,6 +2,9 @@ import SwiftUI
 
 @main
 struct MergeOrbitApp: App {
+    // Sheets and covers establish a new Dynamic Type environment.
+    static let gameTextSize: DynamicTypeSize = .large
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isLoading = true
 
@@ -29,6 +32,7 @@ struct MergeOrbitApp: App {
                         .transition(.identity)
                 }
             }
+            .dynamicTypeSize(Self.gameTextSize)
             .preferredColorScheme(.dark)
         }
     }

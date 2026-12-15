@@ -166,11 +166,19 @@ struct VillageScreen: View {
                 visitingChapter = target
                 showsMap = false
             }
+            .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-        .fullScreenCover(isPresented: $showsShop) { ShopScreen(store: store, tab: .cosmetic) }
-        .sheet(isPresented: $showsPenguinMarket) { PenguinMarketSheet(store: store) }
+        .fullScreenCover(isPresented: $showsShop) {
+            ShopScreen(store: store, tab: .cosmetic)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
+        .sheet(isPresented: $showsPenguinMarket) {
+            PenguinMarketSheet(store: store)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
         .fullScreenCover(item: Binding(get: { store.cutscene }, set: { store.cutscene = $0 })) { scene in
             CutscenePlayer(scene: scene) { store.finishCutscene(scene) }
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
     }
 

@@ -195,16 +195,24 @@ struct MergeScreen: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        .sheet(item: sheetPage) { StationSheet(store: store, page: $0) }
-        .fullScreenCover(item: coverPage) { StationCover(store: store, page: $0) }
+        .sheet(item: sheetPage) {
+            StationSheet(store: store, page: $0)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
+        .fullScreenCover(item: coverPage) {
+            StationCover(store: store, page: $0)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
         .fullScreenCover(isPresented: Binding(get: { store.isStorageOpen }, set: { store.isStorageOpen = $0 })) {
             StoragePopup(store: store) { store.isStorageOpen = false }
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
                 .presentationBackground(.clear)
                 .interactiveDismissDisabled()
         }
         // 마을이 열려 있으면 마을 화면이 컷신을 띄운다
         .fullScreenCover(item: Binding(get: { page == nil ? store.cutscene : nil }, set: { store.cutscene = $0 })) { scene in
             CutscenePlayer(scene: scene) { store.finishCutscene(scene) }
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .overlay {
             if let position = store.cooldownPosition {
@@ -553,6 +561,7 @@ private struct BottomBar: View {
         .fullScreenCover(item: $recipeItem) { request in
             OrderRecipePopup(root: request.item, generatorChains: store.game.board.generatorChains,
                              close: { recipeItem = nil })
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
                 .presentationBackground(.clear)
                 .interactiveDismissDisabled()
         }

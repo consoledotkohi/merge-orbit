@@ -137,7 +137,10 @@ struct OrderStrip: View {
         .onChange(of: orders.map(\.id)) { flushArrivals() }
         .onAppear { settleImmediately() }
         .onDisappear { settleImmediately() }
-        .sheet(item: $replacement) { replacementSheet($0) }
+        .sheet(item: $replacement) {
+            replacementSheet($0)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
         .fullScreenCover(item: $recipePresentation, onDismiss: {
             focusedRequirement = recipeOrigin
             recipeOrigin = nil
@@ -150,6 +153,7 @@ struct OrderStrip: View {
                     OrderRecipePopup.Choice(item: group.item, detail: requirementStatus(group))
                 }
             )
+            .dynamicTypeSize(MergeOrbitApp.gameTextSize)
             .presentationBackground(.clear)
             .interactiveDismissDisabled()
         }

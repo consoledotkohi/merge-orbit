@@ -54,7 +54,10 @@ struct ShopScreen: View {
         .background { ClaySky() }
         .preferredColorScheme(.light)
         .purchaseNotice($notice)
-        .sheet(item: $preview) { CosmeticPreview(item: $0, store: store) }
+        .sheet(item: $preview) {
+            CosmeticPreview(item: $0, store: store)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
         .cosmeticPurchase($buying, store: store)
     }
 
