@@ -6,11 +6,13 @@ public enum Cell: Hashable, Codable, Sendable {
     case item(Item)
     case generator(Generator)
     case special(SpecialGenerator)
+    case energyBox(EnergyBox)
+    case energyPiece(EnergyPiece)
 
     /** 드래그로 옮길 수 있는 칸인지 */
     public var isMovable: Bool {
         switch self {
-        case .item, .generator, .special: true
+        case .item, .generator, .special, .energyBox, .energyPiece: true
         case .empty, .scrap: false
         }
     }

@@ -101,6 +101,7 @@ public struct MergeGame: Codable, Sendable {
             board[from] = .empty
             board[to] = merged
             if case .item(let item) = merged { discovered.insert(item) }
+            if case .energyPiece = merged { return .merged(into: merged, at: to, clearedScrap: []) }
             let cleared = Board.neighbors(of: to).filter { board[$0] == .scrap }
             for position in cleared { board[position] = .empty }
             return .merged(into: merged, at: to, clearedScrap: cleared)
@@ -111,7 +112,7 @@ public struct MergeGame: Codable, Sendable {
             board[to] = source
             board[from] = .empty
             return .moved
-        case .item, .generator, .special:
+        case .item, .generator, .special, .energyBox, .energyPiece:
             board[to] = source
             board[from] = target
             return .swapped
@@ -123,6 +124,8 @@ public struct MergeGame: Codable, Sendable {
     /** 두 칸을 합친 결과. 합칠 수 없으면 nil */
     public static func merge(_ a: Cell, _ b: Cell) -> Cell? {
         switch (a, b) {
+        case (.energyPiece(let x), .energyPiece(let y)) where x == y:
+            x.merged.map(Cell.energyPiece)
         case (.item(let x), .item(let y)) where x == y:
             x.merged.map(Cell.item)
         case (.special(let x), .special(let y)):
@@ -237,7 +240,7 @@ public struct MergeGame: Codable, Sendable {
 
     /** 지금 상태 그대로 다이아 충전이 가능한지 (이전 API 호환) */
     public var canRefillEnergy: Bool {
-        refillBlock(.darkMatter, adsAvailable: false, supplyVerified: false) == nil
+        immediateEnergyQuote.isAvailable
     }
 
     /** now 시점의 회복과 05시 갱신을 반영했다고 보고 수단별 상태를 계산한다. 상태는 바꾸지 않는다 */
@@ -246,14 +249,26 @@ public struct MergeGame: Codable, Sendable {
     ) -> EnergyRefillStatus {
         var preview = self
         preview.energy.regenerate(now: now)
-        preview.station.resetDailyCountersIfNeeded(now: now)
+        if source == .darkMatter {
+            preview.station.refreshEnergyPurchases(now: now)
+        } else {
+            preview.station.resetDailyCountersIfNeeded(now: now)
+        }
+        let block = preview.refillBlock(source, adsAvailable: adsAvailable, supplyVerified: supplyVerified)
+        let quote = source == .darkMatter ? preview.immediateEnergyQuote : nil
         return EnergyRefillStatus(
             source: source,
             amount: source.amount,
-            cost: source.darkMatterCost,
+            cost: quote?.cost ?? 0,
             remaining: preview.station.energyRefillsRemaining(source),
-            block: preview.refillBlock(source, adsAvailable: adsAvailable, supplyVerified: supplyVerified)
+            quote: quote,
+            block: quote?.block ?? block
         )
+    }
+
+    private var immediateEnergyQuote: EnergyPurchaseQuote {
+        let block = refillBlock(.darkMatter, adsAvailable: false, supplyVerified: false)
+        return station.energyPurchaseQuote(.refill, block: block)
     }
 
     private func refillBlock(_ source: EnergyRefillSource, adsAvailable: Bool, supplyVerified: Bool) -> EnergyRefillBlock? {
@@ -261,7 +276,6 @@ public struct MergeGame: Codable, Sendable {
         if source == .supply && !supplyVerified { return .notEligible }
         if station.energyRefillsRemaining(source) <= 0 { return .limitReached }
         if !source.allowedEnergy.contains(energy.current) { return .energyTooHigh }
-        if station.darkMatter < source.darkMatterCost { return .notEnoughDarkMatter }
         return nil
     }
 
@@ -269,13 +283,25 @@ public struct MergeGame: Codable, Sendable {
     public mutating func refillEnergy(
         _ source: EnergyRefillSource, now: Date, authorization: EnergyRefillAuthorization
     ) -> Result<EnergyRefillResult, EnergyRefillBlock> {
-        refreshDay(now: now)
+        if source == .darkMatter {
+            station.refreshEnergyPurchases(now: now)
+        } else {
+            refreshDay(now: now)
+        }
         energy.regenerate(now: now)
+        var paidQuote: EnergyPurchaseQuote?
         var adToken: String?
         switch (source, authorization) {
         case (.darkMatter, .darkMatter(let maxCost)):
-            if let block = refillBlock(source, adsAvailable: false, supplyVerified: false) { return .failure(block) }
-            guard source.darkMatterCost <= maxCost else { return .failure(.costChanged) }
+            let current = immediateEnergyQuote
+            if let block = current.block { return .failure(block) }
+            guard current.cost <= maxCost else { return .failure(.costChanged) }
+            paidQuote = current
+        case (.darkMatter, .darkMatterQuote(let quoted)):
+            let current = immediateEnergyQuote
+            guard quoted.matches(current) else { return .failure(.costChanged) }
+            if let block = current.block { return .failure(block) }
+            paidQuote = current
         case (.ad, .adReward(let token)):
             guard !token.isEmpty else { return .failure(.adUnavailable) }
             guard !station.hasClaimedAdReward(token) else { return .failure(.duplicateReward) }
@@ -292,15 +318,71 @@ public struct MergeGame: Codable, Sendable {
         }
         let before = energy.current
         guard energy.grantExactly(source.amount, now: now) else { return .failure(.energyTooHigh) }
-        station.recordEnergyRefill(source, adToken: adToken)
+        if let paidQuote {
+            station.recordEnergyPurchase(paidQuote)
+        } else {
+            station.recordFreeEnergyRefill(source, adToken: adToken)
+        }
         return .success(EnergyRefillResult(
             source: source,
             amount: source.amount,
             energyBefore: before,
             energyAfter: energy.current,
-            darkMatterSpent: source.darkMatterCost,
+            darkMatterSpent: paidQuote?.cost ?? 0,
             remaining: station.energyRefillsRemaining(source)
         ))
+    }
+
+    /** 현재 가격과 빈칸 여부를 확인한다. 상태는 바꾸지 않는다. */
+    public func energyBoxPurchaseQuote(now: Date) -> EnergyPurchaseQuote {
+        var preview = station
+        preview.refreshEnergyPurchases(now: now)
+        return preview.energyPurchaseQuote(.box, block: board.emptyCount == 0 ? .boardFull : nil)
+    }
+
+    public mutating func buyEnergyBox(
+        quoted: EnergyPurchaseQuote, now: Date
+    ) -> Result<BoardPosition, EnergyRefillBlock> {
+        let current = energyBoxPurchaseQuote(now: now)
+        guard quoted.matches(current) else { return .failure(.costChanged) }
+        if let block = current.block { return .failure(block) }
+        guard let position = BoardLayout.allPositions.first(where: { board[$0] == .empty }) else {
+            return .failure(.boardFull)
+        }
+        station.refreshEnergyPurchases(now: now)
+        station.recordEnergyPurchase(current)
+        board[position] = .energyBox(EnergyBox())
+        return .success(position)
+    }
+
+    public mutating func tapEnergyBox(at position: BoardPosition) -> EnergyBoxTapResult {
+        guard BoardLayout.contains(position), case .energyBox(var box) = board[position] else {
+            return .notAnEnergyBox
+        }
+        let target: BoardPosition
+        if box.remainingDrops == 1 {
+            target = position
+        } else {
+            guard let empty = board.nearestEmpty(to: position) else { return .boardFull }
+            target = empty
+        }
+        let piece = box.takePiece()
+        if target != position { board[position] = .energyBox(box) }
+        board[target] = .energyPiece(piece)
+        return .produced(piece, at: target)
+    }
+
+    public mutating func collectEnergyPiece(
+        at position: BoardPosition, now: Date
+    ) -> EnergyPieceCollectionResult {
+        guard BoardLayout.contains(position), case .energyPiece(let piece) = board[position] else {
+            return .notAnEnergyPiece
+        }
+        var updated = energy
+        guard updated.grantExactly(piece.amount, now: now) else { return .capacityExceeded }
+        energy = updated
+        board[position] = .empty
+        return .collected(piece.amount)
     }
 
     /** 광고 SDK 결과를 받아 지급한다. 취소나 미확인이면 아무것도 바꾸지 않는다 */
@@ -408,12 +490,12 @@ public struct MergeGame: Codable, Sendable {
 
     /**
      정리 버튼: 생성기와 고철 더미는 그대로 두고,
-     나머지 칸에 아이템을 체인 → 단계 높은 순으로 모아서 위에서부터 채운다.
+     나머지 칸에 아이템을 체인 → 단계 높은 순으로 모으고, 에너지 상자와 조각을 기존 순서대로 뒤에 놓는다.
      */
     public mutating func sortBoard() {
         let freePositions = BoardLayout.allPositions.filter {
             switch board[$0] {
-            case .empty, .item: true
+            case .empty, .item, .energyBox, .energyPiece: true
             case .scrap, .generator, .special: false
             }
         }
@@ -428,8 +510,15 @@ public struct MergeGame: Codable, Sendable {
                 if l != r { return l < r }
                 return lhs.level > rhs.level
             }
+        let energyCells = freePositions.map { board[$0] }.filter {
+            switch $0 {
+            case .energyBox, .energyPiece: true
+            default: false
+            }
+        }
+        let sorted = items.map(Cell.item) + energyCells
         for (index, position) in freePositions.enumerated() {
-            board[position] = index < items.count ? .item(items[index]) : .empty
+            board[position] = index < sorted.count ? sorted[index] : .empty
         }
     }
 }

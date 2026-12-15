@@ -34,7 +34,9 @@ private func game(energy: Int, dark: Int = 0, at time: Date = morning) throws ->
 private func refill(_ game: inout MergeGame, _ source: EnergyRefillSource, at time: Date,
                     token: String = UUID().uuidString) -> Result<EnergyRefillResult, EnergyRefillBlock> {
     let authorization: EnergyRefillAuthorization = switch source {
-    case .darkMatter: .darkMatter(maxCost: 20)
+    case .darkMatter: .darkMatterQuote(game.energyRefillStatus(
+        .darkMatter, now: time, adsAvailable: false, supplyVerified: false
+    ).quote!)
     case .ad: .adReward(token: token)
     case .supply: .supply(verified: true)
     }
@@ -108,21 +110,21 @@ struct EnergyCapacityTests {
 struct EnergyRefillTests {
     @Test func requiresBalanceAndConsent() throws {
         let initial = MergeGame(energy: Energy(current: 0, now: start))
-        var game = try funded(initial, credits: 5000, dark: 19)
+        var game = try funded(initial, credits: 5000, dark: 9)
         #expect(!game.canRefillEnergy)
-        #expect(game.refillEnergy(now: start, maxCost: 20) == false)
-        #expect(game.station.darkMatter == 19)
+        #expect(game.refillEnergy(now: start, maxCost: 10) == false)
+        #expect(game.station.darkMatter == 9)
         #expect(game.station.credits == 5000)
-        #expect(game.station.energyRefillsRemaining == 2)
+        #expect(game.station.energyRefillsRemaining == .max)
         game = try funded(initial, dark: 20)
         #expect(game.canRefillEnergy)
-        #expect(game.refillEnergy(now: start, maxCost: 19) == false)
+        #expect(game.refillEnergy(now: start, maxCost: 9) == false)
         #expect(game.energy.current == 0)
         #expect(game.station.darkMatter == 20)
-        #expect(game.refillEnergy(now: start, maxCost: 20) == true)
+        #expect(game.refillEnergy(now: start, maxCost: 10) == true)
         #expect(game.energy.current == 100)
-        #expect(game.station.darkMatter == 0)
-        #expect(game.station.energyRefillsRemaining == 1)
+        #expect(game.station.darkMatter == 10)
+        #expect(game.station.energyRefillsRemaining == .max)
     }
 
     @Test func darkMatterAddsHundredFromNinetyNine() throws {
@@ -130,7 +132,7 @@ struct EnergyRefillTests {
         let result = try refill(&game, .darkMatter, at: morning).get()
         #expect(result.energyBefore == 99)
         #expect(result.energyAfter == 199)
-        #expect(result.darkMatterSpent == 20)
+        #expect(result.darkMatterSpent == 10)
         #expect(game.energy.current == 199)
     }
 
@@ -144,7 +146,7 @@ struct EnergyRefillTests {
         let result = try refill(&ok, source, at: morning).get()
         #expect(result.energyAfter == allowed + source.amount)
         #expect(result.energyAfter <= Energy.capacity)
-        #expect(ok.station.energyRefillsRemaining(source) == source.dailyLimit - 1)
+        #expect(ok.station.energyRefillsRemaining(source) == (source == .darkMatter ? .max : source.dailyLimit - 1))
 
         var over = try game(energy: blocked, dark: 40)
         let status = over.energyRefillStatus(source, now: morning, adsAvailable: true, supplyVerified: true)
@@ -155,16 +157,16 @@ struct EnergyRefillTests {
         #expect(over.station.energyRefillsRemaining(source) == source.dailyLimit)
     }
 
-    @Test func balanceNineteenOrTwenty() throws {
-        var poor = try game(energy: 0, dark: 19)
+    @Test func balanceNineOrTen() throws {
+        var poor = try game(energy: 0, dark: 9)
         #expect(poor.energyRefillStatus(.darkMatter, now: morning, adsAvailable: false, supplyVerified: false).block
                 == .notEnoughDarkMatter)
         #expect(failure(refill(&poor, .darkMatter, at: morning)) == .notEnoughDarkMatter)
-        #expect(poor.station.darkMatter == 19)
+        #expect(poor.station.darkMatter == 9)
         #expect(poor.energy.current == 0)
-        #expect(poor.station.energyRefillsRemaining == 2)
+        #expect(poor.station.energyRefillsRemaining == .max)
 
-        var exact = try game(energy: 0, dark: 20)
+        var exact = try game(energy: 0, dark: 10)
         #expect(exact.energyRefillStatus(.darkMatter, now: morning, adsAvailable: false, supplyVerified: false).isAvailable)
         #expect(try refill(&exact, .darkMatter, at: morning).get().energyAfter == 100)
         #expect(exact.station.darkMatter == 0)
@@ -176,7 +178,7 @@ struct EnergyRefillTests {
         #expect(game.refillEnergy(now: start + 90, maxCost: 20) == false)
         #expect(game.energy.isFull)
         #expect(game.station.darkMatter == 40)
-        #expect(game.station.energyRefillsRemaining == 2)
+        #expect(game.station.energyRefillsRemaining == .max)
     }
 
     @Test func statusRevalidatesRightAfterNaturalRecovery() throws {
@@ -201,8 +203,8 @@ struct EnergyRefillTests {
         }
         #expect(successes == 1)
         #expect(game.energy.current == 100)
-        #expect(game.station.darkMatter == 80)
-        #expect(game.station.energyRefillsRemaining == 1)
+        #expect(game.station.darkMatter == 90)
+        #expect(game.station.energyRefillsRemaining == .max)
     }
 
     @Test func cancelAndUnverifiedSourcesNeverGrant() throws {
@@ -240,7 +242,7 @@ struct EnergyRefillTests {
         _ = try refill(&game, .darkMatter, at: morning).get()
         game = try with(game, energy: 0, at: morning)
         _ = try refill(&game, .darkMatter, at: morning).get()
-        #expect(game.station.energyRefillsRemaining(.darkMatter) == 0)
+        #expect(game.station.energyRefillsRemaining(.darkMatter) == .max)
         #expect(game.station.energyRefillsRemaining(.ad) == 2)
         #expect(game.station.energyRefillsRemaining(.supply) == 1)
         _ = try refill(&game, .supply, at: morning).get()
@@ -248,26 +250,23 @@ struct EnergyRefillTests {
         #expect(game.station.energyRefillsRemaining(.ad) == 2)
     }
 
-    @Test func countersAndDailyOrdersResetAtFiveLocal() throws {
+    @Test func freeCountersResetAtFiveLocal() throws {
         var game = try game(energy: 0, dark: 200)
         #expect(game.station.nextReset == five)
-        for source in EnergyRefillSource.allCases {
+        for source in [EnergyRefillSource.ad, .supply] {
             for _ in 0..<source.dailyLimit {
                 game = try with(game, energy: 0, at: morning)
                 _ = try refill(&game, source, at: morning).get()
             }
         }
         game = try reload(with(game, energy: 0, at: beforeFive))
-        for source in EnergyRefillSource.allCases {
+        for source in [EnergyRefillSource.ad, .supply] {
             #expect(game.energyRefillStatus(source, now: beforeFive, adsAvailable: true, supplyVerified: true).block
                     == .limitReached)
             #expect(failure(refill(&game, source, at: beforeFive)) == .limitReached)
         }
-        #expect(game.station.darkMatter == 160)
-        // 05:00 정각 미리보기는 갱신된 횟수를 보여 준다
-        #expect(game.energyRefillStatus(.darkMatter, now: five, adsAvailable: false, supplyVerified: false).remaining == 2)
-        #expect(try refill(&game, .darkMatter, at: five).get().remaining == 1)
-        #expect(game.station.energyRefillsRemaining(.ad) == 2)
+        #expect(game.station.darkMatter == 200)
+        #expect(try refill(&game, .ad, at: five).get().remaining == 1)
         #expect(game.station.energyRefillsRemaining(.supply) == 1)
         #expect(game.station.nextReset == local(day: 12, hour: 5))
     }
@@ -296,12 +295,12 @@ struct EnergyRefillTests {
     @Test func legacyMidnightSaveDoesNotResetTwice() throws {
         // 이전 버전: 자정 갱신, 광고·보급 횟수와 갱신 방식 필드 없음, 다이아 2회 사용
         var current = try game(energy: 0, dark: 100, at: local(day: 10, hour: 23))
-        _ = try refill(&current, .darkMatter, at: local(day: 10, hour: 23))
+        _ = try refill(&current, .darkMatter, at: local(day: 10, hour: 23)).get()
         current = try with(current, energy: 0, at: local(day: 10, hour: 23))
-        _ = try refill(&current, .darkMatter, at: local(day: 10, hour: 23))
+        _ = try refill(&current, .darkMatter, at: local(day: 10, hour: 23)).get()
         var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
         var station = try #require(json["station"] as? [String: Any])
-        for key in ["resetSchedule", "adEnergyRefills", "supplyEnergyRefills", "claimedAdRewards"] {
+        for key in ["resetSchedule", "nextEnergyPurchaseReset", "adEnergyRefills", "supplyEnergyRefills", "claimedAdRewards"] {
             station.removeValue(forKey: key)
         }
         station["nextReset"] = local(day: 11, hour: 0).timeIntervalSinceReferenceDate
@@ -317,8 +316,7 @@ struct EnergyRefillTests {
         for time in [local(day: 11, hour: 0, minute: 30), beforeFive] {
             game = try with(game, energy: 0, at: time)
             game.resume(now: time)
-            #expect(game.station.energyRefillsRemaining == 0)
-            #expect(failure(refill(&game, .darkMatter, at: time)) == .limitReached)
+            #expect(game.energyRefillStatus(.darkMatter, now: time, adsAvailable: false, supplyVerified: false).cost == 40)
         }
         // 05시에 한 번만 갱신하고, 그날 다시 늘지 않는다
         game = try with(game, energy: 0, at: five)
@@ -327,8 +325,9 @@ struct EnergyRefillTests {
         _ = try refill(&game, .darkMatter, at: five + 3600).get()
         game = try with(game, energy: 0, at: local(day: 12, hour: 0, minute: 30))
         game.resume(now: local(day: 12, hour: 0, minute: 30))
-        #expect(game.station.energyRefillsRemaining == 0)
-        #expect(game.station.darkMatter == 20)
+        #expect(game.energyRefillStatus(.darkMatter, now: local(day: 12, hour: 0, minute: 30),
+                                        adsAvailable: false, supplyVerified: false).cost == 40)
+        #expect(game.station.darkMatter == 40)
         // 보드와 진행도는 그대로 이어진다
         #expect(game.board == current.board)
     }
@@ -341,7 +340,7 @@ struct EnergyRefillTests {
         _ = try refill(&current, .darkMatter, at: savedAt).get()
         var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(current)) as? [String: Any])
         var station = try #require(json["station"] as? [String: Any])
-        for key in ["resetSchedule", "adEnergyRefills", "supplyEnergyRefills", "claimedAdRewards"] {
+        for key in ["resetSchedule", "nextEnergyPurchaseReset", "adEnergyRefills", "supplyEnergyRefills", "claimedAdRewards"] {
             station.removeValue(forKey: key)
         }
         // 이전 버전이 저장하던 값: 저장한 날의 다음 자정
@@ -374,7 +373,8 @@ struct EnergyRefillTests {
         game.resume(now: firstLaunch)
         game = try reload(game)
         game.resume(now: checkAt)
-        #expect(game.station.energyRefillsRemaining == (refreshed ? 2 : 0))
+        #expect(game.energyRefillStatus(.darkMatter, now: checkAt, adsAvailable: false, supplyVerified: false)
+            .cost == (refreshed ? 10 : 40))
         #expect(game.station.dailyCompleted == (refreshed ? 0 : 3))
         #expect(game.station.nextReset > checkAt)
         #expect(calendar.component(.hour, from: game.station.nextReset) == StationProgress.resetHour)
@@ -387,7 +387,7 @@ struct EnergyRefillTests {
             let justBefore = game.station.nextReset - 1
             game = try reload(game)
             game.resume(now: justBefore)
-            #expect(game.station.energyRefillsRemaining == 0)
+            #expect(game.energyRefillStatus(.darkMatter, now: justBefore, adsAvailable: false, supplyVerified: false).cost == 40)
         }
     }
 
@@ -398,11 +398,11 @@ struct EnergyRefillTests {
         game = try reload(game)
         game.resume(now: local(day: 12, hour: 9))
         #expect(game.energy.current == 100)
-        #expect(game.station.energyRefillsRemaining == 2)
+        #expect(game.station.energyRefillsRemaining == .max)
         #expect(game.station.nextReset == local(day: 13, hour: 5))
     }
 
-    @Test func legacyTapFlowStillLimitsPerDay() throws {
+    @Test func legacyTapFlowUsesCurrentPrice() throws {
         var game = try funded(MergeGame(energy: Energy(current: 0, now: morning)), dark: 80)
         #expect(game.refillEnergy(now: morning, maxCost: 20) == true)
         #expect(game.refillEnergy(now: morning, maxCost: 20) == false)
@@ -410,6 +410,171 @@ struct EnergyRefillTests {
         game = try with(game, energy: 0, at: morning)
         #expect(game.refillEnergy(now: morning, maxCost: 20) == true)
         #expect(!game.canRefillEnergy)
-        #expect(game.station.darkMatter == 40)
+        #expect(game.station.darkMatter == 50)
+    }
+}
+
+struct EnergyPurchaseTests {
+    private func instantQuote(_ game: MergeGame, now: Date = morning) throws -> EnergyPurchaseQuote {
+        try #require(game.energyRefillStatus(.darkMatter, now: now,
+                                             adsAvailable: true, supplyVerified: true).quote)
+    }
+
+    @Test func independentPricesRejectReplayedQuotesAtCeilingAndAfterReload() throws {
+        var game = try game(energy: 0, dark: 1000)
+        for (index, price) in [10, 20, 40, 80, 80].enumerated() {
+            let refillQuote = try instantQuote(game)
+            let boxQuote = game.energyBoxPurchaseQuote(now: morning)
+            #expect(refillQuote.cost == price && refillQuote.usedToday == index)
+            #expect(boxQuote.cost == price && boxQuote.usedToday == index)
+            #expect(game.buyEnergyBox(quoted: refillQuote, now: morning) == .failure(.costChanged))
+            let position = try game.buyEnergyBox(quoted: boxQuote, now: morning).get()
+            #expect(game.board[position] == .energyBox(EnergyBox()))
+            #expect(game.energy.current == 0)
+            #expect(try instantQuote(game) == refillQuote)
+            let result = try game.refillEnergy(.darkMatter, now: morning, authorization: .darkMatterQuote(refillQuote)).get()
+            #expect(result.darkMatterSpent == price)
+            #expect(result.energyAfter == 100)
+            game = try reload(with(game, energy: 0, at: morning))
+            let balance = game.station.darkMatter
+            #expect(game.buyEnergyBox(quoted: boxQuote, now: morning) == .failure(.costChanged))
+            #expect(game.refillEnergy(.darkMatter, now: morning, authorization: .darkMatterQuote(refillQuote))
+                    == .failure(.costChanged))
+            #expect(game.station.darkMatter == balance)
+            #expect(game.energy.current == 0)
+        }
+        #expect(game.station.darkMatter == 540)
+        #expect(game.station.energyRefillsRemaining(.ad) == 2)
+        #expect(game.station.energyRefillsRemaining(.supply) == 1)
+        _ = try refill(&game, .ad, at: morning).get()
+        _ = try refill(&game, .supply, at: morning).get()
+        #expect(try instantQuote(game).usedToday == 5)
+        #expect(game.energyBoxPurchaseQuote(now: morning).usedToday == 5)
+    }
+
+    @Test func resetsAtFiveAndDoesNotRollBackAcrossRestart() throws {
+        var game = try game(energy: 0, dark: 100)
+        let stale = game.energyBoxPurchaseQuote(now: morning)
+        _ = try game.buyEnergyBox(quoted: stale, now: morning).get()
+        _ = try refill(&game, .darkMatter, at: morning).get()
+        #expect(game.energyBoxPurchaseQuote(now: beforeFive).cost == 20)
+        #expect(try instantQuote(game, now: beforeFive).cost == 20)
+
+        let fresh = game.energyBoxPurchaseQuote(now: five)
+        #expect(fresh.cost == 10)
+        #expect(try instantQuote(game, now: five).cost == 10)
+        #expect(game.buyEnergyBox(quoted: stale, now: five) == .failure(.costChanged))
+        _ = try game.buyEnergyBox(quoted: fresh, now: five).get()
+        game = try reload(game)
+        #expect(game.energyBoxPurchaseQuote(now: morning).cost == 20)
+        #expect(try instantQuote(game, now: morning).cost == 10)
+        #expect(game.buyEnergyBox(quoted: fresh, now: morning) == .failure(.costChanged))
+        game = try with(game, energy: 0, at: five)
+        _ = try refill(&game, .darkMatter, at: five).get()
+        #expect(try instantQuote(game, now: morning).cost == 20)
+    }
+
+    @Test func boxPurchaseBlocksForBalanceAndFullBoardWithoutMutation() throws {
+        var poor = try game(energy: 100, dark: 9)
+        let quote = poor.energyBoxPurchaseQuote(now: morning)
+        let boardBefore = poor.board
+        #expect(quote.block == .notEnoughDarkMatter)
+        #expect(poor.buyEnergyBox(quoted: quote, now: morning) == .failure(.notEnoughDarkMatter))
+        #expect(poor.board == boardBefore)
+        #expect(poor.station.darkMatter == 9)
+        #expect(poor.energyBoxPurchaseQuote(now: morning) == quote)
+
+        var full = Board()
+        for position in BoardLayout.allPositions { full[position] = .scrap }
+        var blocked = try funded(MergeGame(board: full, energy: Energy(now: morning)), dark: 100)
+        let fullQuote = blocked.energyBoxPurchaseQuote(now: morning)
+        #expect(fullQuote.block == .boardFull)
+        #expect(blocked.buyEnergyBox(quoted: fullQuote, now: morning) == .failure(.boardFull))
+        #expect(blocked.station.darkMatter == 100)
+        #expect(blocked.board == full)
+    }
+
+    @Test func dropsPersistAndMergeToOneHundredWithoutGameplaySideEffects() throws {
+        let scrap = BoardPosition(column: 6, row: 8)
+        let nearScrap = BoardPosition(column: 5, row: 8)
+        var board = Board()
+        board[scrap] = .scrap
+        var game = try funded(MergeGame(board: board, energy: Energy(current: 200, now: morning), chapter: 6), dark: 100)
+        game.cycleMultiplier()
+        let multiplier = game.multiplier
+        let orders = game.station.orders
+        let experience = game.station.experience
+        let points = game.seasonPass.points
+        let quote = game.energyBoxPurchaseQuote(now: morning)
+        let original = try game.buyEnergyBox(quoted: quote, now: morning).get()
+        let box = BoardPosition(column: 5, row: 7)
+        #expect(game.drag(from: original, to: box) == .moved)
+        var amounts: [Int] = []
+        for index in 0..<12 {
+            if index == 5 { game = try reload(game) }
+            guard case .produced(let piece, let position) = game.tapEnergyBox(at: box) else {
+                Issue.record("Expected energy piece")
+                return
+            }
+            amounts.append(piece.amount)
+            #expect((position == box) == (index == 11))
+        }
+        #expect(amounts == [1, 1, 2, 1, 1, 2, 1, 1, 2, 1, 1, 2])
+        game.sortBoard()
+        for piece: EnergyPiece in [.one, .two, .eight, .thirty] {
+            let positions = BoardLayout.allPositions.filter { game.board[$0] == .energyPiece(piece) }
+            #expect(positions.count.isMultiple(of: 2))
+            for index in stride(from: 0, to: positions.count, by: 2) {
+                let first = positions[index]
+                let second = positions[index + 1]
+                #expect(game.drag(from: first, to: nearScrap) == .moved)
+                #expect(game.drag(from: second, to: nearScrap)
+                        == .merged(into: .energyPiece(try #require(piece.merged)), at: nearScrap, clearedScrap: []))
+                #expect(game.drag(from: nearScrap, to: second) == .moved)
+            }
+        }
+        #expect(game.board[scrap] == .scrap)
+        #expect(game.energy.current == 200)
+        #expect(game.multiplier == multiplier)
+        let position = try #require(BoardLayout.allPositions.first { game.board[$0] == .energyPiece(.hundred) })
+        #expect(game.collectEnergyPiece(at: position, now: morning) == .collected(100))
+        #expect(game.collectEnergyPiece(at: position, now: morning) == .notAnEnergyPiece)
+        #expect(game.energy.current == 300)
+        #expect(game.station.orders == orders)
+        #expect(game.station.experience == experience)
+        #expect(game.seasonPass.points == points)
+        #expect(game.discovered.isEmpty)
+    }
+
+    @Test(arguments: [true, false])
+    func fullBoardBlocksWithoutLosingDropExceptForLastTap(final: Bool) throws {
+        var box = EnergyBox()
+        if final { for _ in 0..<11 { _ = box.takePiece() } }
+        let position = BoardLayout.allPositions[0]
+        var board = Board()
+        for position in BoardLayout.allPositions { board[position] = .scrap }
+        board[position] = .energyBox(box)
+        var game = MergeGame(board: board, energy: Energy(now: morning))
+        if final {
+            #expect(game.tapEnergyBox(at: position) == .produced(.two, at: position))
+            #expect(game.board[position] == .energyPiece(.two))
+        } else {
+            #expect(game.tapEnergyBox(at: position) == .boardFull)
+            #expect(game.board == board)
+        }
+    }
+
+    @Test func blocksWholePieceOverCapacityAndAllowsExactCapacity() throws {
+        let position = BoardLayout.allPositions[0]
+        var board = Board()
+        board[position] = .energyPiece(.thirty)
+        var game = MergeGame(board: board, energy: Energy(current: 970, now: morning))
+        #expect(game.collectEnergyPiece(at: position, now: morning) == .capacityExceeded)
+        #expect(game.energy.current == 970)
+        #expect(game.board == board)
+        game = try with(game, energy: 969, at: morning)
+        #expect(game.collectEnergyPiece(at: position, now: morning) == .collected(30))
+        #expect(game.energy.current == 999)
+        #expect(game.board[position] == .empty)
     }
 }

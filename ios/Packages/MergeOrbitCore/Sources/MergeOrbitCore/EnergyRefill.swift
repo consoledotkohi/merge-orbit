@@ -2,7 +2,7 @@ import Foundation
 
 /** O1 에너지 충전 수단. 잔여 횟수는 수단마다 따로 세고 기기 현지 05:00에 갱신한다 */
 public enum EnergyRefillSource: String, CaseIterable, Codable, Sendable {
-    /** 다이아 20개로 +100, 하루 2회, 에너지 0~99 */
+    /** 다이아로 +100, 에너지 0~99 */
     case darkMatter
     /** 선택 광고 보상 +20, 하루 2회, 에너지 0~979 */
     case ad
@@ -17,15 +17,17 @@ public enum EnergyRefillSource: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /** 다이아 즉시 충전에는 일일 횟수 상한이 없어 Int.max를 돌려준다. */
     public var dailyLimit: Int {
         switch self {
-        case .darkMatter: 2
+        case .darkMatter: .max
         case .ad: 2
         case .supply: 1
         }
     }
 
-    public var darkMatterCost: Int { self == .darkMatter ? 20 : 0 }
+    /** 첫 구매 가격. 현재 가격은 게임에서 견적을 조회한다. */
+    public var darkMatterCost: Int { self == .darkMatter ? 10 : 0 }
 
     /** 지급 직전 에너지가 이 범위 안일 때만 충전한다 */
     public var allowedEnergy: ClosedRange<Int> {
@@ -43,8 +45,9 @@ public enum EnergyRefillBlock: Error, Equatable, Sendable {
     /** 오늘 횟수 소진 */
     case limitReached
     case notEnoughDarkMatter
-    /** 확인창에서 본 가격보다 비싸짐 */
+    /** 확인한 견적이 현재 구매 차례와 다름 */
     case costChanged
+    case boardFull
     /** 광고 보상을 확인할 수 없음 (본앱 미연동 포함) */
     case adUnavailable
     /** 유효한 정기 보급 이용자로 확인되지 않음 (본앱 미연동 포함) */
@@ -58,8 +61,9 @@ public enum EnergyRefillBlock: Error, Equatable, Sendable {
 
 /** 지급을 허락하는 근거. 광고와 보급은 외부에서 확인한 값만 받는다 */
 public enum EnergyRefillAuthorization: Equatable, Sendable {
-    /** 사용자가 확인창에서 본 다이아 가격 */
+    /** 기존 호출용 가격 상한. 구매 차례를 확인하려면 darkMatterQuote를 사용한다. */
     case darkMatter(maxCost: Int)
+    case darkMatterQuote(EnergyPurchaseQuote)
     /** 광고 SDK가 보상 획득을 확인한 고유 토큰 */
     case adReward(token: String)
     /** 정기 보급 자격 확인 결과 */
@@ -71,6 +75,7 @@ public struct EnergyRefillStatus: Equatable, Sendable {
     public let amount: Int
     public let cost: Int
     public let remaining: Int
+    public let quote: EnergyPurchaseQuote?
     public let block: EnergyRefillBlock?
     public var isAvailable: Bool { block == nil }
 }
@@ -111,4 +116,21 @@ public struct UnavailableAdRewards: AdRewardProviding {
 public struct UnverifiedSupply: SupplyEligibilityProviding {
     public init() {}
     public func isEligible(now: Date) -> Bool { false }
+}
+
+/** 다이아 구매 차례를 확인하는 견적. 같은 가격이어도 구매 후에는 다시 조회한다. */
+public struct EnergyPurchaseQuote: Equatable, Sendable {
+    enum Product: Sendable { case refill, box }
+
+    let product: Product
+    public let cost: Int
+    public let usedToday: Int
+    public let nextReset: Date
+    public let block: EnergyRefillBlock?
+    public var isAvailable: Bool { block == nil }
+
+    func matches(_ current: Self) -> Bool {
+        product == current.product && nextReset == current.nextReset
+            && usedToday == current.usedToday && cost == current.cost
+    }
 }

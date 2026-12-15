@@ -208,6 +208,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
     public private(set) var dailyCompleted = 0
     // 이전 저장과 호환되도록 횟수는 모두 옵셔널로 둔다 (없으면 0회 사용)
     private var paidEnergyRefills: Int?
+    private var energyBoxesPurchased: Int?
+    private var nextEnergyPurchaseReset: Date?
     private var adEnergyRefills: Int?
     private var supplyEnergyRefills: Int?
     /** 이미 지급한 광고 보상 토큰 (최근 몇 개만) */
@@ -222,12 +224,13 @@ public struct StationProgress: Codable, Equatable, Sendable {
     private static let claimedAdRewardMemory = 16
     public var energyRefillsRemaining: Int { energyRefillsRemaining(.darkMatter) }
     public func energyRefillsRemaining(_ source: EnergyRefillSource) -> Int {
-        let used: Int? = switch source {
-        case .darkMatter: paidEnergyRefills
-        case .ad: adEnergyRefills
-        case .supply: supplyEnergyRefills
+        let used: Int?
+        switch source {
+        case .darkMatter: return .max
+        case .ad: used = adEnergyRefills
+        case .supply: used = supplyEnergyRefills
         }
-        return max(0, source.dailyLimit - (used ?? 0))
+        return max(0, source.dailyLimit - max(used ?? 0, 0))
     }
     func hasClaimedAdReward(_ token: String) -> Bool { claimedAdRewards?.contains(token) == true }
     public private(set) var nextReset: Date
@@ -263,6 +266,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         batch = try values.decodeIfPresent(Batch.self, forKey: .batch)
         lastCompletedOrderBatch = try values.decodeIfPresent(OrderBatchCompletion.self, forKey: .lastCompletedOrderBatch)
         paidEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .paidEnergyRefills)
+        energyBoxesPurchased = try values.decodeIfPresent(Int.self, forKey: .energyBoxesPurchased)
+        nextEnergyPurchaseReset = try values.decodeIfPresent(Date.self, forKey: .nextEnergyPurchaseReset)
         adEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .adEnergyRefills)
         supplyEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .supplyEnergyRefills)
         claimedAdRewards = try values.decodeIfPresent([String].self, forKey: .claimedAdRewards)
@@ -456,9 +461,9 @@ public struct StationProgress: Codable, Equatable, Sendable {
     mutating func resetDailyCountersIfNeeded(now: Date) -> Bool {
         migrateResetSchedule(now: now)
         guard now >= nextReset else { return false }
+        refreshEnergyPurchases(now: now)
         nextReset = Self.nextReset(after: now)
         dailyCompleted = 0
-        paidEnergyRefills = nil
         adEnergyRefills = nil
         supplyEnergyRefills = nil
         return true
@@ -509,16 +514,49 @@ public struct StationProgress: Codable, Equatable, Sendable {
         darkMatter += 30
     }
 
-    /** 검증을 마친 충전의 비용과 횟수만 기록한다 */
-    mutating func recordEnergyRefill(_ source: EnergyRefillSource, adToken: String? = nil) {
+    mutating func refreshEnergyPurchases(now: Date) {
+        migrateResetSchedule(now: now)
+        let reset = nextEnergyPurchaseReset ?? nextReset
+        if now >= reset {
+            paidEnergyRefills = nil
+            energyBoxesPurchased = nil
+            nextEnergyPurchaseReset = Self.nextReset(after: now)
+        } else {
+            nextEnergyPurchaseReset = reset
+        }
+    }
+
+    func energyPurchaseQuote(
+        _ product: EnergyPurchaseQuote.Product, block: EnergyRefillBlock?
+    ) -> EnergyPurchaseQuote {
+        let count = max((product == .refill ? paidEnergyRefills : energyBoxesPurchased) ?? 0, 0)
+        let cost = 10 << min(count, 3)
+        return EnergyPurchaseQuote(
+            product: product, cost: cost, usedToday: count, nextReset: nextEnergyPurchaseReset ?? nextReset,
+            block: block ?? purchaseBalanceBlock(cost: cost, count: count)
+        )
+    }
+
+    private func purchaseBalanceBlock(cost: Int, count: Int) -> EnergyRefillBlock? {
+        if count == .max { return .limitReached }
+        return darkMatter < cost ? .notEnoughDarkMatter : nil
+    }
+
+    mutating func recordEnergyPurchase(_ quote: EnergyPurchaseQuote) {
+        let count = quote.usedToday + 1
+        darkMatter -= quote.cost
+        switch quote.product {
+        case .refill: paidEnergyRefills = count
+        case .box: energyBoxesPurchased = count
+        }
+    }
+
+    /** 검증을 마친 무료 충전의 횟수만 기록한다 */
+    mutating func recordFreeEnergyRefill(_ source: EnergyRefillSource, adToken: String? = nil) {
         switch source {
-        case .darkMatter:
-            darkMatter -= source.darkMatterCost
-            paidEnergyRefills = (paidEnergyRefills ?? 0) + 1
-        case .ad:
-            adEnergyRefills = (adEnergyRefills ?? 0) + 1
-        case .supply:
-            supplyEnergyRefills = (supplyEnergyRefills ?? 0) + 1
+        case .darkMatter: return
+        case .ad: adEnergyRefills = (adEnergyRefills ?? 0) + 1
+        case .supply: supplyEnergyRefills = (supplyEnergyRefills ?? 0) + 1
         }
         if let adToken {
             var claimed = claimedAdRewards ?? []
