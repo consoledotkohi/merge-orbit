@@ -1,16 +1,17 @@
 import SwiftUI
 
-/// The three B actions share artwork alignment and a clay button face.
+/// Station actions share artwork alignment and a clay button face.
 /// Supply a parent width to use it in either a compact row or an equal-width toolbar.
 struct ToyPlanetButton: View {
     enum Kind {
-        case storage, tidy, village
+        case storage, tidy, village, shop
 
         var title: LocalizedStringKey {
             switch self {
             case .storage: "창고"
             case .tidy: "정리"
             case .village: "마을"
+            case .shop: "상점"
             }
         }
 
@@ -19,6 +20,16 @@ struct ToyPlanetButton: View {
             case .storage: "toy-planet-storage"
             case .tidy: "toy-planet-tidy"
             case .village: "toy-planet-village"
+            case .shop: "toy-planet-hud-shop-bag"
+            }
+        }
+
+        // The shop art has a tighter alpha mask than the village art.
+        fileprivate var navigationArtworkScale: CGFloat? {
+            switch self {
+            case .shop: 0.85
+            case .village: 0.90
+            default: nil
             }
         }
 
@@ -26,7 +37,7 @@ struct ToyPlanetButton: View {
             switch self {
             case .storage: Color(red: 0.58, green: 0.91, blue: 0.67)
             case .tidy: Color(red: 1, green: 0.84, blue: 0.39)
-            case .village: Color(red: 0.99, green: 0.63, blue: 0.78)
+            case .village, .shop: Color(red: 0.99, green: 0.63, blue: 0.78)
             }
         }
     }
@@ -37,6 +48,7 @@ struct ToyPlanetButton: View {
     var iconOnly = false
     var badge: String? = nil
     var highlighted = false
+    var faceInset: CGFloat = 0
     let action: () -> Void
 
     var body: some View {
@@ -44,12 +56,19 @@ struct ToyPlanetButton: View {
             let pointSize = min(labelSize, 20)
             GeometryReader { proxy in
                 if iconOnly {
-                    let side = min(proxy.size.width * 0.90, proxy.size.height * 0.96)
+                    let navigationScale = kind.navigationArtworkScale
+                    let side = min(proxy.size.width * (navigationScale ?? 0.90), proxy.size.height * 0.96)
+                    let offset: CGSize = if navigationScale != nil {
+                        CGSize(width: kind == .village ? proxy.size.width * 0.003 : 0,
+                               height: proxy.size.height * 0.01)
+                    } else {
+                        CGSize(width: 0, height: badge == nil ? 0 : 2)
+                    }
                     Image(decorative: kind.asset)
                         .resizable().scaledToFit()
                         .frame(width: side, height: side)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .offset(y: badge == nil ? 0 : 2)
+                        .offset(offset)
                 } else {
                     let labelHeight = ceil(pointSize * 1.25)
                     let artHeight = max(0, proxy.size.height - labelHeight - 13)
@@ -75,7 +94,7 @@ struct ToyPlanetButton: View {
             .foregroundStyle(ToyPlanetSurface.ink)
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
             .background {
-                let shape = RoundedRectangle(cornerRadius: compact ? 19 : 22)
+                let shape = RoundedRectangle(cornerRadius: compact ? 19 : 22).inset(by: faceInset)
                 shape.fill(kind.face)
                     .overlay {
                         shape.fill(.linearGradient(colors: [.white.opacity(0.46), .clear],

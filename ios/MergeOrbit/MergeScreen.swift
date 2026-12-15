@@ -44,22 +44,33 @@ struct MergeScreen: View {
         .preferredColorScheme(.dark)
     }
 
-    private func village(_ layout: StationLayout) -> some View {
+    private func orderNavigation(_ layout: StationLayout) -> some View {
         let available = store.game.buildings.filter {
             $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.credits } ?? false)
         }.count
-        return ToyPlanetButton(kind: .village, compact: layout.compact, iconOnly: true,
-                               badge: available > 0 ? String(available) : nil) { page = .village }
-            .buttonStyle(.plain)
-            .frame(width: layout.actionSide, height: layout.actionSide)
+        let side = layout.navigationSide
+        let faceInset: CGFloat = side < 46 ? 1 : 0
+        return VStack(spacing: 0) {
+            ToyPlanetButton(kind: .shop, compact: layout.compact, iconOnly: true, faceInset: faceInset) {
+                page = .shop
+            }
+            .frame(width: side, height: side)
+            Spacer(minLength: 0)
+            ToyPlanetButton(kind: .village, compact: layout.compact, iconOnly: true,
+                            badge: available > 0 ? String(available) : nil, faceInset: faceInset) {
+                page = .village
+            }
+            .frame(width: side, height: side)
+        }
+        .frame(width: side, height: layout.orderHeight)
     }
 
     private func station(_ layout: StationLayout) -> some View {
         VStack(spacing: 0) {
-            TopBar(page: $page, store: store, width: layout.width)
+            TopBar(page: $page, store: store, width: layout.width, spacing: layout.controlGap)
                 .frame(width: layout.width, height: StationLayout.minimumTouch)
             HStack(alignment: .top, spacing: layout.controlGap) {
-                village(layout)
+                orderNavigation(layout)
                 if store.game.station.orders.isEmpty {
                     StationHeader(store: store)
                         .frame(height: layout.orderHeight)
@@ -269,6 +280,7 @@ private struct StationLayout {
     let boardHeight: CGFloat
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
+    let navigationSide: CGFloat
     let footerHeight: CGFloat
     let rowGap: CGFloat
     let bottomInset: CGFloat
@@ -321,6 +333,8 @@ private struct StationLayout {
         let gap = Self.minimumGap + pixels(min(13, extra * 0.25 / 2))
         portraitHeight = portrait
         ticketHeight = ticket
+        // Compact artwork can be inset within the 44pt hit areas.
+        navigationSide = max(Self.minimumTouch, min(80, pixels((portrait + ticket - Self.minimumGap) / 2)))
         footerHeight = footer
         rowGap = gap
 
@@ -382,16 +396,15 @@ private struct TopBar: View {
     @Binding var page: StationPage?
     let store: GameStore
     let width: CGFloat
+    let spacing: CGFloat
 
     private var narrow: Bool { width < 390 }
-    private var spacing: CGFloat { narrow ? 2 : 5 }
     private var hasMultiplier: Bool { store.game.availableMultipliers.count > 1 }
-    private var surplus: CGFloat {
-        max(0, width - 4 * spacing - (hasMultiplier ? 264 : 220))
+    private var availableWidth: CGFloat { width - 3 * spacing }
+    private var energyGroupWidth: CGFloat {
+        max(availableWidth / 4, hasMultiplier ? 2 * StationLayout.minimumTouch : StationLayout.minimumTouch)
     }
-    private var levelWidth: CGFloat { 44 + surplus * 0.19 }
-    private var energyWidth: CGFloat { 44 + surplus * 0.19 }
-    private var currencyWidth: CGFloat { 44 + surplus * 0.31 }
+    private var chipWidth: CGFloat { (availableWidth - energyGroupWidth) / 3 }
 
     var body: some View {
         HStack(spacing: spacing) {
@@ -405,7 +418,7 @@ private struct TopBar: View {
                             .allowsHitTesting(false)
                     }
             }
-            .frame(width: levelWidth)
+            .frame(width: chipWidth)
             .accessibilityLabel("레벨 \(store.game.station.level)")
 
             // M2 에너지 칸 + M2a 배수 토글
@@ -416,11 +429,13 @@ private struct TopBar: View {
                         icon: "toy-planet-hud-bolt",
                         value: store.game.energy.current,
                         dimmed: store.game.energy.current == 0,
-                        next: store.game.energy.timeUntilNext(now: store.now)
+                        next: store.game.energy.timeUntilNext(now: store.now),
+                        iconSize: hasMultiplier && energyGroupWidth < 110 ? 16 : 28,
+                        showsFace: false
                     )
                     .pulse(reduced ? 0 : store.energyBumpToken)
                 }
-                .frame(width: energyWidth)
+                .frame(width: energyGroupWidth - (hasMultiplier ? StationLayout.minimumTouch : 0))
                 .accessibilityLabel("에너지 \(store.game.energy.current), 최대 \(Energy.capacity)")
                 .accessibilityHint("에너지 충전 열기")
                 if hasMultiplier {
@@ -428,31 +443,36 @@ private struct TopBar: View {
                         Text("x\(store.game.multiplier.rawValue)")
                             .font(.system(size: 13, weight: .heavy, design: .rounded))
                             .foregroundStyle(ToyPlanetSurface.ink)
-                            .frame(width: 44, height: Chip.faceHeight)
-                            .background(ToyPlanetSurface.cream, in: Capsule())
-                            .frame(height: 44)
+                            .frame(width: StationLayout.minimumTouch, height: Chip.faceHeight)
+                            .frame(height: StationLayout.minimumTouch)
+                            .overlay(alignment: .leading) {
+                                Rectangle()
+                                    .fill(ToyPlanetSurface.edge.opacity(0.45))
+                                    .frame(width: 1, height: 16)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
                             .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("생산 배수")
+                    .accessibilityValue("\(store.game.multiplier.rawValue)배")
                 }
+            }
+            .background {
+                Capsule()
+                    .fill(ToyPlanetSurface.cream)
+                    .frame(height: Chip.faceHeight)
             }
 
             Chip(narrow: narrow, icon: "toy-planet-hud-coin", value: store.game.station.credits)
                 .accessibilityElement(children: .ignore)
-                .frame(width: currencyWidth)
+                .frame(width: chipWidth)
                 .accessibilityLabel("금화 \(store.game.station.credits)")
             Button { page = .matter } label: {
                 Chip(narrow: narrow, icon: "toy-planet-hud-darkmatter", value: store.game.station.darkMatter)
             }
-            .frame(width: currencyWidth)
+            .frame(width: chipWidth)
             .accessibilityLabel("다크 매터 \(store.game.station.darkMatter)")
-            Button { page = .shop } label: {
-                Image(decorative: "toy-planet-hud-shop-bag").resizable()
-                    .frame(width: 40, height: 40)
-                    .frame(width: 44, height: 44)
-                    .background(ToyPlanetSurface.cream, in: Circle())
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("상점")
         }
         .buttonStyle(.plain)
     }
@@ -466,6 +486,8 @@ private struct Chip: View {
     let value: Int
     var dimmed = false
     var next: TimeInterval?
+    var iconSize: CGFloat = 28
+    var showsFace = true
 
     private static let numberSize: CGFloat = 15
     private static let minimumNumberScale: CGFloat = 0.7
@@ -497,7 +519,7 @@ private struct Chip: View {
     var body: some View {
         HStack(spacing: narrow ? 1 : 3) {
             Image(icon).resizable()
-                .frame(width: 28, height: 28)
+                .frame(width: iconSize, height: iconSize)
                 .opacity(dimmed ? 0.4 : 1)
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
@@ -522,7 +544,7 @@ private struct Chip: View {
         .padding(.trailing, narrow ? 1 : 4)
         .frame(minWidth: 44, maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.faceHeight)
-        .background(ToyPlanetSurface.cream, in: Capsule())
+        .background(ToyPlanetSurface.cream.opacity(showsFace ? 1 : 0), in: Capsule())
         .frame(height: 44)
         .contentShape(Rectangle())
     }
