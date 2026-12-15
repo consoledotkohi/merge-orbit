@@ -236,6 +236,7 @@ struct ShopScreen: View {
 
     private var convenienceTab: some View {
         VStack(spacing: 12) {
+            ShopEnergyBoxCard(store: store)
             ShopStorageCard(store: store)
             bundle(title: "광고 제거 + 서포터 팩", subtitle: "한 번 결제하면 계속 유지돼요", tag: "한 번만", price: 4_900,
                    perks: [("광고 없이 보상", "clay-gift"), ("서포터 배지", "toy-planet-hud-star"),
@@ -456,6 +457,73 @@ private extension View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(ToyPlanetSurface.ink)
             .background { ShopSurface(radius: 22) }
+    }
+}
+
+private struct ShopEnergyBoxCard: View {
+    let store: GameStore
+    @State private var pending: EnergyPurchaseQuote?
+    @State private var confirmsPurchase = false
+    @State private var feedback: String?
+
+    var body: some View {
+        let quote = store.energyBoxQuote
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                EnergyBoxArt().frame(width: 48, height: 48)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("에너지 상자").font(.jua(.headline))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("보드 빈칸에 상자 1개가 놓여요. 12번 탭해 꺼낸 +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!")
+                        .font(.subheadline)
+                }
+            }
+            Text("오늘 구매 \(quote.usedToday)회 · 매일 05:00 초기화")
+                .font(.footnote)
+            if let block = quote.block {
+                Text(message(for: block)).font(.footnote.bold())
+            }
+            Button {
+                feedback = nil
+                pending = quote
+                confirmsPurchase = true
+            } label: {
+                VStack(spacing: 3) {
+                    CurrencyIcon(currency: .darkMatter, size: 24)
+                        .accessibilityHidden(true)
+                    Text("구매 · 다이아 \(quote.cost)개")
+                }
+            }
+            .buttonStyle(ShopActionStyle(tone: .currencyPrice))
+            .disabled(!quote.isAvailable)
+            if let feedback {
+                Text(feedback)
+                    .font(.footnote.bold())
+                    .onAppear { AccessibilityNotification.Announcement(feedback).post() }
+            }
+        }
+        .shopCard()
+        .alert("에너지 상자 구매", isPresented: $confirmsPurchase, presenting: pending) { quote in
+            Button("취소", role: .cancel) { pending = nil }
+            Button("구매") {
+                pending = nil
+                switch store.buyEnergyBox(quote: quote) {
+                case .success: feedback = "보드에 에너지 상자를 놓았어요."
+                case .failure(let block): feedback = message(for: block)
+                }
+            }
+        } message: { quote in
+            Text("오늘 \(quote.usedToday + 1)번째 구매예요. 다이아 \(quote.cost)개를 사용해 상자를 받을까요? +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!")
+        }
+    }
+
+    private func message(for block: EnergyRefillBlock) -> String {
+        switch block {
+        case .boardFull: "보드에 빈칸이 필요해요."
+        case .notEnoughDarkMatter: "다이아가 부족해요."
+        case .costChanged: "구매 조건이 바뀌었어요. 가격과 횟수를 다시 확인해 주세요."
+        default: "지금은 구매할 수 없어요."
+        }
     }
 }
 

@@ -684,7 +684,7 @@ private struct InfoBar: View {
         let selection = store.selected.map { store.game.board[$0] }
         let boardGuidance = guidance
         let opensEnergy = switch selection {
-        case .item, .special: false
+        case .item, .special, .energyBox, .energyPiece: false
         case .generator: store.game.board.emptyCount > 0
             && store.game.energy.current < store.game.multiplier.energyCost
         default: boardGuidance == .energy
@@ -730,11 +730,15 @@ private struct InfoBar: View {
             ("\(generator.name) \(generator.level)단계", generatorDetail)
         case .special(let source):
             (source.name, specialDetail(source))
+        case .energyBox(let box):
+            ("에너지 상자 · \(box.remainingDrops)회", "탭해서 조각 꺼내기")
+        case .energyPiece(let piece):
+            ("에너지 +\(piece.amount)", energyPieceDetail(amount: piece.amount))
         default:
             (guidance.text, "")
         }
         let titleFont: Font = switch selection {
-        case .item, .generator, .special: .jua(.subheadline)
+        case .item, .generator, .special, .energyBox, .energyPiece: .jua(.subheadline)
         default: .system(.subheadline, design: .rounded, weight: .heavy)
         }
         return HStack(spacing: 0) {
@@ -772,6 +776,11 @@ private struct InfoBar: View {
         .foregroundStyle(ToyPlanetSurface.ink)
         .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
         .contentShape(Rectangle())
+    }
+
+    private func energyPieceDetail(amount: Int) -> String {
+        let claim = store.isEnergyPieceArmed ? "다시 탭해서 받기" : "두 번 탭해서 받기"
+        return amount == 100 ? claim : "\(claim) · 같은 조각 합치기"
     }
 
     private var generatorDetail: String {
@@ -890,7 +899,7 @@ private struct EnergyPanel: View {
                 submit(status)
             }
         } message: { status in
-            Text("다이아 \(status.cost)개로 에너지를 \(status.amount)만큼 충전할까요?")
+            Text("다이아 \(status.cost)개로 에너지를 \(status.amount)만큼 충전할까요? 오늘 \((status.quote?.usedToday ?? 0) + 1)번째 충전이에요.")
         }
         .task(id: feedback) {
             guard let feedback else { return }
@@ -955,14 +964,18 @@ private struct EnergyPanel: View {
     private func option(_ status: EnergyRefillStatus) -> some View {
         let source = status.source
         let title = switch source {
-        case .darkMatter: "다이아 \(status.cost)개"
+        case .darkMatter: "즉시 충전 · 다이아 \(status.cost)개"
         case .ad: "선택 광고 시청"
         case .supply: "정기 보급"
         }
         let waiting = store.pendingEnergyRefill == source
         let busy = request != nil || store.pendingEnergyRefill != nil
         let enabled = status.isAvailable && !busy
-        let remaining = "오늘 \(status.remaining)/\(source.dailyLimit)회 남음"
+        let remaining = if source == .darkMatter {
+            "오늘 \(status.quote?.usedToday ?? 0)회 구매 · 매일 05:00 초기화"
+        } else {
+            "오늘 \(status.remaining)/\(source.dailyLimit)회 남음"
+        }
         let reason = waiting ? "보상 대기 중 · 취소" : status.block.map { message($0, source) }
         let subtitle = [remaining, reason].compactMap { $0 }.joined(separator: " · ")
         return Button {
@@ -1014,7 +1027,7 @@ private struct EnergyPanel: View {
         let latest = store.energyRefillStatus(source)
         rewarded = false
         feedback = nil
-        guard latest.isAvailable, latest.cost == status.cost else {
+        guard latest.isAvailable, latest.quote == status.quote else {
             feedback = message(latest.block ?? .costChanged, source)
             return
         }
@@ -1022,7 +1035,7 @@ private struct EnergyPanel: View {
         request = id
         Task { @MainActor in
             guard request == id else { return }
-            let result = await store.refillEnergy(source, quotedCost: status.cost)
+            let result = await store.refillEnergy(source, quote: status.quote)
             guard request == id else { return }
             request = nil
             switch result {
@@ -1056,6 +1069,7 @@ private struct EnergyPanel: View {
         case .inProgress: "충전 진행 중"
         case .cancelled: "충전 취소"
         case .duplicateReward: "이미 받은 광고 보상"
+        case .boardFull: "보드에 빈칸이 필요해요"
         }
     }
 }

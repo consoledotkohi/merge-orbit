@@ -99,6 +99,7 @@ struct BoardView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("\(position.row + 1)행 \(position.column + 1)열, \(cellDescription(cell))"))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityHint(energyHint(for: cell, isSelected: isSelected))
                 .accessibilityAction { store.tap(position) }
                 .position(grid.center(of: position))
                 .zIndex(isDragSource ? 1 : 0)
@@ -172,6 +173,17 @@ struct BoardView: View {
         case .item(let item): "\(item.name), \(item.level)단계"
         case .generator(let generator): "\(generator.name), \(generator.level)단계, 생성기"
         case .special(let source): "\(source.name), 남은 횟수 \(source.remaining(at: store.now))"
+        case .energyBox(let box): "에너지 상자, 남은 \(box.remainingDrops)회"
+        case .energyPiece(let piece): "에너지 \(piece.amount) 조각"
+        }
+    }
+
+    private func energyHint(for cell: Cell, isSelected: Bool) -> String {
+        switch cell {
+        case .energyBox: "활성화하면 에너지 조각을 꺼내요"
+        case .energyPiece:
+            isSelected && store.isEnergyPieceArmed ? "활성화하면 에너지를 받아요" : "활성화해서 조각을 선택해요"
+        default: ""
         }
     }
 
@@ -214,8 +226,12 @@ struct BoardView: View {
 
     /** 선택한 아이템 (같은 아이템 힌트용) */
     private var selectedItemCell: Cell? {
-        guard let selected = store.selected, case .item = store.game.board[selected] else { return nil }
-        return store.game.board[selected]
+        guard let selected = store.selected else { return nil }
+        let cell = store.game.board[selected]
+        switch cell {
+        case .item, .energyPiece: return cell
+        default: return nil
+        }
     }
 
     /** 들고 있는 말 위치: 합칠 수 있는 칸 위면 그 칸 쪽으로 자석처럼 끌린다 */
@@ -336,6 +352,13 @@ struct CellContent: View {
                     ItemArt(name: item.assetName)
                 case .generator(let generator):
                     GeneratorView(generator: generator, side: side)
+                case .energyBox(let box):
+                    EnergyBoxArt()
+                        .overlay(alignment: .bottomTrailing) {
+                            energyBadge("\(box.remainingDrops)회", side: side, color: ToyPlanetSurface.ink)
+                        }
+                case .energyPiece(let piece):
+                    energyPiece(amount: piece.amount, side: side)
                 case .special(let source):
                     ItemArt(name: source.assetName)
                         .overlay(alignment: .topLeading) {
@@ -352,6 +375,43 @@ struct CellContent: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
+    }
+
+    private func energyPiece(amount: Int, side: CGFloat) -> some View {
+        let (color, size): (Color, CGFloat) = switch amount {
+        case 1: (Color(red: 0.39, green: 0.24, blue: 0.12), 0.60)
+        case 2: (Color(red: 0.08, green: 0.34, blue: 0.32), 0.68)
+        case 8: (Color(red: 0.13, green: 0.30, blue: 0.56), 0.76)
+        case 30: (Color(red: 0.37, green: 0.20, blue: 0.47), 0.84)
+        default: (Color(red: 0.21, green: 0.17, blue: 0.40), 0.92)
+        }
+
+        return ZStack(alignment: .bottomTrailing) {
+            Image(decorative: "toy-planet-hud-bolt")
+                .resizable().scaledToFit()
+                .frame(width: side * size, height: side * size)
+                .frame(width: side, height: side, alignment: .top)
+            energyBadge("\(amount)", side: side, color: color)
+        }
+    }
+
+    private func energyBadge(_ title: String, side: CGFloat, color: Color) -> some View {
+        Text(title)
+            .font(.system(size: max(10, side * 0.28), weight: .heavy, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 3)
+            .background(color, in: Capsule())
+            .overlay { Capsule().strokeBorder(.white, lineWidth: 1) }
+            .padding(1)
+    }
+}
+
+struct EnergyBoxArt: View {
+    var body: some View {
+        Image(decorative: "toy-planet-energy-crate")
+            .resizable().scaledToFit()
+            .accessibilityHidden(true)
     }
 }
 

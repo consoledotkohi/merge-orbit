@@ -61,9 +61,13 @@ struct AffinityNotice: Identifiable, Equatable {
 final class GameStore {
     private(set) var game: MergeGame
     private(set) var now: Date
+    private var armedEnergyPieceID: Int?
     var selected: BoardPosition? {
         didSet {
-            if selected != oldValue { selectedMergePieceID = nil }
+            if selected != oldValue {
+                selectedMergePieceID = nil
+                armedEnergyPieceID = nil
+            }
         }
     }
     private(set) var toast: String?
@@ -177,6 +181,11 @@ final class GameStore {
 
     func tap(_ position: BoardPosition) {
         switch game.board[position] {
+        case .energyBox:
+            selected = position
+            openEnergyBox(at: position)
+        case .energyPiece:
+            tapEnergyPiece(at: position)
         case .special:
             selected = position
             openSpecial(at: position)
@@ -205,6 +214,13 @@ final class GameStore {
             let mergedPieceID = addPiece(at: position, entrance: .none)
             selected = position
             selectedMergePieceID = mergedPieceID
+
+            if case .energyPiece = cell {
+                armedEnergyPieceID = nil
+                Haptics.merge(level: 1, combo: 1)
+                save()
+                return true
+            }
 
             let (chain, level) = Self.chainAndTier(of: cell)
             let mergedAt = Date.now
@@ -482,14 +498,15 @@ final class GameStore {
 
     /// 사용자가 확인한 뒤에만 부른다. quotedCost는 확인창에서 보여 준 다이아 가격이다.
     /// 지급 직전에 회복과 날짜 변경을 다시 반영하고, 실패하면 아무것도 차감하지 않는다.
-    func refillEnergy(_ source: EnergyRefillSource, quotedCost: Int) async -> Result<EnergyRefillResult, EnergyRefillBlock> {
+    func refillEnergy(_ source: EnergyRefillSource, quote: EnergyPurchaseQuote?) async -> Result<EnergyRefillResult, EnergyRefillBlock> {
         guard pendingEnergyRefill == nil else { return .failure(.inProgress) }
         now = .now
         if let block = energyRefillStatus(source).block { return .failure(block) }
         let result: Result<EnergyRefillResult, EnergyRefillBlock>
         switch source {
         case .darkMatter:
-            result = game.refillEnergy(.darkMatter, now: now, authorization: .darkMatter(maxCost: quotedCost))
+            guard let quote else { return .failure(.costChanged) }
+            result = game.refillEnergy(.darkMatter, now: now, authorization: .darkMatterQuote(quote))
         case .supply:
             result = game.refillEnergy(.supply, now: now,
                                        authorization: .supply(verified: supplyEligibility.isEligible(now: now)))
@@ -519,21 +536,74 @@ final class GameStore {
         pendingRefillID = nil
     }
 
-    // 이전 화면 API 호환 (다이아 수단). O1 화면 전환 후 지워도 된다.
-    var energyRefillsRemaining: Int { game.station.energyRefillsRemaining }
-    var energyRefillCost: Int { StationProgress.energyRefillCost }
-    var canRefillEnergy: Bool { energyRefillStatus(.darkMatter).isAvailable }
+    var energyBoxQuote: EnergyPurchaseQuote { game.energyBoxPurchaseQuote(now: now) }
 
-    @discardableResult
-    func refillEnergy(maxCost: Int) -> Bool {
+    func buyEnergyBox(quote: EnergyPurchaseQuote) -> Result<BoardPosition, EnergyRefillBlock> {
         now = .now
-        let didRefill = game.refillEnergy(now: now, maxCost: maxCost)
-        if didRefill {
-            energyBumpToken += 1
+        let result = game.buyEnergyBox(quoted: quote, now: now)
+        if case .success(let position) = result {
+            addPiece(at: position, entrance: .pop)
+            selected = position
             Haptics.drop()
             save()
         }
-        return didRefill
+        return result
+    }
+
+    private func openEnergyBox(at position: BoardPosition) {
+        let id = pieceID(at: position)
+        switch game.tapEnergyBox(at: position) {
+        case .produced(_, let target):
+            if case .energyBox = game.board[position] {
+                if let id {
+                    pieces[id]?.cell = game.board[position]
+                    bump(&squishTokens, id)
+                }
+            } else {
+                removePiece(id)
+                selected = nil
+            }
+            addPiece(at: target, entrance: target == position ? .pop : .fly(from: position))
+            Haptics.produce()
+            save()
+        case .boardFull:
+            if let id { bump(&shakeTokens, id) }
+            Haptics.error()
+            showToast("에너지 조각을 놓을 빈칸이 필요해요")
+        case .notAnEnergyBox:
+            break
+        }
+    }
+
+    var isEnergyPieceArmed: Bool {
+        guard let selected, let id = armedEnergyPieceID else { return false }
+        return pieceID(at: selected) == id
+    }
+
+    private func tapEnergyPiece(at position: BoardPosition) {
+        guard let id = pieceID(at: position) else { return }
+        guard selected == position, armedEnergyPieceID == id else {
+            selected = position
+            armedEnergyPieceID = id
+            bump(&squishTokens, id)
+            return
+        }
+        now = .now
+        switch game.collectEnergyPiece(at: position, now: now) {
+        case .collected(let amount):
+            removePiece(id)
+            selected = nil
+            energyBumpToken += 1
+            Haptics.drop()
+            showToast("에너지 +\(amount)")
+            save()
+        case .capacityExceeded:
+            Haptics.error()
+            bump(&shakeTokens, id)
+            showToast("에너지는 최대 \(Energy.capacity)까지 보유할 수 있어요")
+        case .notAnEnergyPiece:
+            break
+        }
     }
 
     func removeExpiredEffects() {
@@ -651,7 +721,7 @@ final class GameStore {
         // 생성기 레벨업은 고단계 아이템만큼 화려하게
         case .generator(let generator): (generator.chain, min(ItemChain.maxLevel, generator.level + 4))
         case .special(let source): (.relic, source.level + 3)
-        case .empty, .scrap: (.miner, 1)
+        case .empty, .scrap, .energyBox, .energyPiece: (.miner, 1)
         }
     }
 
