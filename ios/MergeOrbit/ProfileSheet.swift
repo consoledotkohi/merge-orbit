@@ -25,6 +25,8 @@ struct ProfileSheet: View {
     }
     @State private var guest: Guest?
     @State private var showsPortraits = false
+    @State private var showsCatalog = false
+    @State private var showsWardrobe = false
     @AccessibilityFocusState private var portraitFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .headline) private var nameSize = 18.0
@@ -74,13 +76,19 @@ struct ProfileSheet: View {
             }
             .padding(8)
             .background { ClaySurface(radius: 18) }
-            TabPills(tabs: [(.catalog, "도감"), (.guests, "손님"), (.wardrobe, "꾸미기"), (.settings, "설정")], selection: $tab)
+            TabPills(tabs: [(.catalog, "도감"), (.guests, "손님"), (.wardrobe, "옷장"), (.settings, "설정")], selection: $tab)
             ScrollView {
                 Group {
                     switch tab {
-                    case .catalog: Catalog(store: store)
+                    case .catalog:
+                        Button("도감 열기") { showsCatalog = true }
+                            .buttonStyle(ClayActionStyle())
+                            .font(.jua(.headline))
                     case .guests: GuestList(store: store, selected: $guest)
-                    case .wardrobe: WardrobePanel(store: store)
+                    case .wardrobe:
+                        Button("옷장 열기") { showsWardrobe = true }
+                            .buttonStyle(ClayActionStyle())
+                            .font(.jua(.headline))
                     case .settings: SettingsPanel()
                     }
                 }
@@ -97,6 +105,13 @@ struct ProfileSheet: View {
         .presentationBackground {
             LinearGradient(colors: [ProfileColor.lavender, ProfileColor.background],
                            startPoint: .top, endPoint: .bottom)
+        }
+        .fullScreenCover(isPresented: $showsCatalog) {
+            CatalogScreen(store: store)
+        }
+        .fullScreenCover(isPresented: $showsWardrobe) {
+            WardrobeScreen(store: store)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .sheet(isPresented: $showsPortraits, onDismiss: { portraitFocused = true }) {
             ProfilePortraitPicker(store: store)
@@ -212,261 +227,6 @@ private struct ProfilePortraitPicker: View {
             .accessibilityValue(selected ? "선택됨" : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
-    }
-}
-
-// MARK: - 도감
-
-private struct Catalog: View {
-    let store: GameStore
-    @State private var chain = ItemChain.miner
-    @State private var receivedEnergy: Int?
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.dynamicTypeSize) private var typeSize
-    private var large: Bool { typeSize.isAccessibilitySize }
-
-    /** 미발견 칸의 위치 힌트 한 줄. 바로 앞 단계를 알 때만 구체적으로 알려 준다 */
-    private func hint(level: Int, known: [Int]) -> String {
-        if level == 1 { return "\(Generator(chain: chain).name)를 눌러 봐" }
-        if known.contains(level - 1) { return "\(Item(chain: chain, level: level - 1).name) 두 개를 합쳐 봐" }
-        return "앞 단계를 먼저 발견해요"
-    }
-
-    var body: some View {
-        let discovered = store.game.discovered
-        let levels = 1...ItemChain.maxLevel
-        let known = levels.filter { discovered.contains(Item(chain: chain, level: $0)) }
-        let total = ItemChain.allCases.count * levels.count
-        let basicCount = discovered.count { levels.contains($0.level) }
-        let rewards = store.game.catalogRewards(now: store.now)
-        VStack(alignment: .leading, spacing: 10) {
-            claimBar(rewards)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 4) {
-                    chainButtons(rewards)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
-                    chainButtons(rewards)
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(chain.generatorName).font(.jua(.headline)).fixedSize()
-                    Text("\(known.count) / \(ItemChain.maxLevel)").font(.subheadline.bold()).fixedSize()
-                    Spacer(minLength: 0)
-                    Text("전체 \(basicCount) / \(total)").font(.caption.bold()).fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(chain.generatorName).font(.jua(.headline))
-                    Text("\(known.count) / \(ItemChain.maxLevel) · 전체 \(basicCount) / \(total)")
-                        .font(.subheadline.bold())
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { completionRewards(rewards) }.fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 4) { completionRewards(rewards) }
-            }
-            LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(levels, id: \.self) { level in
-                    stageCard(Item(chain: chain, level: level), known: known, rewards: rewards)
-                }
-            }
-            .id(chain)
-            if let next = (1...ItemChain.maxLevel).first(where: { !known.contains($0) }) {
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("다음 발견").font(.caption)
-                        Text(hint(level: next, known: known)).font(.subheadline.bold())
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "questionmark.circle.fill").accessibilityHidden(true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background { ClaySurface(radius: 14) }
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .onAppear {
-            if let selected = store.selected, case .item(let item) = store.game.board[selected] { chain = item.chain }
-        }
-    }
-
-    private var columns: [GridItem] {
-        let count = large ? 1 : typeSize >= .xxLarge ? 2 : 4
-        return Array(repeating: GridItem(.flexible(), spacing: 6), count: count)
-    }
-
-    private func claimBar(_ rewards: CatalogRewards) -> some View {
-        let summary: String
-        if let receivedEnergy, rewards.pendingTotal == 0 {
-            summary = "에너지 +\(receivedEnergy) 받았어요"
-        } else {
-            summary = "받을 에너지 \(rewards.pendingTotal)"
-        }
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Label(summary, systemImage: "bolt.fill")
-                    .font(.subheadline.weight(.heavy))
-                    .accessibilityIdentifier("catalog-pending-energy")
-                    .accessibilityAddTraits(.updatesFrequently)
-                Spacer(minLength: 4)
-                Button("모두 받기") {
-                    if case .claimed(let amount) = store.claimAllCatalogRewards() {
-                        receivedEnergy = amount
-                    }
-                }
-                .buttonStyle(ClayActionStyle(tone: .action, height: 44, radius: 12))
-                .frame(width: 96)
-                .disabled(!rewards.canClaimAll)
-            }
-            if rewards.pendingTotal > 0 && !rewards.canClaimAll {
-                Text("보유 한도 \(Energy.capacity). 에너지를 쓰면 보상을 모두 받을 수 있어요.")
-                    .font(.footnote.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background { ClaySurface(radius: 14) }
-    }
-
-    @ViewBuilder
-    private func completionRewards(_ rewards: CatalogRewards) -> some View {
-        rewardLabel("계열 완성", energy: CatalogRewards.sectionEnergy, status: rewards.sectionStatus(chain))
-        rewardLabel("전체 완성", energy: CatalogRewards.completionEnergy, status: rewards.completionStatus)
-    }
-
-    private func rewardLabel(_ title: String? = nil, energy: Int, status: CatalogRewardStatus) -> some View {
-        let symbol = switch status {
-        case .locked: "lock.fill"
-        case .pending: "bolt.fill"
-        case .claimed: "checkmark"
-        }
-        return HStack(spacing: 4) {
-            Image(systemName: symbol)
-                .frame(width: 12, height: 15)
-                .accessibilityHidden(true)
-            Text(title.map { "\($0) +\(energy)" } ?? "+\(energy)")
-        }
-        .font(.caption2.weight(.semibold).monospacedDigit())
-        .padding(.horizontal, 5)
-        .padding(.vertical, 3)
-        .background(status == .pending ? ProfileColor.gold : ProfileColor.lavender, in: Capsule())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title ?? "발견 보상") 에너지 \(energy), \(rewardStatus(status))")
-    }
-
-    private func rewardStatus(_ status: CatalogRewardStatus) -> String {
-        switch status {
-        case .locked: "미해금"
-        case .pending: "받을 수 있음"
-        case .claimed: "받음"
-        }
-    }
-
-    private func chainButtons(_ rewards: CatalogRewards) -> some View {
-        ForEach(ItemChain.allCases, id: \.self) { option in
-            chainButton(option, hasPendingReward: rewards.hasPendingRewards(in: option))
-        }
-    }
-
-    private func chainButton(_ option: ItemChain, hasPendingReward: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12)
-        return Button {
-            withAnimation(reduced ? nil : .snappy) { chain = option }
-        } label: {
-            Image("base-\(option.rawValue)")
-                .resizable().scaledToFit()
-                .frame(width: 34, height: 34)
-                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-                .background(ProfileColor.tile, in: shape)
-                .overlay {
-                    if chain == option {
-                        shape.strokeBorder(ProfileColor.gold, lineWidth: 3)
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if chain == option {
-                        Image(systemName: "sparkle")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(ProfileColor.gold)
-                            .shadow(color: ProfileColor.ink.opacity(0.7), radius: 1)
-                            .padding(2)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if hasPendingReward {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 8, weight: .heavy))
-                            .frame(width: 14, height: 14)
-                            .background(ProfileColor.gold, in: Circle())
-                            .padding(2)
-                    }
-                }
-                .contentShape(shape)
-                .accessibilityHidden(true)
-        }
-        .buttonStyle(ClayPressStyle(depth: 0))
-        .accessibilityLabel(option.generatorName)
-        .accessibilityValue(hasPendingReward ? "받을 보상 있음" : "")
-        .accessibilityAddTraits(chain == option ? .isSelected : [])
-    }
-
-    private func stageCard(_ item: Item, known: [Int], rewards: CatalogRewards) -> some View {
-        let discovered = known.contains(item.level)
-        let status = rewards.itemStatus(item)
-        let energy = CatalogRewards.itemEnergy(item)
-        let hint = hint(level: item.level, known: known)
-        let art = Group {
-            if discovered {
-                ItemArt(name: item.assetName)
-            } else {
-                ProfileColor.ink.mask { ItemArt(name: item.assetName) }
-            }
-        }
-        .frame(width: 46, height: 46)
-        .frame(width: large ? 64 : nil, height: 62)
-        .frame(maxWidth: large ? nil : .infinity)
-        .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 10))
-        let levelChip = Text("Lv\(item.level)")
-            .font(.system(size: 12, weight: .heavy, design: .rounded))
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(ProfileColor.lavender, in: Capsule())
-        return Group {
-            if large {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(spacing: 4) {
-                        levelChip
-                        art
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        if discovered { Text(item.name).font(.jua(.headline)) }
-                        Text(discovered ? "발견함" : "미발견").font(.subheadline.bold())
-                        if !discovered { Text(hint).font(.subheadline) }
-                        rewardLabel(energy: energy, status: status)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                VStack(spacing: 4) {
-                    levelChip
-                    art
-                    Text(discovered ? item.name : "미발견")
-                        .font(discovered ? .jua(.caption) : .caption.bold()).multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                    rewardLabel(energy: energy, status: status)
-                }
-            }
-        }
-        .padding(6)
-        .frame(maxWidth: .infinity)
-        .background { ClaySurface(radius: 12) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(discovered ? "Lv\(item.level) \(item.name), 발견함" : "Lv\(item.level) 미발견")
-        .accessibilityValue("에너지 보상 \(energy), \(rewardStatus(status))" + (discovered ? "" : ", \(hint)"))
     }
 }
 
@@ -767,105 +527,6 @@ struct Hearts: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("호감도 \(stage)단계")
-    }
-}
-
-// MARK: - 꾸미기 (보유한 것만, 착용 바꾸기)
-
-private struct WardrobePanel: View {
-    let store: GameStore
-    @Environment(\.dynamicTypeSize) private var typeSize
-
-    var body: some View {
-        let owned = store.game.station.wardrobe.ownedItems
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(CosmeticKind.allCases, id: \.self) { kind in
-                let items = owned.filter { $0.kind == kind }
-                if !items.isEmpty {
-                    HStack(spacing: 6) {
-                        if kind == .outfit || kind == .paint {
-                            Image(decorative: kind == .outfit ? "clay-outfit" : "clay-paint")
-                                .resizable().scaledToFit().frame(width: 24, height: 24)
-                        }
-                        Text(kind.title).font(.jua(.headline))
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    let count = typeSize.isAccessibilitySize ? 1 : typeSize >= .xxLarge ? 2 : 3
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: count), spacing: 8) {
-                        ForEach(items) { tile($0) }
-                    }
-                }
-            }
-            Text("새 꾸미기는 상점에서 살 수 있어요").font(.caption)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 6)
-        }
-    }
-
-    private func tile(_ item: CosmeticItem) -> some View {
-        let equipped = store.game.station.wardrobe.isEquipped(item.id)
-        return VStack(spacing: 6) {
-            wardrobeArt(item)
-                .padding(6)
-                .frame(width: 72, height: 60)
-                .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(alignment: .bottomTrailing) {
-                    if item.isSeasonReward {
-                        Image(decorative: "clay-gift")
-                            .resizable().scaledToFit().frame(width: 19, height: 19)
-                            .padding(3)
-                    }
-                }
-                .accessibilityHidden(true)
-            Text(item.name).font(.jua(.subheadline))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if item.kind.isEquippable {
-                Button {
-                    store.equipCosmetic(item.id)
-                } label: {
-                    wardrobeStatus(equipped ? "착용 중" : "착용", fill: equipped ? ProfileColor.tile : ProfileColor.mint)
-                }
-                .buttonStyle(ClayPressStyle(depth: 0))
-                .disabled(equipped)
-                .accessibilityLabel(equipped ? "\(item.name), 착용 중" : "\(item.name) 착용")
-            } else {
-                wardrobeStatus("보유 중", fill: ProfileColor.tile)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity)
-        .background { ClaySurface(radius: 12) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(item.kind.title) \(item.name)")
-    }
-
-    @ViewBuilder
-    private func wardrobeArt(_ item: CosmeticItem) -> some View {
-        let asset: String? = switch item.id {
-        case "outfit-basic": "clay-yuri-default"
-        case "paint-basic": "clay-vivo-default"
-        case "decor-lantern": "clay-lantern"
-        case "decor-pot": "clay-pot"
-        case "decor-flag": "clay-flag"
-        case "decor-picnic": "clay-picnic"
-        default: nil
-        }
-        if let asset {
-            Image(decorative: asset).resizable().scaledToFit()
-        } else {
-            item.icon
-        }
-    }
-
-    private func wardrobeStatus(_ text: String, fill: Color) -> some View {
-        Text(text).font(.jua(.caption))
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(fill, in: Capsule())
-            .contentShape(Capsule())
     }
 }
 

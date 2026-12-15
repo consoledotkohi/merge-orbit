@@ -14,8 +14,9 @@ struct VillageScreen: View {
     @State private var notice: BuildNotice?
     @State private var selectedBuildingID: Int?
     @State private var buildingPulse = 0
-    @State private var showsProfile = false
-    @State private var profileTab: ProfileSheet.Tab = .catalog
+    @State private var showsCatalog = false
+    @State private var showsWardrobe = false
+    @State private var lightingBuilding: Building?
     @AccessibilityFocusState private var focusesBuildingCard: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -144,7 +145,8 @@ struct VillageScreen: View {
             WarpMap(chapter: store.game.chapter, visitableChapters: Set(destinations),
                     revisitHint: store.game.canRevisitPlanets
                         ? "클리어한 행성만 방문할 수 있어요"
-                        : "5장 번개 레일을 완공하면 이전 행성을 방문할 수 있어요") { target in
+                        : "5장 번개 레일을 완공하면 이전 행성을 방문할 수 있어요",
+                    showsNewRoute: store.game.isLighthouseLit) { target in
                 guard store.game.revisitBuildings(in: target) != nil else { return }
                 visitingChapter = target
                 showsMap = false
@@ -155,9 +157,20 @@ struct VillageScreen: View {
             ShopScreen(store: store, tab: .cosmetic)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-        .sheet(isPresented: $showsProfile) {
-            ProfileSheet(store: store, tab: profileTab)
+        .fullScreenCover(isPresented: $showsCatalog) {
+            CatalogScreen(store: store)
+        }
+        .fullScreenCover(isPresented: $showsWardrobe) {
+            WardrobeScreen(store: store)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
+        .fullScreenCover(item: $lightingBuilding) { building in
+            LighthouseLightingPopup(game: store.game, building: building, close: { lightingBuilding = nil }, light: {
+                lightingBuilding = nil
+                build(building)
+            })
+            .presentationBackground(.clear)
+            .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .sheet(isPresented: $showsPenguinMarket) {
             PenguinMarketSheet(store: store)
@@ -173,9 +186,9 @@ struct VillageScreen: View {
         let surface = Capsule()
         return HStack(spacing: 0) {
             ToyPlanetButton(kind: .catalog, tabIconSize: 38) {
-                showProfile(.catalog)
+                showsCatalog = true
             }
-            .accessibilityHint("프로필 도감 열기")
+            .accessibilityHint("도감 바로 열기")
             ToyPlanetButton(kind: .shop, tabIconSize: 38) {
                 showsShop = true
             }
@@ -184,9 +197,9 @@ struct VillageScreen: View {
             }
             .accessibilityLabel("머지로 돌아가기")
             ToyPlanetButton(kind: .wardrobe, tabIconSize: 38) {
-                showProfile(.wardrobe)
+                showsWardrobe = true
             }
-            .accessibilityHint("프로필 꾸미기 열기")
+            .accessibilityHint("옷장 바로 열기")
         }
         .padding(.horizontal, 15)
         .frame(width: width * 0.86, height: 60)
@@ -203,11 +216,6 @@ struct VillageScreen: View {
             .shadow(color: Color(red: 0.37, green: 0.21, blue: 0.42).opacity(0.16), radius: 5, y: 3)
         }
         .padding(.bottom, 12)
-    }
-
-    private func showProfile(_ tab: ProfileSheet.Tab) {
-        profileTab = tab
-        showsProfile = true
     }
 
     private func selectBuilding(_ id: Int) {
@@ -234,7 +242,13 @@ struct VillageScreen: View {
             }
             if !isRevisiting {
                 if let cost = building.cost, building.isUnlocked {
-                    upgradeButton(building, cost: cost)
+                    if building.requiresLighthouseEmber {
+                        Button("등대 점등") { lightingBuilding = building }
+                            .font(.jua(.subheadline))
+                            .buttonStyle(ClayActionStyle(tone: .action, height: 44))
+                    } else {
+                        upgradeButton(building, cost: cost)
+                    }
                 }
                 if building.id == penguinMarketID {
                     Button { showsPenguinMarket = true } label: {
@@ -272,10 +286,14 @@ struct VillageScreen: View {
             .buttonStyle(ClayActionStyle(tone: .action, height: 44,
                                          insets: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8),
                                          disabledTone: .gray))
-            .disabled(shortfall > 0)
+            .disabled(!store.game.canBuild(building))
             .accessibilityLabel("업그레이드, 금화 \(cost.formatted())")
             .accessibilityValue(shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "")
 
+            if building.requiresFinaleDelivery && !store.game.finaleDelivered {
+                Text("피날레 주문을 먼저 납품해요")
+                    .font(.caption.weight(.semibold))
+            }
             if shortfall > 0 {
                 Text("금화 \(shortfall.formatted()) 부족")
                     .font(.caption.weight(.semibold))
