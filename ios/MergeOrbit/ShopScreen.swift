@@ -213,16 +213,13 @@ struct ShopScreen: View {
     }
 
     private func cosmetics(columns: Int) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(CosmeticKind.allCases, id: \.self) { kind in
-                ShopProductRows(columns: columns) {
-                    ForEach(CosmeticCatalog.all.filter { $0.kind == kind }, id: \.id) { item in
-                        CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 },
-                                     shopStyle: true)
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(kind.title)
+        let items = CosmeticKind.allCases.flatMap { kind in
+            CosmeticCatalog.all.filter { $0.kind == kind }
+        }
+        return ShopProductRows(columns: columns) {
+            ForEach(items, id: \.id) { item in
+                CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 },
+                             shopStyle: true)
             }
         }
     }
@@ -969,7 +966,7 @@ struct CosmeticTile: View {
     var body: some View {
         if shopStyle {
             ShopProductCard {
-                ShopTileFace(title: item.name, informationLabel: "\(item.name) 미리보기",
+                ShopTileFace(title: item.name, informationLabel: "\(item.kind.title) \(item.name) 미리보기",
                              info: { preview?(item) }) {
                     item.icon.frame(width: 80, height: 80)
                 }
@@ -1013,10 +1010,11 @@ struct CosmeticTile: View {
         let wardrobe = store.game.station.wardrobe
         let owned = wardrobe.owns(item.id)
         let equipped = wardrobe.isEquipped(item.id)
+        let spokenName = shopStyle ? "\(item.kind.title) \(item.name)" : item.name
         if owned && item.kind.isEquippable {
             if shopStyle && equipped {
                 ShopStatusLabel(title: "착용 중", symbol: .check, fill: .mint)
-                    .accessibilityLabel("\(item.name), 착용 중")
+                    .accessibilityLabel("\(spokenName), 착용 중")
             } else {
                 Button {
                     store.equipCosmetic(item.id)
@@ -1029,12 +1027,12 @@ struct CosmeticTile: View {
                 }
                     .cosmeticAction(shopStyle: shopStyle, tone: .action, legacy: equipped ? .grey : .sky)
                     .disabled(equipped)
-                    .accessibilityLabel(equipped ? "\(item.name), 착용 중" : "\(item.name) 착용")
+                    .accessibilityLabel(equipped ? "\(spokenName), 착용 중" : "\(spokenName) 착용")
             }
         } else if owned {
             if shopStyle {
                 ShopStatusLabel(title: "보유 중", symbol: nil, fill: .locked)
-                    .accessibilityLabel("\(item.name), 보유 중")
+                    .accessibilityLabel("\(spokenName), 보유 중")
             } else {
                 label("보유 중")
             }
@@ -1052,11 +1050,11 @@ struct CosmeticTile: View {
             }
             .cosmeticAction(shopStyle: shopStyle, tone: .currencyPrice, legacy: affordable ? .green : .grey)
             .disabled(!affordable)
-            .accessibilityLabel("\(item.name) 사기, \(shopStyle ? price.shopLabel : price.label)\(affordable ? "" : ", 잔액 부족")")
+            .accessibilityLabel("\(spokenName) 사기, \(shopStyle ? price.shopLabel : price.label)\(affordable ? "" : ", 잔액 부족")")
         } else if shopStyle {
             ShopStatusLabel(title: item.note.isEmpty ? "잠김" : item.note, symbol: .lock,
                             fill: .locked)
-                .accessibilityLabel("\(item.name), 잠김\(item.note.isEmpty ? "" : ", \(item.note)")")
+                .accessibilityLabel("\(spokenName), 잠김\(item.note.isEmpty ? "" : ", \(item.note)")")
         } else {
             label(item.note)
         }
