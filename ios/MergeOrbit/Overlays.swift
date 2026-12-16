@@ -183,6 +183,31 @@ struct BuildCompleteOverlay: View {
     private let mint = Color(red: 175 / 255, green: 235 / 255, blue: 209 / 255)
 
     var body: some View {
+        Group {
+            if notice.lightsLighthouse {
+                LastLightPanel(close: close) { width in
+                    LastLightIllustration(lit: true, width: width)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("등대에 불이 켜졌어요")
+                            .font(.jua(26))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("등대 불빛이 저 멀리 닿았어요.").font(.subheadline)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    StarlightAction(title: "새 항로 보기", icon: "sparkles", tone: .gold, action: close)
+                }
+            } else {
+                buildingCelebration
+            }
+        }
+        .task {
+            Haptics.build()
+            AccessibilityNotification.Announcement(notice.lightsLighthouse
+                ? "등대에 불이 켜졌어요" : "\(notice.name) \(notice.stage)단계 완성").post()
+        }
+    }
+
+    private var buildingCelebration: some View {
         ZStack {
             purple.opacity(0.4)
                 .ignoresSafeArea()
@@ -193,7 +218,7 @@ struct BuildCompleteOverlay: View {
                     ScrollView { celebration }
                 }
                 Button(action: close) {
-                    Text(notice.lightsLighthouse ? "새 항로 보기" : "확인")
+                    Text("확인")
                         .font(.jua(.headline))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -212,10 +237,6 @@ struct BuildCompleteOverlay: View {
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape, close)
-        }
-        .task {
-            Haptics.build()
-            AccessibilityNotification.Announcement("\(notice.name) \(notice.stage)단계 완성").post()
         }
     }
 
@@ -242,14 +263,10 @@ struct BuildCompleteOverlay: View {
             .background(lavender, in: Capsule())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(notice.stage - 1)단계에서 \(notice.stage)단계")
-            Text(notice.lightsLighthouse ? "등대에 불이 켜졌어요" : "\(notice.name) \(notice.stage)단계 완성!")
+            Text("\(notice.name) \(notice.stage)단계 완성!")
                 .font(.jua(titleSize))
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            if notice.lightsLighthouse {
-                Label("챕터 보상 · 다이아 30", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.bold())
-            }
             if notice.buildingID == 11 && notice.stage == 1 {
                 Label("비보: 받은 금화로 도킹 게이트에 불을 켰어요.", systemImage: "lightbulb.fill")
                     .font(.subheadline.bold())
@@ -302,6 +319,61 @@ struct CutscenePlayer: View {
 
     var body: some View {
         let line = scene.lines[index]
+        Group {
+            if scene.id == "ch7" {
+                lastLightCutscene(line)
+            } else {
+                standardCutscene(line)
+            }
+        }
+        .task(id: voiceOverEnabled ? nil : index) {
+            guard !voiceOverEnabled, let interval = scene.autoAdvanceInterval else { return }
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled else { return }
+            advance()
+        }
+        .animation(reduced ? nil : .easeInOut(duration: 0.35), value: index)
+        .statusBarHidden()
+        .accessibilityAction(named: "다음 대사", advance)
+    }
+
+    private func lastLightCutscene(_ line: Cutscene.Line) -> some View {
+        let isLastLine = index == scene.lines.count - 1
+        return LastLightPanel(closeLabel: "컷신 건너뛰기", close: finish) { width in
+            Button(action: advance) {
+                Image(decorative: line.image)
+                    .resizable().scaledToFill()
+                    .frame(width: width, height: width * 0.95)
+                    .clipped()
+                    .clipShape(.rect(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(line.caption)
+            .accessibilityHint(isLastLine ? "마을로 돌아가기" : "다음 대사")
+            .id(line.image)
+            .transition(.opacity)
+
+            VStack(alignment: .leading, spacing: 6) {
+                if line.image == "cutscene-ch7-02" {
+                    Text("새 항로가 보여요").font(.jua(25)).accessibilityAddTraits(.isHeader)
+                }
+                Text(line.speaker.title).font(.jua(labelSize))
+                dialogueText(line)
+                if isLastLine {
+                    Label("챕터 보상 · 다이아 30", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            StarlightAction(title: isLastLine ? "마을로 돌아가기" : "다음 대사",
+                            icon: isLastLine ? "house" : "chevron.right", tone: .green, action: advance)
+                .accessibilityValue("대사 진행 \(index + 1) / \(scene.lines.count)")
+
+        }
+    }
+
+    private func standardCutscene(_ line: Cutscene.Line) -> some View {
         GeometryReader { proxy in
             ZStack(alignment: .bottom) {
                 Color(red: 0.05, green: 0.06, blue: 0.15).ignoresSafeArea()
@@ -333,20 +405,11 @@ struct CutscenePlayer: View {
         .onTapGesture {
             if !dynamicTypeSize.isAccessibilitySize { advance() }
         }
-        .task(id: voiceOverEnabled ? nil : index) {
-            guard !voiceOverEnabled, let interval = scene.autoAdvanceInterval else { return }
-            try? await Task.sleep(for: interval)
-            guard !Task.isCancelled else { return }
-            advance()
-        }
         .overlay(alignment: .topTrailing) {
             if !dynamicTypeSize.isAccessibilitySize {
                 skipButton.padding(.trailing, 14).padding(.top, 4)
             }
         }
-        .animation(reduced ? nil : .easeInOut(duration: 0.35), value: index)
-        .statusBarHidden()
-        .accessibilityAction(named: "다음 대사", advance)
     }
 
     private func dialogue(_ line: Cutscene.Line) -> some View {
