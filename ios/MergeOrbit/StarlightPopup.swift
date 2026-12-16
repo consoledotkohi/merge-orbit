@@ -467,10 +467,14 @@ private struct StarlightDisplayBay: View {
                     .shadow(color: ToyPlanetSurface.ink.opacity(0.20), radius: 2, y: 2)
             }
             if let asset {
-                ItemArt(name: asset)
-                    .frame(width: size * 0.91, height: size * 0.91)
-                    .shadow(color: ToyPlanetSurface.ink.opacity(0.22), radius: 4, y: 3)
-                    .padding(.bottom, 4)
+                if isResult && asset == "starlight-1" {
+                    dustCloseUp
+                } else {
+                    ItemArt(name: asset)
+                        .frame(width: size * 0.91, height: size * 0.91)
+                        .shadow(color: ToyPlanetSurface.ink.opacity(0.22), radius: 4, y: 3)
+                        .padding(.bottom, 4)
+                }
             } else {
                 Image(systemName: "plus")
                     .font(.system(size: size * 0.31, weight: .semibold))
@@ -480,6 +484,18 @@ private struct StarlightDisplayBay: View {
         .frame(maxWidth: .infinity)
         .frame(height: size)
         .accessibilityHidden(true)
+    }
+
+    private var dustCloseUp: some View {
+        // The 240-pixel source includes transparent space above the dust and its sparks.
+        let scale = max(0, size - 17) / 110
+        return Image(decorative: "starlight-1")
+            .resizable().scaledToFit()
+            .frame(width: 240 * scale, height: 240 * scale)
+            .offset(y: -43 * scale)
+            .frame(width: 110 * scale, height: 104 * scale)
+            .clipped()
+            .frame(height: size)
     }
 }
 
