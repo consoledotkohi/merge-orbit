@@ -346,6 +346,7 @@ struct CutscenePlayer: View {
                     .frame(width: width, height: width * 0.95)
                     .clipped()
                     .clipShape(.rect(cornerRadius: 18))
+                    .contentShape(.rect(cornerRadius: 18))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(line.caption)
