@@ -13,6 +13,7 @@ struct WardrobeScreen: View {
     private static let accent = Color(red: 0.63, green: 0.21, blue: 0.46)
     private static let mintInk = Color(red: 0.18, green: 0.37, blue: 0.26)
 
+    private var showsDetail: Bool { kind == .board || kind == .decor }
     private var wardrobe: Wardrobe { store.game.station.wardrobe }
 
     private var item: CosmeticItem? {
@@ -43,6 +44,11 @@ struct WardrobeScreen: View {
                     .onChange(of: kind) { _, _ in pending = nil }
                 ViewThatFits(in: .vertical) {
                     display(width: stageWidth, height: stageHeight, expansion: expansion)
+                    if showsDetail {
+                        display(width: stageWidth, height: max(150, stageHeight - 60),
+                                expansion: expansion, compact: true)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     ScrollView {
                         display(width: stageWidth, height: stageHeight, expansion: expansion)
                             .padding(.bottom, 6)
@@ -70,11 +76,11 @@ struct WardrobeScreen: View {
         }
     }
 
-    private func display(width: CGFloat, height: CGFloat, expansion: CGFloat) -> some View {
-        VStack(spacing: 12 + expansion * 12) {
+    private func display(width: CGFloat, height: CGFloat, expansion: CGFloat, compact: Bool = false) -> some View {
+        VStack(spacing: compact ? 8 + expansion * 8 : 12 + expansion * 12) {
             stage(width: width, height: height)
-            collection(expansion: expansion)
-            if kind == .board || kind == .decor {
+            collection(expansion: expansion, compact: compact)
+            if showsDetail {
                 detail
             }
         }
@@ -165,22 +171,23 @@ struct WardrobeScreen: View {
             .frame(width: width, height: height, alignment: .bottom)
     }
 
-    private func collection(expansion: CGFloat) -> some View {
+    private func collection(expansion: CGFloat, compact: Bool) -> some View {
         let items = CosmeticCatalog.all.filter { $0.kind == kind }
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 6) {
-            ForEach(items) { entry in tile(entry, expansion: expansion) }
+            ForEach(items) { entry in tile(entry, expansion: expansion, compact: compact) }
         }
         .padding(6)
         .padding(.bottom, 4)
         .background { ClaySurface(radius: 20) }
     }
 
-    private func tile(_ entry: CosmeticItem, expansion: CGFloat) -> some View {
+    private func tile(_ entry: CosmeticItem, expansion: CGFloat, compact: Bool) -> some View {
         let current = wardrobe.isEquipped(entry.id)
         let owned = wardrobe.owns(entry.id)
         let selected = item?.id == entry.id
         let locked = !owned && entry.season != nil
         let status = current ? "착용 중" : owned ? "보유" : locked ? "시즌 잠금" : "미보유"
+        let artReduction: CGFloat = compact ? 16 : 0
         return Button {
             pending = entry
         } label: {
@@ -188,15 +195,16 @@ struct WardrobeScreen: View {
                 ZStack(alignment: .bottom) {
                     ClayArtShadow(width: 44)
                     icon(entry)
-                        .frame(height: 80 + expansion * 43)
+                        .frame(height: 80 + expansion * 43 - artReduction)
                         .padding(.bottom, 3)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 80 + expansion * 66, alignment: .bottom)
+                .frame(height: 80 + expansion * 66 - artReduction, alignment: .bottom)
                 .clipped()
                 Text(entry.name)
                     .font(.jua(13))
-                    .lineLimit(1)
+                    .lineLimit(entry.kind == .decor ? 2 : 1, reservesSpace: entry.kind == .decor)
+                    .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.83)
                 Text(status)
                     .font(.jua(11))
@@ -285,11 +293,13 @@ struct WardrobeScreen: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item?.name ?? "마을 장식").font(.jua(16))
                 Text(copy).font(.system(size: 12, weight: .medium)).foregroundStyle(Self.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 11)
-        .frame(height: 54)
+        .padding(.vertical, 8)
+        .frame(minHeight: 54)
         .background { ClaySurface(radius: 15, tone: .cream, elevation: .low) }
     }
 
