@@ -36,29 +36,30 @@ struct WardrobeScreen: View {
             let spacing = 12 + expansion * 12
             let stageWidth = width - 32
             let stageHeight = max(150, stageWidth * 1011 / 1556 + 28 + expansion * 64 + min(0, available - 631))
-            let content = VStack(spacing: spacing) {
+            VStack(spacing: spacing) {
                 header
                 TabPills(tabs: CosmeticKind.allCases.map { ($0, $0 == .paint ? "비보 도색" : $0.title) },
                          selection: $kind)
                     .onChange(of: kind) { _, _ in pending = nil }
-                stage(width: stageWidth, height: stageHeight)
-                collection(expansion: expansion)
-                if kind != .outfit { detail }
-                Spacer(minLength: 0)
+                ViewThatFits(in: .vertical) {
+                    display(width: stageWidth, height: stageHeight, expansion: expansion)
+                    ScrollView {
+                        display(width: stageWidth, height: stageHeight, expansion: expansion)
+                            .padding(.bottom, 6)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
                 footer
             }
             .padding(.horizontal, 16)
             .padding(.bottom, bottomInset)
             .frame(width: width)
-            ViewThatFits(in: .vertical) {
-                content.frame(minHeight: geometry.size.height)
-                ScrollView { content }
-            }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .background {
             CollectionDaylight()
-            .ignoresSafeArea()
+                .ignoresSafeArea()
         }
         .foregroundStyle(Self.ink)
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
@@ -66,6 +67,16 @@ struct WardrobeScreen: View {
         .fullScreenCover(item: $shopItem) { item in
             ShopScreen(store: store, tab: .cosmetic, cosmeticID: item.id)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
+    }
+
+    private func display(width: CGFloat, height: CGFloat, expansion: CGFloat) -> some View {
+        VStack(spacing: 12 + expansion * 12) {
+            stage(width: width, height: height)
+            collection(expansion: expansion)
+            if kind == .board || kind == .decor {
+                detail
+            }
         }
     }
 
