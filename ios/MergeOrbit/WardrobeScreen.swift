@@ -33,16 +33,17 @@ struct WardrobeScreen: View {
             // Match the compact and tall layouts while allowing the stage to shrink on shorter screens.
             let available = geometry.size.height - bottomInset
             let expansion = min(1, max(0, (available - 631) / 227))
-            let spacing = 11 + expansion * 7
-            let stageHeight = max(150, 233 + min(0, available - 631) + expansion * 164)
+            let spacing = 12 + expansion * 12
+            let stageWidth = width - 32
+            let stageHeight = max(150, stageWidth * 1011 / 1556 + 28 + expansion * 64 + min(0, available - 631))
             let content = VStack(spacing: spacing) {
                 header
                 TabPills(tabs: CosmeticKind.allCases.map { ($0, $0 == .paint ? "비보 도색" : $0.title) },
                          selection: $kind)
                     .onChange(of: kind) { _, _ in pending = nil }
-                stage(width: width, height: stageHeight)
+                stage(width: stageWidth, height: stageHeight)
                 collection(expansion: expansion)
-                detail
+                if kind != .outfit { detail }
                 Spacer(minLength: 0)
                 footer
             }
@@ -56,10 +57,8 @@ struct WardrobeScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .background {
-            LinearGradient(colors: [Color(red: 0.90, green: 0.83, blue: 0.97),
-                                    Color(red: 0.98, green: 0.93, blue: 0.98)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+            CollectionDaylight()
+            .ignoresSafeArea()
         }
         .foregroundStyle(Self.ink)
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
@@ -72,7 +71,7 @@ struct WardrobeScreen: View {
 
     private var header: some View {
         Text("옷장")
-            .font(.jua(28))
+            .font(.jua(31))
             .accessibilityAddTraits(.isHeader)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
@@ -84,27 +83,24 @@ struct WardrobeScreen: View {
     private func stage(width: CGFloat, height: CGFloat) -> some View {
         let yuri = kind == .outfit ? item?.id : wardrobe.equipped(.outfit)?.id
         let bibo = kind == .paint ? item?.id : wardrobe.equipped(.paint)?.id
-        let characterHeight = height * 0.71
-        return ZStack(alignment: .bottom) {
-            RoundedRectangle(cornerRadius: 23)
-                .fill(.linearGradient(colors: [Color(red: 0.78, green: 0.66, blue: 0.92),
-                                                Color(red: 0.98, green: 0.84, blue: 0.92),
-                                                Color(red: 1, green: 0.96, blue: 0.88)],
-                                       startPoint: .top, endPoint: .bottom))
-            Ellipse()
-                .fill(.linearGradient(colors: [ToyPlanetSurface.cream, Color(red: 0.93, green: 0.77, blue: 0.87)],
-                                       startPoint: .top, endPoint: .bottom))
-                .frame(width: width * 0.79, height: height * 0.28)
-                .overlay(Ellipse().strokeBorder(.white.opacity(0.65)))
-                .padding(.bottom, 12)
-            HStack(alignment: .bottom, spacing: -8) {
-                figure(characterAsset(yuri, starter: "outfit-basic", defaultArt: "clay-yuri-default"),
-                       width: width * 0.42, height: characterHeight)
-                figure(characterAsset(bibo, starter: "paint-basic", defaultArt: "clay-vivo-default"),
-                       width: width * 0.28, height: characterHeight * 0.54)
-                    .padding(.bottom, 4)
-            }
-            .padding(.bottom, height * 0.13)
+        let yuriHeight = height * 0.72
+        let biboHeight = height * 0.40
+        return ZStack {
+            Image(decorative: "wardrobe-fitting-room")
+                .resizable()
+                .scaledToFill()
+                .frame(width: width, height: height)
+                .clipped()
+            ClayArtShadow(width: width * 0.25)
+                .position(x: width * 0.37, y: height * 0.821)
+            ClayArtShadow(width: width * 0.16)
+                .position(x: width * 0.70, y: height * 0.824)
+            croppedFigure(characterAsset(yuri, starter: "outfit-basic", defaultArt: "clay-yuri-default"),
+                          width: width * 0.52, height: yuriHeight)
+                .position(x: width * 0.37, y: height * 0.82 - yuriHeight / 2)
+            croppedFigure(characterAsset(bibo, starter: "paint-basic", defaultArt: "clay-vivo-default"),
+                          width: width * 0.35, height: biboHeight)
+                .position(x: width * 0.70, y: height * 0.76 - biboHeight / 2)
 
             if let item, kind == .board || kind == .decor {
                 icon(item).frame(width: 50, height: 50)
@@ -114,21 +110,13 @@ struct WardrobeScreen: View {
                     .padding(10)
             }
         }
-        .frame(height: height)
+        .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 23))
         .overlay { RoundedRectangle(cornerRadius: 23).strokeBorder(.white.opacity(0.78), lineWidth: 1) }
         .background { ClaySurface(radius: 23, tone: .violet) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("유리와 비보 미리보기")
         .accessibilityValue(item?.name ?? "")
-    }
-
-    private func figure(_ name: String, width: CGFloat, height: CGFloat) -> some View {
-        ZStack(alignment: .bottom) {
-            ClayArtShadow(width: width * 0.52)
-            croppedFigure(name, width: width, height: height)
-                .padding(.bottom, 5)
-        }
     }
 
     private func characterAsset(_ id: String?, starter: String, defaultArt: String) -> String {
@@ -168,9 +156,12 @@ struct WardrobeScreen: View {
 
     private func collection(expansion: CGFloat) -> some View {
         let items = CosmeticCatalog.all.filter { $0.kind == kind }
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 6) {
             ForEach(items) { entry in tile(entry, expansion: expansion) }
         }
+        .padding(6)
+        .padding(.bottom, 4)
+        .background { ClaySurface(radius: 20) }
     }
 
     private func tile(_ entry: CosmeticItem, expansion: CGFloat) -> some View {
@@ -183,9 +174,15 @@ struct WardrobeScreen: View {
             pending = entry
         } label: {
             VStack(spacing: 3) {
-                icon(entry)
-                    .frame(height: 45 + expansion * 21)
-                    .frame(maxWidth: .infinity)
+                ZStack(alignment: .bottom) {
+                    ClayArtShadow(width: 44)
+                    icon(entry)
+                        .frame(height: 80 + expansion * 43)
+                        .padding(.bottom, 3)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 80 + expansion * 66, alignment: .bottom)
+                .clipped()
                 Text(entry.name)
                     .font(.jua(13))
                     .lineLimit(1)
@@ -198,12 +195,14 @@ struct WardrobeScreen: View {
                                 in: Capsule())
             }
             .padding(.horizontal, 3)
-            .frame(maxWidth: .infinity, minHeight: 99 + expansion * 27)
+            .padding(.vertical, 7 + expansion * 9)
+            .frame(maxWidth: .infinity)
             .background {
-                ClaySurface(radius: 16, tone: selected ? .selected : (locked ? .locked : .cream), elevation: .low)
-            }
-            .overlay {
-                if selected { RoundedRectangle(cornerRadius: 16).strokeBorder(Self.accent, lineWidth: 2) }
+                if selected {
+                    RoundedRectangle(cornerRadius: 15)
+                        .fill(.white.opacity(0.54))
+                        .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(Self.accent, lineWidth: 1.5) }
+                }
             }
             .overlay(alignment: .topTrailing) {
                 if current || locked {
@@ -221,6 +220,7 @@ struct WardrobeScreen: View {
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel("\(entry.name), \(status)")
+        .accessibilityHint(entry.isSeasonReward && !owned ? "시즌 패스로 획득할 수 있어요." : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -297,7 +297,7 @@ struct WardrobeScreen: View {
                 Button {
                     shopItem = item
                 } label: {
-                    Text("상점에서 보기")
+                    Label("상점에서 보기", systemImage: "bag")
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .background { ClaySurface(radius: 15, tone: .selected) }
                         .contentShape(Rectangle())
@@ -320,5 +320,21 @@ struct WardrobeScreen: View {
             }
         }
         .font(.jua(17))
+    }
+}
+
+struct CollectionDaylight: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.78, green: 0.68, blue: 0.93),
+                                    Color(red: 0.96, green: 0.84, blue: 0.93),
+                                    Color(red: 1, green: 0.93, blue: 0.86)],
+                           startPoint: .top, endPoint: .bottom)
+            RadialGradient(colors: [Color(red: 1, green: 0.90, blue: 0.76).opacity(0.76), .clear],
+                           center: .init(x: 0.19, y: 0.35), startRadius: 0, endRadius: 270)
+            RadialGradient(colors: [Color(red: 0.91, green: 0.78, blue: 0.98).opacity(0.62), .clear],
+                           center: .bottomTrailing, startRadius: 0, endRadius: 240)
+        }
+        .accessibilityHidden(true)
     }
 }

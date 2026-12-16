@@ -11,10 +11,7 @@ struct CatalogScreen: View {
 
     private static let ink = ToyPlanetSurface.ink
     private static let accent = Color(red: 0.60, green: 0.38, blue: 0.72)
-    private static let background = LinearGradient(
-        colors: [Color(red: 0.89, green: 0.84, blue: 0.95), Color(red: 0.97, green: 0.91, blue: 0.98)],
-        startPoint: .topLeading, endPoint: .bottomTrailing
-    )
+    private static let muted = Color(red: 0.40, green: 0.30, blue: 0.44)
     private static let items = ItemChain.catalogChains.flatMap { chain in
         (1...chain.maximumLevel).map { Item(chain: chain, level: $0) }
     }
@@ -35,11 +32,11 @@ struct CatalogScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let expansion = min(1, max(0, (geometry.size.height - 640) / 200))
-            VStack(spacing: 12) {
+            let expansion = min(1, max(0, (geometry.size.height - 634) / 226))
+            VStack(spacing: 11 + 5 * expansion) {
                 Text(detail == nil ? "도감" : "아이템 상세")
-                    .font(.jua(26))
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .font(.jua(31))
+                    .frame(maxWidth: .infinity, minHeight: 51)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($detailFocused)
                     .overlay(alignment: .trailing) {
@@ -59,15 +56,14 @@ struct CatalogScreen: View {
                                     .padding(.bottom, 12)
                             }
                             .scrollIndicators(.hidden)
-                            .background(Self.background.ignoresSafeArea())
+                            .background(CollectionDaylight().ignoresSafeArea())
                             .accessibilityAction(.escape) { closeDetail() }
                         }
                     }
             }
         }
-        .padding(.top, 8)
         .foregroundStyle(Self.ink)
-        .background(Self.background.ignoresSafeArea())
+        .background(CollectionDaylight().ignoresSafeArea())
         .preferredColorScheme(.light)
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
     }
@@ -76,10 +72,10 @@ struct CatalogScreen: View {
         let discovered = store.game.discovered
         let rewards = store.game.catalogRewards(now: store.now)
         return ScrollView {
-            VStack(spacing: 12 + 6 * expansion) {
+            VStack(spacing: 11 + 5 * expansion) {
                 summary(discovered: Self.items.count(where: discovered.contains), rewards: rewards)
-                categories
-                section(discovered, cardHeight: 90 + 58 * expansion)
+                categories(expansion: expansion)
+                section(discovered, cardHeight: 89 + 17 * expansion)
                 HStack(spacing: 4) {
                     bolt
                     Text("완성까지 총 보상").font(.jua(14))
@@ -89,7 +85,8 @@ struct CatalogScreen: View {
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .clayCard(radius: 14, inset: 8, tone: .cushion)
+                .padding(.horizontal, 5)
+                .frame(minHeight: 35)
                 .accessibilityElement(children: .combine)
             }
             .padding(.horizontal, 16)
@@ -119,11 +116,12 @@ struct CatalogScreen: View {
                 } label: {
                     HStack(spacing: 3) {
                         bolt
-                        Text("+\(rewards.pendingTotal) 받기").font(.jua(16))
+                        Text(rewards.pendingTotal == 0 ? "수령 완료" : "+\(rewards.pendingTotal) 받기")
+                            .font(.jua(17))
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 13)
                     .frame(minHeight: 44)
                     .background {
                         ClaySurface(radius: 14, tone: rewards.canClaimAll ? .mint : .locked, elevation: .low)
@@ -141,13 +139,13 @@ struct CatalogScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 6)
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
         .padding(.vertical, 4)
-        .background { ClaySurface(radius: 18) }
+        .background(.white.opacity(0.57), in: RoundedRectangle(cornerRadius: 19))
     }
 
-    private var categories: some View {
+    private func categories(expansion: CGFloat) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
             ForEach(ItemChain.catalogChains, id: \.self) { option in
                 Button {
@@ -155,11 +153,11 @@ struct CatalogScreen: View {
                 } label: {
                     VStack(spacing: 1) {
                         ItemArt(name: Item(chain: option, level: 1).assetName)
-                            .frame(width: 24, height: 24)
+                            .frame(width: 35, height: 28 + 5 * expansion)
                             .accessibilityHidden(true)
-                        Text(sectionName(option)).font(.jua(15))
+                        Text(sectionName(option)).font(.jua(14))
                     }
-                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .frame(maxWidth: .infinity, minHeight: 46 + 10 * expansion)
                     .background {
                         if chain == option { ClaySurface(radius: 16, tone: .selected, elevation: .low) }
                     }
@@ -170,12 +168,8 @@ struct CatalogScreen: View {
                 .accessibilityIdentifier("catalog-chain-\(option.rawValue)")
             }
         }
-        .padding(4)
-        .background(Color(red: 0.92, green: 0.87, blue: 0.96), in: RoundedRectangle(cornerRadius: 21))
-        .overlay {
-            RoundedRectangle(cornerRadius: 21).strokeBorder(Self.accent.opacity(0.42), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
+        .padding(5)
+        .background(.white.opacity(0.29), in: RoundedRectangle(cornerRadius: 19))
     }
 
     private func section(_ discovered: Set<Item>, cardHeight: CGFloat) -> some View {
@@ -184,22 +178,22 @@ struct CatalogScreen: View {
         let firstRow = chain == .starlight ? 3 : 4
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(chain.generatorName).font(.jua(21)).accessibilityAddTraits(.isHeader)
+                Text(chain.generatorName).font(.jua(24)).accessibilityAddTraits(.isHeader)
                     .lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 0)
-                Text("발견 \(count) / \(items.count)").font(.system(size: 13, weight: .bold))
+                Text("발견 \(count) / \(items.count)").font(.jua(15))
                     .fixedSize()
             }
             HStack(spacing: 4) {
                 ForEach(items, id: \.self) { item in
                     Capsule()
                         .fill(discovered.contains(item) ? Self.accent : Self.ink.opacity(0.12))
-                        .frame(height: 5)
+                        .frame(height: 4)
                 }
             }
             .accessibilityHidden(true)
             GeometryReader { proxy in
-                let width = (proxy.size.width - 21) / 4
+                let width = (proxy.size.width - 24) / 4
                 VStack(spacing: 8) {
                     stageRow(items.prefix(firstRow), discovered: discovered, width: width, height: cardHeight)
                     stageRow(items.dropFirst(firstRow), discovered: discovered, width: width, height: cardHeight)
@@ -212,11 +206,11 @@ struct CatalogScreen: View {
                 .font(.system(size: 12, weight: .medium))
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .clayCard(radius: 23, inset: 10)
+        .clayCard(radius: 25, inset: 12)
     }
 
     private func stageRow(_ items: ArraySlice<Item>, discovered: Set<Item>, width: CGFloat, height: CGFloat) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             ForEach(items, id: \.self) { item in
                 if discovered.contains(item) {
                     Button {
@@ -242,23 +236,35 @@ struct CatalogScreen: View {
 
     private func stageCard(_ item: Item, known: Bool, height: CGFloat) -> some View {
         VStack(spacing: 3) {
-            Text("Lv. \(item.level)").font(.system(size: 12, weight: .bold, design: .rounded))
+            Text("Lv. \(item.level)").font(.system(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Self.muted)
             Group {
                 if known {
                     ItemArt(name: item.assetName)
                 } else {
-                    Image(systemName: "lock.fill").font(.system(size: 17, weight: .semibold))
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: (height - 44) * 0.34, weight: .semibold))
+                        .foregroundStyle(Self.muted)
                 }
             }
-            .frame(width: height > 100 ? 52 : 42, height: height > 100 ? 52 : 40)
+            .frame(height: height - 44)
             .accessibilityHidden(true)
-            Text(known ? item.name : "미발견").font(.jua(13))
+            Text(known ? item.name : "미발견").font(.jua(14))
+                .foregroundStyle(known ? Self.ink : Self.muted)
                 .lineLimit(1).minimumScaleFactor(0.65)
         }
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
         .frame(height: height)
-        .background { ClaySurface(radius: 15, tone: known ? .cushion : .locked, elevation: .low) }
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 13)
+            let colors = known
+                ? [Color(red: 1, green: 0.98, blue: 0.95), Color(red: 0.97, green: 0.91, blue: 0.86)]
+                : [Color(red: 0.95, green: 0.92, blue: 0.92), Color(red: 0.93, green: 0.89, blue: 0.89)]
+            shape.fill(.linearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+                .overlay { shape.strokeBorder(.white.opacity(0.75)) }
+        }
         .contentShape(Rectangle())
     }
 
@@ -266,15 +272,12 @@ struct CatalogScreen: View {
         VStack(spacing: 14) {
             VStack(spacing: 14) {
                 Text("\(sectionName(item.chain)) 계열 · Lv. \(item.level)")
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.jua(16))
+                    .foregroundStyle(Self.muted)
                 ItemArt(name: item.assetName)
-                    .frame(width: 142 + 38 * expansion, height: 142 + 82 * expansion)
-                    .background {
-                        Circle().fill(Self.accent.opacity(0.28)).blur(radius: 16)
-                            .frame(width: 119, height: 119)
-                    }
+                    .frame(width: 147 + 55 * expansion, height: 147 + 55 * expansion)
                     .accessibilityHidden(true)
-                Text(item.name).font(.jua(27)).accessibilityAddTraits(.isHeader)
+                Text(item.name).font(.jua(32)).accessibilityAddTraits(.isHeader)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
@@ -282,9 +285,7 @@ struct CatalogScreen: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text("획득처").font(.jua(18)).accessibilityAddTraits(.isHeader)
                 Text(source(item)).font(.system(size: 14, weight: .medium))
-            }
-            .clayCard()
-            VStack(alignment: .leading, spacing: 8) {
+                Divider().padding(.vertical, 5)
                 Text("다음 단계").font(.jua(18)).accessibilityAddTraits(.isHeader)
                 if let next = item.merged {
                     let known = store.game.discovered.contains(next)
