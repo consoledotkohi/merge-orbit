@@ -100,14 +100,15 @@ struct ClaySurface: View {
     }
 }
 
-struct ClayPressStyle: ButtonStyle {
+struct ClayPressStyle: PointerButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduced
     var depth: CGFloat = 2
     var shade = 0.06
+    var pointerPressed = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.modifier(ClayPressFeedback(
-            pressed: configuration.isPressed, depth: reduced ? 0 : depth, shade: shade
+            pressed: configuration.isPressed || pointerPressed, depth: reduced ? 0 : depth, shade: shade
         ))
     }
 }
@@ -130,22 +131,31 @@ struct CloseButton: View {
     var label = "닫기"
     var size: Size = .standard
     var tone: ClaySurface.Tone = .selected
+    var boundsPointerInput = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            ClayCloseGlyph(font: .system(size: size == .standard ? 18 : 16, weight: .black))
-                .frame(width: size == .standard ? 44 : 31, height: size == .standard ? 44 : 31)
-                .background {
-                    if size != .glyph {
-                        ClaySurface(radius: size == .standard ? 22 : 16, tone: tone)
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+        Group {
+            if boundsPointerInput {
+                BoundedButton(actionID: label, style: ClayPressStyle(), action: action) { face }
+            } else {
+                Button(action: action) { face }
+                    .buttonStyle(ClayPressStyle())
+            }
         }
-        .buttonStyle(ClayPressStyle())
         .accessibilityLabel(label)
+    }
+
+    private var face: some View {
+        ClayCloseGlyph(font: .system(size: size == .standard ? 18 : 16, weight: .black))
+            .frame(width: size == .standard ? 44 : 31, height: size == .standard ? 44 : 31)
+            .background {
+                if size != .glyph {
+                    ClaySurface(radius: size == .standard ? 22 : 16, tone: tone)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -165,7 +175,7 @@ extension View {
     }
 }
 
-struct ClayActionStyle: ButtonStyle {
+struct ClayActionStyle: PointerButtonStyle {
     enum Tone { case action, currencyPrice, cashPrice, green, gold, sky, grey }
 
     var tone: Tone = .green
@@ -217,11 +227,18 @@ struct ClayActionStyle: ButtonStyle {
     }
 }
 
+protocol PointerButtonStyle: ButtonStyle {
+    var pointerPressed: Bool { get set }
+}
+
+typealias BoundedClayAction<Label: View> = BoundedButton<ClayActionStyle, Label>
+
 /// Keeps the native Button for focus and activation while UIKit tracks pointer
 /// contacts against the unshifted layout bounds.
-struct BoundedClayAction<Label: View>: View {
+struct BoundedButton<Style: PointerButtonStyle, Label: View>: View {
     let actionID: AnyHashable
-    let style: ClayActionStyle
+    let style: Style
+    var isCurrent: () -> Bool = { true }
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
@@ -231,11 +248,11 @@ struct BoundedClayAction<Label: View>: View {
     var body: some View {
         var style = style
         style.pointerPressed = enabled && pressed
-        return Button(action: action, label: label)
+        return Button(action: activate, label: label)
             .buttonStyle(style)
             .allowsHitTesting(false)
             .overlay {
-                BoundedActionTouchSurface(actionID: actionID, enabled: enabled, action: action) {
+                BoundedActionTouchSurface(actionID: actionID, enabled: enabled, isCurrent: isCurrent, action: activate) {
                     pressed = $0
                 }
                 .accessibilityHidden(true)
@@ -243,11 +260,17 @@ struct BoundedClayAction<Label: View>: View {
             .onChange(of: actionID) { pressed = false }
             .onChange(of: enabled) { pressed = false }
     }
+
+    private func activate() {
+        guard enabled, isCurrent() else { return }
+        action()
+    }
 }
 
 private struct BoundedActionTouchSurface: UIViewRepresentable {
     let actionID: AnyHashable
     let enabled: Bool
+    let isCurrent: () -> Bool
     let action: () -> Void
     let onPressChange: (Bool) -> Void
 
@@ -268,6 +291,7 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         let press = context.coordinator
         if press.actionID != actionID || !enabled { press.trackingTouch = nil }
         press.actionID = actionID
+        press.isCurrent = isCurrent
         press.action = action
         press.onPressChange = onPressChange
         view.isUserInteractionEnabled = enabled
@@ -277,6 +301,7 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         NotificationCenter.default.removeObserver(coordinator)
         coordinator.onPressChange = nil
         coordinator.action = nil
+        coordinator.isCurrent = nil
         coordinator.invalidatePress()
         view.removeGestureRecognizer(coordinator)
     }
@@ -286,6 +311,7 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
     final class PointerPress: UIGestureRecognizer {
         var actionID: AnyHashable?
         var action: (() -> Void)?
+        var isCurrent: (() -> Bool)?
         var onPressChange: ((Bool) -> Void)?
         weak var trackingTouch: UITouch?
 
@@ -352,7 +378,7 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         }
 
         private func contains(_ touch: UITouch) -> Bool {
-            guard UIApplication.shared.applicationState == .active,
+            guard isCurrent?() == true, UIApplication.shared.applicationState == .active,
                   let view, view.isUserInteractionEnabled, let window = view.window,
                   window.windowScene.map({ $0.activationState == .foregroundActive }) ?? true else { return false }
             return view.bounds.contains(touch.location(in: view))

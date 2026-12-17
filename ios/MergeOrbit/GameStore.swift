@@ -60,9 +60,11 @@ final class GameStore {
     private(set) var game: MergeGame
     private(set) var now: Date
     private var armedEnergyPieceID: Int?
+    private(set) var selectionRevision = 0
     var selected: BoardPosition? {
         didSet {
             if selected != oldValue {
+                selectionRevision += 1
                 selectedMergePieceID = nil
                 armedEnergyPieceID = nil
             }

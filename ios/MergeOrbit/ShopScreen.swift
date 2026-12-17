@@ -555,14 +555,7 @@ private struct ShopStatusLabel: View {
 }
 
 private struct ShopStorageCard: View {
-    private struct Quote {
-        let capacity: Int
-        let price: StoragePrice
-    }
-
     let store: GameStore
-    @State private var pending: Quote?
-    @State private var confirmsExpansion = false
     @State private var showsInfo = false
 
     var body: some View {
@@ -573,7 +566,7 @@ private struct ShopStorageCard: View {
                 storageArt.frame(width: 78, height: 78)
             }
         } action: {
-            priceButton(capacity: capacity)
+            ShopStoragePriceButton(store: store) {}
         }
         .sheet(isPresented: $showsInfo) {
             ShopDetail(title: "창고 칸 확장") {
@@ -586,50 +579,42 @@ private struct ShopStorageCard: View {
                 } else {
                     Text("최대 용량 \(capacity)칸")
                 }
-                priceButton(capacity: capacity)
-                    .alert("창고 확장", isPresented: $confirmsExpansion, presenting: pending,
-                           actions: confirm, message: quoteMessage)
+                ShopStoragePriceButton(store: store) { showsInfo = false }
             }
         }
-        .alert("창고 확장", isPresented: Binding(
-            get: { confirmsExpansion && !showsInfo },
-            set: { if !$0 { confirmsExpansion = false } }
-        ), presenting: pending, actions: confirm, message: quoteMessage)
     }
 
     private var storageArt: some View {
         Image(decorative: "toy-planet-storage").resizable().scaledToFit()
     }
+}
 
-    @ViewBuilder
-    private func priceButton(capacity: Int) -> some View {
+private struct ShopStoragePriceButton: View {
+    let store: GameStore
+    let onPurchase: () -> Void
+    @State private var expansion = StorageExpansionConfirmation()
+
+    var body: some View {
         if let price = store.game.storageExpansionPrice {
+            let capacity = store.game.storageCapacity
             let canExpand = store.game.canExpandStorage
-            Button {
-                pending = Quote(capacity: capacity, price: price)
-                confirmsExpansion = true
+            BoundedClayAction(actionID: capacity, style: ClayActionStyle(tone: .currencyPrice), isCurrent: {
+                store.game.storageCapacity == capacity && store.game.storageExpansionPrice == price && store.game.canExpandStorage
+            }) {
+                expansion.present(capacity: capacity, price: price)
             } label: {
                 ShopPriceLabel(price: price)
             }
-            .buttonStyle(ClayActionStyle(tone: .currencyPrice))
             .disabled(!canExpand)
             .accessibilityLabel("한 칸 확장, \(price.shopLabel)\(canExpand ? "" : ", 잔액 부족")")
+            .modifier(StorageExpansionAlert(store: store, confirmation: expansion, purchaseTitle: "확장",
+                message: { quote in
+                    Text("\(quote.price.shopLabel)으로 창고를 \(quote.capacity + 1)칸으로 확장할까요?")
+                },
+                onPurchase: { _ in onPurchase() }))
         } else {
             ShopStatusLabel(title: "최대 용량", symbol: .check, fill: .mint)
         }
-    }
-
-    @ViewBuilder
-    private func confirm(_ quote: Quote) -> some View {
-        Button("취소", role: .cancel) { pending = nil }
-        Button("확장") {
-            pending = nil
-            if store.expandStorage(quotedCapacity: quote.capacity) { showsInfo = false }
-        }
-    }
-
-    private func quoteMessage(_ quote: Quote) -> Text {
-        Text("\(quote.price.shopLabel)으로 창고를 \(quote.capacity + 1)칸으로 확장할까요?")
     }
 }
 

@@ -7,13 +7,21 @@ struct StoragePopup: View {
 
     @AccessibilityFocusState private var titleFocused: Bool
     @ScaledMetric(relativeTo: .caption2) private var priceSize: CGFloat = 12
-    @State private var quote: ExpansionQuote?
-    @State private var confirmsExpansion = false
+    @State private var expansion = StorageExpansionConfirmation()
     @State private var showsBoardFull = false
 
-    private struct ExpansionQuote {
-        let capacity: Int
-        let cost: Int
+    private struct DepositTarget: Hashable {
+        let selectionRevision: Int
+        let storageRevision: Int
+        let pieceID: Int
+        let position: BoardPosition
+        let item: Item
+    }
+
+    private struct RetrievalTarget: Hashable {
+        let storageRevision: Int
+        let index: Int
+        let item: Item
     }
 
     private static let columnCount = 5
@@ -44,17 +52,13 @@ struct StoragePopup: View {
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
         .onAppear { titleFocused = true }
-        .alert("창고 확장", isPresented: $confirmsExpansion, presenting: quote) { quote in
-            Button("취소", role: .cancel) { self.quote = nil }
-            Button("구매") {
-                self.quote = nil
-                if store.expandStorage(quotedCapacity: quote.capacity) {
-                    AccessibilityNotification.Announcement("창고가 \(quote.capacity + 1)칸으로 확장됐어요").post()
-                }
-            }
-        } message: { quote in
-            Text("금화 \(quote.cost.formatted())으로 창고를 \(quote.capacity + 1)칸으로 확장할까요?")
-        }
+        .modifier(StorageExpansionAlert(store: store, confirmation: expansion, purchaseTitle: "구매",
+            message: { quote in
+                Text("금화 \(quote.price.amount.formatted())으로 창고를 \(quote.capacity + 1)칸으로 확장할까요?")
+            },
+            onPurchase: { quote in
+                AccessibilityNotification.Announcement("창고가 \(quote.capacity + 1)칸으로 확장됐어요").post()
+            }))
         .alert("보드가 꽉 찼어요", isPresented: $showsBoardFull) {
             Button("확인", role: .cancel) {}
         } message: {
@@ -78,7 +82,6 @@ struct StoragePopup: View {
 
             depositButton
         }
-        .buttonStyle(ClayPressStyle(depth: 0, shade: 0.08))
         .foregroundStyle(ToyPlanetSurface.ink)
         .padding(Self.panelInset)
         .frame(width: width)
@@ -86,24 +89,26 @@ struct StoragePopup: View {
         .padding(.vertical, 8)
     }
 
+    private var depositTarget: DepositTarget? {
+        guard !isStorageFull, let position = store.selected, let id = store.pieceID(at: position),
+              case .item(let item) = game.board[position] else { return nil }
+        return DepositTarget(selectionRevision: store.selectionRevision, storageRevision: store.storageBumpToken,
+                             pieceID: id, position: position, item: item)
+    }
+
     private var depositButton: some View {
-        let selected = store.selected
-        let position = selected.flatMap { position -> BoardPosition? in
-            guard case .item = game.board[position] else { return nil }
-            return position
-        }
-        let canDeposit = position != nil && !isStorageFull
-        return Button {
-            if let position {
-                store.store(from: position)
+        let target = depositTarget
+        return BoundedClayAction(actionID: target, style: ClayActionStyle(tone: .action, height: 44),
+                                 isCurrent: { target != nil && depositTarget == target }) {
+            if let target {
+                store.store(from: target.position)
             }
         } label: {
             Text("보관")
                 .font(.jua(.subheadline))
         }
-        .buttonStyle(ClayActionStyle(tone: .action, height: 44))
-        .disabled(!canDeposit)
-        .accessibilityValue(depositStatus(hasSelection: selected != nil, canDeposit: canDeposit))
+        .disabled(target == nil)
+        .accessibilityValue(depositStatus(hasSelection: store.selected != nil, canDeposit: target != nil))
         .accessibilityIdentifier("storage.deposit")
     }
 
@@ -137,7 +142,11 @@ struct StoragePopup: View {
     private func cell(at index: Int, side: CGFloat) -> some View {
         if game.storage.indices.contains(index) {
             let item = game.storage[index]
-            Button {
+            let target = RetrievalTarget(storageRevision: store.storageBumpToken, index: index, item: item)
+            BoundedButton(actionID: target, style: ClayPressStyle(depth: 0, shade: 0.08), isCurrent: {
+                store.storageBumpToken == target.storageRevision &&
+                game.storage.indices.contains(target.index) && game.storage[target.index] == target.item
+            }) {
                 if game.board.emptyCount == 0 {
                     showsBoardFull = true
                 } else {
@@ -154,12 +163,14 @@ struct StoragePopup: View {
             .accessibilityIdentifier("storage.item.\(index)")
         } else if index < game.storageCapacity {
             inactiveCell(at: index, side: side, locked: false)
-        } else if index == game.storageCapacity, let cost = game.storageExpansionCost {
+        } else if index == game.storageCapacity, let price = game.storageExpansionPrice {
+            let cost = price.amount
             let canExpand = game.canExpandStorage
             let shortage = canExpand ? "" : ", 금화 \((cost - game.station.credits).formatted()) 부족"
-            Button {
-                quote = ExpansionQuote(capacity: index, cost: cost)
-                confirmsExpansion = true
+            BoundedButton(actionID: index, style: ClayPressStyle(depth: 0, shade: 0.08), isCurrent: {
+                game.storageCapacity == index && game.storageExpansionPrice == price && game.canExpandStorage
+            }) {
+                expansion.present(capacity: index, price: price)
             } label: {
                 VStack(spacing: 2) {
                     HStack(spacing: 3) {
@@ -226,7 +237,81 @@ struct StoragePopup: View {
     }
 
     private var closeButton: some View {
-        CloseButton(label: "창고 닫기", size: .glyph, action: close)
+        CloseButton(label: "창고 닫기", size: .glyph, boundsPointerInput: true, action: close)
             .accessibilityIdentifier("storage.close")
+    }
+}
+
+@MainActor
+@Observable
+final class StorageExpansionConfirmation {
+    struct Quote {
+        let id = UUID()
+        let capacity: Int
+        let price: StoragePrice
+    }
+
+    private(set) var pending: Quote?
+    var isPresented = false
+    private weak var scene: UIWindowScene?
+
+    func present(capacity: Int, price: StoragePrice) {
+        guard !isPresented, UIApplication.shared.applicationState == .active,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: {
+                  $0.activationState == .foregroundActive && $0.windows.contains(where: \.isKeyWindow)
+              }) else { return }
+        self.scene = scene
+        pending = Quote(capacity: capacity, price: price)
+        isPresented = true
+    }
+
+    func invalidate(in deactivatingScene: UIScene) {
+        if scene === deactivatingScene { invalidate() }
+    }
+
+    func invalidate() {
+        pending = nil
+        isPresented = false
+        scene = nil
+    }
+
+    func cancel(_ quote: Quote) {
+        if pending?.id == quote.id { invalidate() }
+    }
+
+    func purchase(_ quote: Quote, in store: GameStore) -> Bool {
+        guard pending?.id == quote.id else { return false }
+        defer { invalidate() }
+        guard UIApplication.shared.applicationState == .active, scene?.activationState == .foregroundActive,
+              store.game.storageCapacity == quote.capacity, store.game.storageExpansionPrice == quote.price,
+              quote.price.currency == .credits, store.game.station.credits >= quote.price.amount else { return false }
+        return store.expandStorage(quotedCapacity: quote.capacity)
+    }
+}
+
+struct StorageExpansionAlert: ViewModifier {
+    let store: GameStore
+    @Bindable var confirmation: StorageExpansionConfirmation
+    let purchaseTitle: String
+    let message: (StorageExpansionConfirmation.Quote) -> Text
+    let onPurchase: (StorageExpansionConfirmation.Quote) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .alert("창고 확장", isPresented: $confirmation.isPresented, presenting: confirmation.pending) { quote in
+                Button("취소", role: .cancel) { confirmation.cancel(quote) }
+                Button(purchaseTitle) {
+                    if confirmation.purchase(quote, in: store) { onPurchase(quote) }
+                }
+            } message: { quote in
+                message(quote)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                confirmation.invalidate()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
+                if let scene = notification.object as? UIScene { confirmation.invalidate(in: scene) }
+            }
+            .onDisappear { confirmation.invalidate() }
     }
 }
