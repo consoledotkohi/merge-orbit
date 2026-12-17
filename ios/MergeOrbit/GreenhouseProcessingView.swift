@@ -15,11 +15,9 @@ struct ProcessedItemArt: View {
     var body: some View {
         switch item {
         case .tomatoBerryJuice:
-            Image(systemName: "waterbottle.fill")
+            Image(decorative: "tomato-berry-juice")
                 .resizable()
                 .scaledToFit()
-                .foregroundStyle(ToyPlanetSurface.ink, ToyPlanetPanels.lavender)
-                .scaleEffect(0.82)
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
         }
