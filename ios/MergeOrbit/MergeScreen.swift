@@ -104,13 +104,6 @@ struct MergeScreen: View {
                 onDragMove: { dragLocation = $0 }
             )
             .frame(width: layout.width, height: layout.boardHeight)
-            .overlay(alignment: .top) {
-                if !store.game.station.orders.isEmpty {
-                    OrderBatchGauge(progress: store.game.station.orderBatch)
-                        .frame(height: BoardGrid.rim)
-                        .allowsHitTesting(false)
-                }
-            }
             .padding(.top, layout.rowGap)
             .task(id: batchBonus?.number) {
                 guard batchBonus != nil else { return }
@@ -354,43 +347,6 @@ private struct StationLayout {
         let height = Self.minimumTouch + portrait + ticket + boardHeight + footer + 2 * gap + Self.boardFooterGap
         origin = CGPoint(x: pixels(max(0, (size.width - width) / 2)),
                          y: pixels(max(0, size.height - height - bottomInset)))
-    }
-}
-
-private struct OrderBatchGauge: View {
-    let progress: OrderBatchProgress
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(0..<progress.total, id: \.self) { index in
-                bead(at: index)
-                    .frame(width: 6, height: 7)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("주문 묶음 진행")
-        .accessibilityValue("\(progress.total)건 중 \(progress.completed)건 완료")
-        .accessibilityIdentifier("order-batch-progress")
-    }
-
-    @ViewBuilder
-    private func bead(at index: Int) -> some View {
-        let gold = Color(red: 1, green: 0.79, blue: 0.30)
-        if index < progress.completed {
-            Circle().fill(gold)
-                .frame(width: 5, height: 5)
-                .overlay {
-                    Image(decorative: "clay-check").resizable().scaledToFit()
-                }
-        } else if index < progress.completed + 3 {
-            Circle().fill(ToyPlanetSurface.cream)
-                .overlay(Circle().strokeBorder(ToyPlanetSurface.ink, lineWidth: 1))
-                .frame(width: 6, height: 6)
-        } else {
-            Circle().fill(Color(red: 0.86, green: 0.79, blue: 1))
-                .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
-                .frame(width: 5, height: 5)
-        }
     }
 }
 
