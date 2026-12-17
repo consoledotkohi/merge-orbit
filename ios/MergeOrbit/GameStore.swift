@@ -108,6 +108,11 @@ final class GameStore {
     private var nextID = 0
     private var toastTask: Task<Void, Never>?
     private var bannerTask: Task<Void, Never>?
+    enum PlayLocation: String, Codable {
+        case board, village
+    }
+
+    private(set) var playLocation: PlayLocation = .board
     private let saveURL: URL
     private let isSaveBlocked: Bool
     private var needsSaveWarning = false
@@ -134,6 +139,7 @@ final class GameStore {
             game = saved.game
             pendingStoryScene = saved.pendingStoryScene
             cutscene = pendingStoryScene?.cutscene
+            if pendingStoryScene != .intro { playLocation = saved.playLocation }
             game.resume(now: now)
             // 금화 이행 표식과 환산 잔액을 같은 스냅샷에 기록한다.
             writeSave()
@@ -903,11 +909,17 @@ final class GameStore {
         writeSave()
     }
 
+    func setPlayLocation(_ location: PlayLocation) {
+        guard playLocation != location else { return }
+        playLocation = location
+        writeSave()
+    }
+
     private func writeSave() {
         guard !isSaveBlocked else { return }
         do {
             try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene)
+            let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene, playLocation: playLocation)
             try JSONEncoder().encode(stored).write(to: saveURL, options: .atomic)
         } catch {
             print("저장 실패: \(error)")
@@ -965,16 +977,22 @@ private struct StoredGame: Codable {
     let game: MergeGame
     let pendingStoryScene: PendingStoryScene?
 
-    private enum CodingKeys: String, CodingKey { case pendingChapterOneScene, pendingChapterCutscene }
+    let playLocation: GameStore.PlayLocation
 
-    init(game: MergeGame, pendingStoryScene: PendingStoryScene?) {
+    private enum CodingKeys: String, CodingKey {
+        case pendingChapterOneScene, pendingChapterCutscene, playLocation
+    }
+
+    init(game: MergeGame, pendingStoryScene: PendingStoryScene?, playLocation: GameStore.PlayLocation) {
         self.game = game
         self.pendingStoryScene = pendingStoryScene
+        self.playLocation = playLocation
     }
 
     init(from decoder: Decoder) throws {
         game = try MergeGame(from: decoder)
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        playLocation = (try? values.decode(GameStore.PlayLocation.self, forKey: .playLocation)) ?? .board
         // 1장 저장 키와 값은 그대로 읽는다.
         switch try values.decodeIfPresent(String.self, forKey: .pendingChapterOneScene) {
         case "intro": pendingStoryScene = .intro
@@ -991,6 +1009,7 @@ private struct StoredGame: Codable {
     func encode(to encoder: Encoder) throws {
         try game.encode(to: encoder)
         var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(playLocation, forKey: .playLocation)
         switch pendingStoryScene {
         case .intro:
             try values.encode("intro", forKey: .pendingChapterOneScene)

@@ -5,7 +5,7 @@ import MergeOrbitCore
 struct MergeScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.displayScale) private var displayScale
-    @State private var store = GameStore()
+    @State private var store: GameStore
     @State private var boardFrame = CGRect.zero
     @State private var receipt: Receipt?
     @State private var creditsCenter: CGPoint?
@@ -13,6 +13,12 @@ struct MergeScreen: View {
     @State private var page: StationPage?
     @State private var storageFrame: CGRect = .zero
     @State private var dragLocation: CGPoint?
+
+    init() {
+        let store = GameStore()
+        _store = State(initialValue: store)
+        _page = State(initialValue: store.playLocation == .village ? .village : nil)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -60,7 +66,7 @@ struct MergeScreen: View {
             Spacer(minLength: 0)
             ToyPlanetButton(kind: .village, compact: layout.compact, iconOnly: true,
                             badge: available > 0 ? String(available) : nil, faceInset: faceInset) {
-                page = .village
+                openVillage()
             }
             .frame(width: side, height: side)
         }
@@ -241,7 +247,7 @@ struct MergeScreen: View {
             if page == nil, let notice = store.affinityNotice {
                 AffinityOverlay(notice: notice, goToVillage: {
                     store.dismissAffinityNotice()
-                    page = .village
+                    openVillage()
                 }, close: { store.dismissAffinityNotice() })
                 .transition(.opacity)
             }
@@ -288,9 +294,17 @@ struct MergeScreen: View {
         AccessibilityNotification.Announcement(announcement).post()
     }
 
+    private func openVillage() {
+        store.setPlayLocation(.village)
+        page = .village
+    }
+
     /** 상점처럼 화면 전체를 덮는 곳과, 아래에서 올라오는 시트를 나눈다 */
     private var coverPage: Binding<StationPage?> {
-        Binding(get: { page?.isFullScreen == true ? page : nil }, set: { page = $0 })
+        Binding(get: { page?.isFullScreen == true ? page : nil }, set: { next in
+            if page == .village && next == nil { store.setPlayLocation(.board) }
+            page = next
+        })
     }
 
     private var sheetPage: Binding<StationPage?> {
