@@ -37,12 +37,6 @@ private struct OrderCounterLayout {
     var ticketWidth: CGFloat { max(minimumTicketWidth, (width - 2 * Self.spacing) / 3) }
 }
 
-private enum OrderCounterColor {
-    static let ink = Color(red: 0.28, green: 0.16, blue: 0.40)
-    static let cream = Color(red: 1, green: 0.97, blue: 0.90)
-    static let gold = Color(red: 1, green: 201.0 / 255, blue: 77.0 / 255)
-}
-
 struct OrderStrip: View {
     static var minimumTicketHeight: CGFloat { OrderCounterLayout.touch }
 
@@ -215,13 +209,13 @@ struct OrderStrip: View {
                             .accessibilityLabel("무료 교체까지 \(left)초")
                         if !store.game.board.isStuck {
                             Text("보유 금화 \(station.credits)")
-                            OrderPopupAction(title: "금화 \(paid)개로 바로 교체", includesPrice: true, fill: OrderCounterColor.gold) {
+                            OrderPopupAction(title: "금화 \(paid)개로 바로 교체", includesPrice: true, fill: ToyPlanetPanels.panelGold) {
                                 if store.replaceOrder(id: order.id, maxCost: paid) { replacement = nil }
                             }
                             .disabled(paid > station.credits)
                         }
                     } else {
-                        OrderPopupAction(title: "무료 교체", fill: OrderPopupStyle.mint) {
+                        OrderPopupAction(title: "무료 교체", fill: ToyPlanetPanels.panelMint) {
                             if store.replaceOrder(id: order.id, maxCost: 0) { replacement = nil }
                         }
                     }
@@ -402,9 +396,9 @@ struct OrderStrip: View {
                 if group.quantity > 1 {
                     Text("×\(group.quantity)")
                         .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .foregroundStyle(OrderCounterColor.cream)
+                        .foregroundStyle(ToyPlanetSurface.cream)
                         .padding(2)
-                        .background(OrderCounterColor.ink, in: RoundedRectangle(cornerRadius: 4))
+                        .background(ToyPlanetSurface.ink, in: RoundedRectangle(cornerRadius: 4))
                 }
             }
         .frame(width: row.columnWidth, height: OrderCounterLayout.touch)
@@ -468,7 +462,7 @@ struct OrderStrip: View {
                 .overlay(alignment: .topTrailing) { guestBadge(order) }
                 .overlay {
                     Circle()
-                        .strokeBorder(OrderPopupStyle.mint.opacity(ready ? 1 : 0.55), lineWidth: ready ? 4 : 1)
+                        .strokeBorder(ToyPlanetPanels.panelMint.opacity(ready ? 1 : 0.55), lineWidth: ready ? 4 : 1)
                         .allowsHitTesting(false)
                 }
                 .rotationEffect(.degrees(responding ? 7 : 0))
@@ -500,16 +494,16 @@ struct OrderStrip: View {
             } else if let badge {
                 Image(systemName: badge)
                     .font(.system(size: 8, weight: .black))
-                    .foregroundStyle(OrderCounterColor.ink)
+                    .foregroundStyle(ToyPlanetSurface.ink)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(order.isDaily ? OrderCounterColor.gold : OrderCounterColor.cream, in: Circle())
+                    .background(order.isDaily ? ToyPlanetPanels.panelGold : ToyPlanetSurface.cream, in: Circle())
             }
         }
         .frame(width: 16, height: 16)
         .overlay {
             if express {
                 Circle().trim(from: 0, to: fraction)
-                    .stroke(OrderCounterColor.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .stroke(ToyPlanetSurface.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
         }
@@ -552,7 +546,7 @@ struct OrderStrip: View {
                     path.addQuadCurve(to: CGPoint(x: x + 9, y: 5), control: CGPoint(x: x - 1, y: -2))
                     path.closeSubpath()
                 }
-                .fill(OrderCounterColor.cream)
+                .fill(ToyPlanetSurface.cream)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
@@ -575,12 +569,6 @@ enum OrderRecipe {
     }
 }
 
-private enum OrderPopupStyle {
-    static let ink = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
-    static let tile = Color(red: 241 / 255, green: 232 / 255, blue: 251 / 255)
-    static let mint = Color(red: 170 / 255, green: 231 / 255, blue: 202 / 255)
-}
-
 private struct OrderPopup<Content: View>: View {
     var scrollID: [Cell] = []
     var back: (() -> Void)?
@@ -593,9 +581,9 @@ private struct OrderPopup<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ClayPopupHeader(spacing: 8, close: CloseButton(size: .compact, action: close)) {
+            ClayPopupHeader(spacing: 8, pushesClose: false, close: CloseButton(size: .compact, action: close)) {
                 if let back {
-                    control("뒤로", symbol: "chevron.backward", fill: OrderPopupStyle.tile, action: back)
+                    control("뒤로", symbol: "chevron.backward", fill: ToyPlanetPanels.lavender, action: back)
                 } else {
                     Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
@@ -623,7 +611,7 @@ private struct OrderPopup<Content: View>: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .font(.body)
-        .foregroundStyle(OrderPopupStyle.ink)
+        .foregroundStyle(ToyPlanetPanels.panelInk)
         .background { ClayPopupSurface(radius: 28) }
         .frame(maxWidth: 330)
         .padding(.horizontal, 12)
@@ -767,7 +755,7 @@ struct OrderRecipePopup: View {
         VStack(spacing: 10) {
             inputs()
             Image(systemName: "arrow.down")
-                .foregroundStyle(OrderPopupStyle.ink)
+                .foregroundStyle(ToyPlanetPanels.panelInk)
                 .accessibilityHidden(true)
             productRow(.item(result), detail: "결과", symbol: nil)
         }
@@ -794,13 +782,8 @@ struct OrderRecipePopup: View {
                 let required = stage == item
                 Color.clear.aspectRatio(1, contentMode: .fit)
                     .overlay { art(stage.assetName) }
-                    .background(OrderPopupStyle.tile, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay {
-                        if required {
-                            RoundedRectangle(cornerRadius: 14)
-                                .strokeBorder(OrderCounterColor.gold, lineWidth: 3)
-                        }
-                    }
+                    .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
+                              borderWidth: required ? 3 : 0)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(itemTitle(stage))
                     .accessibilityAddTraits(required ? .isSelected : [])
@@ -819,7 +802,7 @@ struct OrderRecipePopup: View {
 
     private func productRow(_ cell: Cell, detail: String?, symbol: String?) -> some View {
         let title = if case .item(let item) = cell { itemTitle(item) } else { cell.orderName }
-        return RecipeMaterialCard(title: title, detail: detail, symbol: symbol, fill: OrderPopupStyle.tile) {
+        return RecipeMaterialCard(title: title, detail: detail, symbol: symbol) {
             OrderProductArt(cell: cell)
         }
     }

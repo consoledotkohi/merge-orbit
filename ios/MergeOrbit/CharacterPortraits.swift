@@ -212,7 +212,7 @@ struct BiboHint: View {
             Button(action: dismiss) {
                 HStack(spacing: 6) {
                     line
-                    Image(systemName: "xmark").font(.caption2.bold()).foregroundStyle(Palette.cardEdge)
+                    ClayCloseGlyph(tint: Palette.cardEdge)
                 }
                 .padding(.leading, 3).padding(.trailing, 12).padding(.vertical, 3)
                 .foregroundStyle(Palette.ink)

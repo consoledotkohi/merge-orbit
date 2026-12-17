@@ -4,10 +4,6 @@ import MergeOrbitCore
 private enum ProfileColor {
     static let lavender = Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)
     static let background = Color(red: 245 / 255, green: 232 / 255, blue: 252 / 255)
-    static let cream = Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255)
-    static let tile = Color(red: 241 / 255, green: 232 / 255, blue: 251 / 255)
-    static let ink = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
-    static let gold = Color(red: 255 / 255, green: 201 / 255, blue: 77 / 255)
     static let mint = Color(red: 132 / 255, green: 219 / 255, blue: 183 / 255)
     static let pink = Color(red: 225 / 255, green: 112 / 255, blue: 167 / 255)
 }
@@ -43,7 +39,7 @@ struct ProfileSheet: View {
                             Image(systemName: "pencil")
                                 .font(.system(size: 9, weight: .bold))
                                 .frame(width: 17, height: 17)
-                                .background(ProfileColor.cream, in: Circle())
+                                .background(ToyPlanetPanels.panelCream, in: Circle())
                                 .accessibilityHidden(true)
                         }
                         .contentShape(Rectangle())
@@ -97,7 +93,7 @@ struct ProfileSheet: View {
             .id(tab)
             .scrollIndicators(tab == .settings ? .automatic : .hidden)
         }
-        .foregroundStyle(ProfileColor.ink)
+        .foregroundStyle(ToyPlanetPanels.panelInk)
         .padding(.horizontal, 10)
         .padding(.top, 16)
         .presentationDetents([.large])
@@ -145,10 +141,8 @@ private struct ProfilePortraitPicker: View {
         let station = store.game.station
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 4)
         VStack(spacing: 10) {
-            HStack {
-                Text("프로필 사진").font(.jua(.title2)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                CloseButton(label: "초상 선택 닫기") { dismiss() }
+            ClayPopupHeader(close: CloseButton(label: "초상 선택 닫기") { dismiss() }) {
+                ClayTitle(title: "프로필 사진")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
@@ -167,7 +161,7 @@ private struct ProfilePortraitPicker: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 16)
-        .foregroundStyle(ProfileColor.ink)
+        .foregroundStyle(ToyPlanetPanels.panelInk)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationBackground(ProfileColor.background)
@@ -187,7 +181,7 @@ private struct ProfilePortraitPicker: View {
                         Image(systemName: selected ? "checkmark.circle.fill" : "lock.fill")
                             .font(.system(size: 12, weight: .bold))
                             .frame(width: 20, height: 20)
-                            .background(selected ? ProfileColor.mint : ProfileColor.cream, in: Circle())
+                            .background(selected ? ProfileColor.mint : ToyPlanetPanels.panelCream, in: Circle())
                     }
                 }
             Text(portrait.name)
@@ -206,9 +200,9 @@ private struct ProfilePortraitPicker: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 2)
         .frame(maxWidth: .infinity, minHeight: 101)
-        .background(selected ? ProfileColor.cream : ProfileColor.tile, in: shape)
-        .overlay(shape.strokeBorder(selected ? ProfileColor.gold : ProfileColor.lavender,
-                                    lineWidth: selected ? 2 : 1))
+        .clayTile(fill: selected ? ToyPlanetPanels.panelCream : ToyPlanetPanels.lavender,
+                  border: selected ? ToyPlanetPanels.panelGold : ProfileColor.lavender,
+                  borderWidth: selected ? 2 : 1)
         .contentShape(shape)
 
         if locked {
@@ -356,7 +350,7 @@ private struct GuestList: View {
                     .font(.caption.bold())
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(story.resident ? ProfileColor.mint : ProfileColor.tile,
+                    .background(story.resident ? ProfileColor.mint : ToyPlanetPanels.lavender,
                                 in: RoundedRectangle(cornerRadius: 12))
                 }
                 if typeSize.isAccessibilitySize {
@@ -388,14 +382,14 @@ private struct GuestList: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-        .background(story == nil ? ProfileColor.tile : ProfileColor.cream, in: RoundedRectangle(cornerRadius: 14))
+        .clayTile(fill: story == nil ? ToyPlanetPanels.lavender : ToyPlanetPanels.panelCream)
         .contentShape(Rectangle())
     }
 
     private var storyBadge: some View {
         Text("사연 보기").font(.jua(.subheadline))
             .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
-            .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 12))
+            .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
             .accessibilityHidden(true)
     }
 }
@@ -423,7 +417,7 @@ private struct GuestVisitors: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 14))
+        .clayTile(radius: 14, fill: ToyPlanetPanels.lavender)
     }
 }
 
@@ -438,9 +432,7 @@ private struct GuestStorySheet: View {
         let affinity = station.affinity
         let hearts = affinity.hearts(guest.species)
         ZStack {
-            Color.black.opacity(0.42).ignoresSafeArea()
-                .onTapGesture { close() }
-                .accessibilityHidden(true)
+            ModalBackdrop(dismiss: close)
             VStack(spacing: 8) {
                 CloseButton(action: close)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -451,7 +443,7 @@ private struct GuestStorySheet: View {
             }
             .padding(14)
             .frame(maxWidth: 340)
-            .background { ClaySurface(radius: 24) }
+            .background { ClayPopupSurface() }
             .padding(12)
             .accessibilityAction(.escape) { close() }
         }
@@ -477,7 +469,7 @@ private struct GuestStorySheet: View {
                 layout {
                     Image(systemName: open ? "heart.fill" : "lock.fill")
                         .font(.subheadline)
-                        .foregroundStyle(open ? ProfileColor.pink : ProfileColor.ink)
+                        .foregroundStyle(open ? ProfileColor.pink : ToyPlanetPanels.panelInk)
                         .fixedSize()
                         .accessibilityHidden(true)
                     Text(open ? keepingFinalPunctuationTogether(text) : text)
@@ -487,7 +479,7 @@ private struct GuestStorySheet: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(ProfileColor.tile, in: RoundedRectangle(cornerRadius: 12))
+                .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
                 .accessibilityElement(children: .combine)
             }
         }
@@ -522,7 +514,7 @@ struct Hearts: View {
             ForEach(0..<Affinity.maxHearts, id: \.self) { index in
                 let earned = index < stage
                 Image(systemName: earned ? "heart.fill" : "heart").font(.system(size: size, weight: .semibold))
-                    .foregroundStyle(earned ? Color(red: 186 / 255, green: 75 / 255, blue: 139 / 255) : ProfileColor.ink)
+                    .foregroundStyle(earned ? Color(red: 186 / 255, green: 75 / 255, blue: 139 / 255) : ToyPlanetPanels.panelInk)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -584,7 +576,7 @@ private struct SettingsPanel: View {
                 .accessibilityValue(readout)
             Text(readout)
                 .font(volume == 0 ? .caption.weight(.semibold) : .body.bold())
-                .foregroundStyle(volume == 0 ? captionInk : ProfileColor.ink)
+                .foregroundStyle(volume == 0 ? captionInk : ToyPlanetPanels.panelInk)
                 .accessibilityHidden(true)
         }
         .frame(width: 156, alignment: .leading)

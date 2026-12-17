@@ -372,11 +372,9 @@ private struct PenguinMarketSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
-                Text("펭귄 마켓")
-                    .font(.jua(.title2))
+                ClayTitle(title: "펭귄 마켓")
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .accessibilityAddTraits(.isHeader)
                 CloseButton(label: "펭귄 마켓 닫기", size: .compact) { dismiss() }
             }
             .padding(16)

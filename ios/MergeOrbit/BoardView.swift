@@ -372,7 +372,7 @@ private struct CellView: View {
     let isMergeTarget: Bool
     let hidesContent: Bool
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: cell == .scrap ? 6 : 8) }
-    private let gold = Color(red: 255 / 255, green: 201 / 255, blue: 77 / 255)
+    private let gold = ToyPlanetPanels.panelGold
 
     var body: some View {
         ZStack {

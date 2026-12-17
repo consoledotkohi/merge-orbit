@@ -39,6 +39,17 @@ enum Currency {
     }
 }
 
+struct EnergyIcon: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(decorative: "toy-planet-hud-bolt")
+            .resizable().scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 struct CurrencyIcon: View {
     let currency: Currency
     var size: CGFloat = 22
@@ -90,6 +101,7 @@ enum ToyPlanetPanels {
     static let panelInk = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
     static let panelCream = Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255)
     static let panelGold = Color(red: 1, green: 201 / 255, blue: 77 / 255)
+    static let panelMint = Color(red: 170 / 255, green: 231 / 255, blue: 202 / 255)
     static let pink = Color(red: 1, green: 0.66, blue: 0.81)
     static let mint = Color(red: 0.63, green: 0.90, blue: 0.76)
     static let yellow = Color(red: 1, green: 0.86, blue: 0.48)
@@ -211,8 +223,10 @@ struct OverlayActionLabel: View {
             switch symbol {
             case "checkmark":
                 ClayIcon(kind: .check, size: 24)
-            case "bolt.fill", "house.fill":
-                Image(symbol == "bolt.fill" ? "toy-planet-hud-bolt" : "toy-planet-village")
+            case "bolt.fill":
+                EnergyIcon(size: 24)
+            case "house.fill":
+                Image("toy-planet-village")
                     .resizable().scaledToFit().frame(width: 24, height: 24)
                     .accessibilityHidden(true)
             default:
@@ -296,21 +310,23 @@ struct ModalBackdrop: View {
 
 struct ClayPopupSurface: View {
     var radius: CGFloat = 24
+    var tone: ClaySurface.Tone = .cream
 
     var body: some View {
-        ClaySurface(radius: radius)
+        ClaySurface(radius: radius, tone: tone)
     }
 }
 
 struct ClayPopupHeader<Lead: View>: View {
     var spacing: CGFloat? = nil
+    var pushesClose = true
     let close: CloseButton
     @ViewBuilder let lead: () -> Lead
 
     var body: some View {
         HStack(spacing: spacing) {
             lead()
-            Spacer(minLength: 0)
+            if pushesClose { Spacer(minLength: 0) }
             close
         }
     }
@@ -332,37 +348,49 @@ struct RecipeMaterialCard<Art: View>: View {
     var axis: Axis = .horizontal
     var height: CGFloat? = nil
     var fill: Color = ToyPlanetPanels.lavender
+    var surfaceTone: ClaySurface.Tone?
+    var artSize: CGFloat = 44
+    var spacing: CGFloat? = nil
+    var inset: CGFloat = 6
+    var titleFont: Font?
+    var titleLineLimit: Int?
     @ViewBuilder let art: () -> Art
 
     var body: some View {
         let layout = axis == .horizontal
-            ? AnyLayout(HStackLayout(spacing: 8))
-            : AnyLayout(VStackLayout(spacing: 2))
+            ? AnyLayout(HStackLayout(spacing: spacing ?? 8))
+            : AnyLayout(VStackLayout(spacing: spacing ?? 2))
         layout {
-            art().frame(width: 44, height: 44).accessibilityHidden(true)
+            art().frame(width: artSize, height: artSize).accessibilityHidden(true)
             if title != nil || detail != nil {
                 VStack(alignment: axis == .horizontal ? .leading : .center, spacing: 2) {
                     if let detail { Text(detail) }
                     if let title {
                         Text(title)
-                            .font(axis == .vertical ? .jua(.caption) : .jua(.body))
-                            .lineLimit(axis == .vertical ? 1 : nil)
+                            .font(titleFont ?? (axis == .vertical ? .jua(.caption) : .jua(.body)))
+                            .lineLimit(titleLineLimit ?? (axis == .vertical ? 1 : nil))
                             .minimumScaleFactor(axis == .vertical ? 0.75 : 1)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            if axis == .horizontal { Spacer(minLength: 0) }
+            if axis == .horizontal && (height == nil || symbol != nil) { Spacer(minLength: 0) }
             if let symbol {
                 Image(systemName: symbol)
                     .font(.caption.bold())
                     .accessibilityHidden(true)
             }
         }
-        .padding(6)
+        .padding(inset)
         .frame(maxWidth: .infinity)
         .frame(height: height, alignment: axis == .vertical ? .top : .center)
-        .clayTile(fill: fill)
+        .background {
+            if let surfaceTone {
+                ClaySurface(radius: 14, tone: surfaceTone, elevation: .low)
+            } else {
+                Color.clear.clayTile(fill: fill)
+            }
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

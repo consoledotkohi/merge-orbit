@@ -110,21 +110,18 @@ struct LevelUpOverlay: View {
                     .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
                     .scaleEffect(shown || reduced ? 1 : 0.4)
                     .accessibilityHidden(true)
-                Text("레벨업!")
-                    .font(.jua(.title2))
+                ClayTitle(title: "레벨업!")
                     .accessibilityLabel("레벨 \(notice.level) 달성")
-                    .accessibilityAddTraits(.isHeader)
                 HStack(spacing: 8) {
-                    Image("toy-planet-hud-bolt").resizable().scaledToFit()
-                        .frame(width: 28, height: 28).accessibilityHidden(true)
+                    EnergyIcon(size: 28)
                     Text(notice.energyFilled ? "에너지 가득! 100" : "에너지 \(notice.energy) 유지")
                         .font(.subheadline.bold())
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity)
-                .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 12))
+                .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("보상").font(.jua(.headline)).accessibilityAddTraits(.isHeader)
+                    ClayTitle(title: "보상", font: .jua(.headline))
                     let layout = textSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(spacing: 8))
                         : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
@@ -157,7 +154,7 @@ struct LevelUpOverlay: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity)
-        .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 12))
+        .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
         .accessibilityElement(children: .combine)
     }
 }
@@ -356,7 +353,7 @@ struct CutscenePlayer: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 if line.image == "cutscene-ch7-02" {
-                    Text("새 항로가 보여요").font(.jua(25)).accessibilityAddTraits(.isHeader)
+                    ClayTitle(title: "새 항로가 보여요", font: .jua(25))
                 }
                 Text(line.speaker.title).font(.jua(labelSize))
                 dialogueText(line)
@@ -599,10 +596,8 @@ struct WarpMap: View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 CloseButton(label: "워프 지도 닫기") { dismiss() }
-                Text("워프 지도")
-                    .font(.jua(.title3))
+                ClayTitle(title: "워프 지도", font: .jua(.title3))
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)

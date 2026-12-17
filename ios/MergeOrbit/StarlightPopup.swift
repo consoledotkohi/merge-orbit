@@ -182,12 +182,12 @@ struct StarlightLensPopup: View {
                                     first = position
                                 }
                             } label: {
-                                HStack(spacing: 4) {
-                                    artwork(item.assetName, side: 43).accessibilityHidden(true)
-                                    Text(item.name).font(.jua(14)).lineLimit(2)
+                                RecipeMaterialCard(title: item.name, height: 48,
+                                                   surfaceTone: selected ? .mint : .cream,
+                                                   artSize: 43, spacing: 4, inset: 0,
+                                                   titleFont: .jua(14), titleLineLimit: 2) {
+                                    artwork(item.assetName, side: 43)
                                 }
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                                .background { ClaySurface(radius: 14, tone: selected ? .mint : .cream, elevation: .low) }
                             }
                             .buttonStyle(ClayPressStyle())
                             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -369,9 +369,7 @@ private struct StarlightPanel<Content: View>: View {
             let panelWidth = min(430, max(0, proxy.size.width - 28))
             let contentWidth = max(0, panelWidth - 26)
             VStack(spacing: 0) {
-                Text(title)
-                    .font(.jua(27))
-                    .accessibilityAddTraits(.isHeader)
+                ClayTitle(title: title, font: .jua(27))
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .padding(.horizontal, 44)
                     .overlay(alignment: .trailing) { CloseButton(label: closeLabel, action: close) }
@@ -389,7 +387,7 @@ private struct StarlightPanel<Content: View>: View {
             .frame(width: panelWidth)
             .foregroundStyle(ToyPlanetSurface.ink)
             .background {
-                ClaySurface(radius: 26)
+                ClayPopupSurface(radius: 26)
                 RoundedRectangle(cornerRadius: 26)
                     .fill(.radialGradient(colors: [Color(red: 1, green: 0.91, blue: 0.65).opacity(0.6), .clear],
                                           center: .topLeading, startRadius: 5, endRadius: 205))

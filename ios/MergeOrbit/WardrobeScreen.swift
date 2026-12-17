@@ -87,9 +87,7 @@ struct WardrobeScreen: View {
     }
 
     private var header: some View {
-        Text("옷장")
-            .font(.jua(31))
-            .accessibilityAddTraits(.isHeader)
+        ClayTitle(title: "옷장", font: .jua(31))
             .frame(maxWidth: .infinity)
             .frame(height: 52)
             .overlay(alignment: .trailing) {
@@ -218,9 +216,8 @@ struct WardrobeScreen: View {
             .frame(maxWidth: .infinity)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: 15)
-                        .fill(.white.opacity(0.54))
-                        .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(Self.accent, lineWidth: 1.5) }
+                    Color.clear.clayTile(radius: 15, fill: .white.opacity(0.54),
+                                         border: Self.accent, borderWidth: 1.5)
                 }
             }
             .overlay(alignment: .topTrailing) {
@@ -305,42 +302,32 @@ struct WardrobeScreen: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Button {
-                dismiss()
-            } label: {
-                Text("취소")
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background { ClaySurface(radius: 15, tone: .cream) }
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(ClayPressStyle())
+            Button("취소") { dismiss() }
+                .buttonStyle(footerStyle(.cream))
             if let item, !wardrobe.owns(item.id), item.price != nil {
                 Button {
                     shopItem = item
                 } label: {
                     Label("상점에서 보기", systemImage: "bag")
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background { ClaySurface(radius: 15, tone: .selected) }
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(ClayPressStyle())
+                .buttonStyle(footerStyle(.selected))
             } else {
-                Button {
+                Button("적용") {
                     guard let item, canApply else { return }
                     store.equipCosmetic(item.id)
                     dismiss()
-                } label: {
-                    Text("적용")
-                        .foregroundStyle(canApply ? Self.ink : Self.muted)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .background { ClaySurface(radius: 15, tone: canApply ? .mint : .gray, elevation: canApply ? .standard : .low) }
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(ClayPressStyle())
+                .buttonStyle(footerStyle(.mint))
                 .disabled(!canApply)
             }
         }
-        .font(.jua(17))
+    }
+
+    private func footerStyle(_ tone: ClaySurface.Tone) -> ClayActionStyle {
+        ClayActionStyle(tone: .action, radius: 15,
+                        insets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0),
+                        surfaceTone: tone, disabledTone: .gray, labelFont: .jua(17),
+                        labelColor: Self.ink, disabledLabelColor: Self.muted, disabledElevation: .low)
     }
 }
 

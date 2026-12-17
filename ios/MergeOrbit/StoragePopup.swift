@@ -40,7 +40,7 @@ struct StoragePopup: View {
             .padding(.top, top)
             .padding(.bottom, bottom)
         }
-        .background { Color.black.opacity(0.54).ignoresSafeArea() }
+        .background { ModalBackdrop() }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
         .onAppear { titleFocused = true }
@@ -82,7 +82,7 @@ struct StoragePopup: View {
         .foregroundStyle(ToyPlanetSurface.ink)
         .padding(Self.panelInset)
         .frame(width: width)
-        .background { ClaySurface(radius: 22) }
+        .background { ClayPopupSurface(radius: 22) }
         .padding(.vertical, 8)
     }
 
@@ -117,11 +117,9 @@ struct StoragePopup: View {
         HStack(spacing: 4) {
             Color.clear.frame(width: 44, height: 1)
                 .accessibilityHidden(true)
-            Text("화물 창고")
-                .font(.jua(.title2))
+            ClayTitle(title: "화물 창고")
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-                .accessibilityAddTraits(.isHeader)
                 .accessibilityValue(storageStatus)
                 .accessibilityFocused($titleFocused)
             closeButton
@@ -165,12 +163,9 @@ struct StoragePopup: View {
             } label: {
                 VStack(spacing: 2) {
                     HStack(spacing: 3) {
-                        Image(decorative: "clay-plus")
-                            .resizable().scaledToFit()
+                        ClayIcon(kind: .plus, size: 17)
                             .saturation(canExpand ? 1 : 0)
-                            .frame(width: 17, height: 17)
-                        Image(decorative: "toy-planet-hud-coin").resizable().scaledToFit()
-                            .frame(width: 19, height: 19)
+                        CurrencyIcon(currency: .credits, size: 19)
                     }
                     Text(cost.formatted())
                         .font(.system(size: min(max(priceSize, 13), side * 0.27), weight: .bold, design: .rounded))

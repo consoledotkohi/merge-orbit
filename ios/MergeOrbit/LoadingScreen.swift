@@ -62,6 +62,6 @@ struct LoadingScreen: View {
             }
         }
         .padding(12)
-        .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 16))
+        .clayTile(radius: 16, fill: ToyPlanetSurface.cream)
     }
 }

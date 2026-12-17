@@ -34,10 +34,8 @@ struct CatalogScreen: View {
         GeometryReader { geometry in
             let expansion = min(1, max(0, (geometry.size.height - 634) / 226))
             VStack(spacing: 11 + 5 * expansion) {
-                Text(detail == nil ? "도감" : "아이템 상세")
-                    .font(.jua(31))
+                ClayTitle(title: detail == nil ? "도감" : "아이템 상세", font: .jua(31))
                     .frame(maxWidth: .infinity, minHeight: 51)
-                    .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($detailFocused)
                     .overlay(alignment: .trailing) {
                         CloseButton(label: detail == nil ? "도감 닫기" : "아이템 상세 닫기") {
@@ -96,8 +94,7 @@ struct CatalogScreen: View {
     }
 
     private var bolt: some View {
-        Image(decorative: "toy-planet-hud-bolt")
-            .resizable().scaledToFit().frame(width: 22, height: 22)
+        EnergyIcon(size: 22)
     }
 
     private func summary(discovered: Int, rewards: CatalogRewards) -> some View {
@@ -121,14 +118,10 @@ struct CatalogScreen: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    .padding(.horizontal, 13)
-                    .frame(minHeight: 44)
-                    .background {
-                        ClaySurface(radius: 14, tone: rewards.canClaimAll ? .mint : .locked, elevation: .low)
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(ClayPressStyle())
+                .buttonStyle(ClayActionStyle(tone: .action, height: 44,
+                                             insets: EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 13),
+                                             elevation: .low, expands: false))
                 .disabled(!rewards.canClaimAll)
                 .accessibilityLabel("도감 보상 에너지 \(rewards.pendingTotal) 받기")
                 .accessibilityIdentifier("catalog-claim")
@@ -142,13 +135,13 @@ struct CatalogScreen: View {
         .padding(.leading, 14)
         .padding(.trailing, 4)
         .padding(.vertical, 4)
-        .background(.white.opacity(0.57), in: RoundedRectangle(cornerRadius: 19))
+        .clayTile(radius: 19, fill: .white.opacity(0.57))
     }
 
     private func categories(expansion: CGFloat) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
             ForEach(ItemChain.catalogChains, id: \.self) { option in
-                Button {
+                ClayTabButton(selected: chain == option, elevation: .low) {
                     chain = option
                 } label: {
                     VStack(spacing: 1) {
@@ -158,18 +151,12 @@ struct CatalogScreen: View {
                         Text(sectionName(option)).font(.jua(14))
                     }
                     .frame(maxWidth: .infinity, minHeight: 46 + 10 * expansion)
-                    .background {
-                        if chain == option { ClaySurface(radius: 16, tone: .selected, elevation: .low) }
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(ClayPressStyle(depth: 0))
-                .accessibilityAddTraits(chain == option ? .isSelected : [])
                 .accessibilityIdentifier("catalog-chain-\(option.rawValue)")
             }
         }
         .padding(5)
-        .background(.white.opacity(0.29), in: RoundedRectangle(cornerRadius: 19))
+        .clayTile(radius: 19, fill: .white.opacity(0.29))
     }
 
     private func section(_ discovered: Set<Item>, cardHeight: CGFloat) -> some View {

@@ -141,8 +141,7 @@ struct MergeScreen: View {
         .overlay {
             ZStack {
                 if store.isEnergyPanelOpen {
-                    Color.black.opacity(0.56).ignoresSafeArea()
-                        .accessibilityHidden(true)
+                    ModalBackdrop()
                     EnergyPanel(store: store)
                         .padding(.top, 42)
                         .padding(.bottom, layout.footerHeight)
@@ -668,18 +667,15 @@ private struct EnergyPanel: View {
     var body: some View {
         let energy = store.game.energy
         VStack(spacing: 8) {
-            HStack {
+            ClayPopupHeader(close: CloseButton(label: "에너지 패널 닫기", action: close)) {
                 Label {
                     Text("\(Text("에너지").font(.jua(.headline))) \(energy.current) / \(Energy.capacity)")
                 } icon: {
-                    Image(decorative: "toy-planet-hud-bolt").resizable().scaledToFit()
-                        .frame(width: 28, height: 28)
+                    EnergyIcon(size: 28)
                 }
                     .font(.headline.bold())
                     .accessibilityLabel("에너지 \(energy.current), 최대 \(Energy.capacity)")
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                CloseButton(label: "에너지 패널 닫기", action: close)
             }
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             ViewThatFits(in: .vertical) {
@@ -692,7 +688,7 @@ private struct EnergyPanel: View {
         .padding(.top, 6)
         .padding(.bottom, 14)
         .frame(maxWidth: 368)
-        .background { ClaySurface(radius: 26, tone: rewarded ? .gold : .cream) }
+        .background { ClayPopupSurface(radius: 26, tone: rewarded ? .gold : .cream) }
         .shadow(color: ToyPlanetSurface.ink.opacity(0.28), radius: 12, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -801,21 +797,16 @@ private struct EnergyPanel: View {
                     Text(title).font(.jua(.subheadline))
                     Spacer(minLength: 4)
                     HStack(spacing: 3) {
-                        Image(decorative: "toy-planet-hud-bolt").resizable().scaledToFit()
-                            .frame(width: 16, height: 16)
+                        EnergyIcon(size: 16)
                         Text("+\(status.amount)").bold().fixedSize()
                     }
                 }
                 Text(subtitle).font(.footnote).multilineTextAlignment(.leading)
             }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .foregroundStyle(ToyPlanetSurface.ink)
-            .background { ClaySurface(radius: 15, tone: enabled || waiting ? .mint : .locked) }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ClayPressStyle())
+        .buttonStyle(ClayActionStyle(tone: .action, height: 60, radius: 15,
+                                     insets: EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12),
+                                     alignment: .leading, labelFont: .subheadline))
         .disabled(!enabled && !waiting)
         .accessibilityLabel("\(title), 에너지 +\(status.amount), \(subtitle)")
     }
@@ -922,7 +913,7 @@ private struct StationHeader: View {
                     HStack(spacing: 6) {
                         BiboPortrait().frame(width: 36, height: 36).accessibilityHidden(true)
                         Text(hint).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
-                        Image(systemName: "xmark").font(.caption2.bold()).accessibilityHidden(true)
+                        ClayCloseGlyph()
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
@@ -968,8 +959,7 @@ struct StorageExpansion: View {
                 }
             } label: {
                 HStack {
-                    Image(decorative: credits ? "toy-planet-hud-coin" : "toy-planet-hud-darkmatter")
-                        .resizable().scaledToFit().frame(width: 24, height: 24)
+                    CurrencyIcon(currency: credits ? .credits : .darkMatter, size: 24)
                     Text("\(Text("한 칸 확장").font(.jua(.caption))) · \(credits ? "금화" : "다이아") \(price.amount)")
                     Text("보유 \(balance)").foregroundStyle(.secondary)
                 }

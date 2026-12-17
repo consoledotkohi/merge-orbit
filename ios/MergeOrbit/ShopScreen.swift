@@ -128,23 +128,19 @@ struct ShopScreen: View {
             : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             ForEach(Self.sections, id: \.self) { section in
-                Button {
+                ClayTabButton(selected: visibleSection == section, tone: section.tone, idleTone: .cream,
+                              radius: 14, pressDepth: 2) {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
                         proxy.scrollTo(section, anchor: .top)
                     }
                 } label: {
-                    let selected = visibleSection == section
                     Text(section.title)
                         .font(.jua(.subheadline))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .padding(.horizontal, 3)
                         .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
-                        .background { ClaySurface(radius: 14, tone: selected ? section.tone : .cream) }
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(ClayPressStyle())
-                .accessibilityAddTraits(visibleSection == section ? .isSelected : [])
                 .accessibilityValue(visibleSection == section ? "선택됨" : "")
                 .accessibilityIdentifier("shop.jump.\(section)")
             }
@@ -331,10 +327,8 @@ private struct ShopDetail<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack {
-                Text(title).font(.jua(.title3)).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                CloseButton(size: .compact) { dismiss() }
+            ClayPopupHeader(close: CloseButton(size: .compact) { dismiss() }) {
+                ClayTitle(title: title, font: .jua(.title3))
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) { content }
@@ -857,10 +851,8 @@ struct CosmeticTile: View {
                 if shopStyle {
                     ShopPriceLabel(price: price)
                 } else {
-                    HStack(spacing: 3) {
-                        CurrencyIcon(currency: price.currencyKind, size: 16)
-                        Text(price.amount.formatted())
-                    }
+                    CurrencyAmount(currency: price.currencyKind, amount: price.amount,
+                                   iconSize: 16, spacing: 3)
                 }
             }
             .cosmeticAction(shopStyle: shopStyle, tone: .currencyPrice, legacy: affordable ? .green : .grey)
@@ -943,10 +935,8 @@ private struct CosmeticPreview: View {
     var body: some View {
         let wardrobe = store.game.station.wardrobe
         VStack(spacing: 8) {
-            HStack {
-                Text(item.name).font(.jua(.title3)).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                CloseButton(size: .compact) { dismiss() }
+            ClayPopupHeader(close: CloseButton(size: .compact) { dismiss() }) {
+                ClayTitle(title: item.name, font: .jua(.title3))
             }
             HStack(spacing: 8) {
                 CurrencyAmount(currency: .credits, amount: store.game.station.credits, iconSize: 24)
