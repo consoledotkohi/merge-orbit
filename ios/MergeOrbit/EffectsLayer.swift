@@ -43,6 +43,14 @@ struct EffectsLayer: View {
         let big = tier >= ItemSpecial.bigMergeLevel
         let power = 0.8 + CGFloat(tier) * 0.12
 
+        let durationScale = big ? 1.0 : 1.5
+
+        // 시작 속도를 유지하고 끝으로 갈수록 늦춰 기존 범위 안에서 사라지게 한다.
+        func progress(_ elapsed: TimeInterval, over duration: TimeInterval) -> Double {
+            let linear = elapsed / (duration * durationScale)
+            return linear + (durationScale - 1) * linear * (1 - linear)
+        }
+
         // 빛줄기 (큰 합치기): 천천히 도는 부채꼴
         if big, t < 1.1 {
             var rays = context
@@ -63,8 +71,8 @@ struct EffectsLayer: View {
         }
 
         // 섬광: 순간 하얗게 부풀었다 사라짐
-        if t < 0.18 {
-            let p = t / 0.18
+        if t < 0.18 * durationScale {
+            let p = progress(t, over: 0.18)
             let r = side * (0.35 + 0.45 * p) * power
             var glow = context
             glow.opacity = 1 - p
@@ -76,8 +84,8 @@ struct EffectsLayer: View {
         // 충격파 고리 (두 겹)
         for (index, delay) in [0.0, 0.08].enumerated() {
             let local = t - delay
-            guard local > 0, local < 0.45 else { continue }
-            let p = local / 0.45
+            guard local > 0, local < 0.45 * durationScale else { continue }
+            let p = progress(local, over: 0.45)
             let eased = 1 - pow(1 - p, 3)
             let r = side * (0.3 + 1.1 * eased) * power
             var ring = context
@@ -91,20 +99,21 @@ struct EffectsLayer: View {
         for i in 0..<count {
             let r = Random(seed: seed &* 31 &+ i)
             let life = 0.55 + r.next() * 0.35 + (big ? 0.3 : 0)
-            guard t < life else { continue }
-            let p = t / life
+            guard t < life * durationScale else { continue }
+            let p = progress(t, over: life)
+            let motionTime = big ? t : p * life
             let angle = r.next() * 2 * .pi
             let speed = side * (1.4 + r.next() * 2.2) * power
             let drag = 5.0
-            let travel = speed * (1 - exp(-drag * t)) / drag
-            let gravity = side * 2.6 * t * t
+            let travel = speed * (1 - exp(-drag * motionTime)) / drag
+            let gravity = side * 2.6 * motionTime * motionTime
             let x = c.x + cos(angle) * travel
             let y = c.y + sin(angle) * travel + gravity
             let size = side * (0.06 + r.next() * 0.07) * (1 - p * 0.7)
             var spark = context
             spark.opacity = 1 - pow(p, 2)
             spark.translateBy(x: x, y: y)
-            spark.rotate(by: .radians(angle + t * 8))
+            spark.rotate(by: .radians(angle + motionTime * 8))
             let color: Color = i % 4 == 0 ? .white : (i % 4 == 1 && tier >= 5 ? Theme.credit : tint)
             spark.fill(star(size), with: .color(color))
         }
@@ -115,10 +124,11 @@ struct EffectsLayer: View {
                 let r = Random(seed: seed &* 97 &+ i)
                 let start = 0.12 + r.next() * 0.3
                 let local = t - start
-                guard local > 0, local < 0.35 else { continue }
+                guard local > 0, local < 0.35 * durationScale else { continue }
                 let distance = side * (0.5 + r.next() * 0.9) * power
                 let angle = r.next() * 2 * .pi
-                let twinkle = sin(.pi * local / 0.35)
+                let phase = big ? .pi * local / 0.35 : .pi * progress(local, over: 0.35)
+                let twinkle = sin(phase)
                 var dot = context
                 dot.opacity = twinkle
                 dot.translateBy(x: c.x + cos(angle) * distance, y: c.y + sin(angle) * distance)

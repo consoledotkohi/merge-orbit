@@ -39,7 +39,7 @@ struct BoardEffect: Identifiable {
 
     var duration: TimeInterval {
         switch kind {
-        case .merge(_, let tier): tier >= ItemSpecial.bigMergeLevel ? 1.4 : 0.9
+        case .merge(_, let tier): tier >= ItemSpecial.bigMergeLevel ? 1.4 : 1.35
         case .scrap: 0.9
         case .spawn: 0.5
         case .text: 1.1
