@@ -10,6 +10,12 @@ public enum ProcessedItem: String, Codable, Hashable, Sendable {
     public var value: Int { 24 }
 }
 
+public enum ProcessingClaimResult: Equatable, Sendable {
+    case notReady
+    case boardFull
+    case claimed(at: BoardPosition)
+}
+
 public struct Processing: Codable, Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         case idle
@@ -91,6 +97,17 @@ public struct Processing: Codable, Equatable, Sendable {
         inventory.append(output)
         job = nil
         return true
+    }
+
+    mutating func claim(board: inout Board, at now: Date) -> ProcessingClaimResult {
+        update(at: now)
+        guard case .ready(let output) = phase else { return .notReady }
+        guard let position = BoardLayout.allPositions.first(where: { board[$0] == .empty }) else {
+            return .boardFull
+        }
+        board[position] = .processed(output)
+        job = nil
+        return .claimed(at: position)
     }
 
     private enum CodingKeys: String, CodingKey {

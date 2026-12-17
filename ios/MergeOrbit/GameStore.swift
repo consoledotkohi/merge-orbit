@@ -204,7 +204,7 @@ final class GameStore {
         case .generator:
             selected = position
             produce(at: position)
-        case .item:
+        case .item, .processed:
             selected = selected == position ? nil : position
             if let id = pieceID(at: position) { bump(&squishTokens, id) }
         case .empty, .scrap:
@@ -291,7 +291,11 @@ final class GameStore {
             showToast("창고가 꽉 찼어요")
         case .notStorable:
             Haptics.error()
-            showToast("생성기는 창고에 넣을 수 없어요")
+            if case .processed = game.board[position] {
+                showToast("가공품은 보드에서 납품할 수 있어요")
+            } else {
+                showToast("생성기는 창고에 넣을 수 없어요")
+            }
         case .boardFull, .invalidSlot:
             break
         }
@@ -313,6 +317,57 @@ final class GameStore {
         default:
             break
         }
+    }
+
+    // MARK: 온실 가공
+
+    func greenhousePhase(at date: Date) -> Processing.Phase {
+        var snapshot = game
+        return snapshot.processingPhase(now: date)
+    }
+
+    func greenhouseInputs(for item: ProcessedItem) -> [BoardPosition] {
+        item.ingredients.compactMap { ingredient in
+            BoardLayout.allPositions.first { game.board[$0] == .item(ingredient) }
+        }
+    }
+
+    @discardableResult
+    func startGreenhouseProcessing(_ item: ProcessedItem) -> Bool {
+        let inputs = greenhouseInputs(for: item)
+        guard inputs.count == 2, game.startProcessing(inputs[0], inputs[1], now: .now) else { return false }
+        for position in inputs {
+            removePiece(pieceID(at: position))
+            if selected == position { selected = nil }
+        }
+        save()
+        Haptics.drop()
+        return true
+    }
+
+    @discardableResult
+    func cancelGreenhouseProcessing() -> Bool {
+        let emptyBefore = BoardLayout.allPositions.filter { game.board[$0] == .empty }
+        let storedBefore = game.storage.count
+        guard game.cancelProcessing(now: .now) else { return false }
+        for position in emptyBefore where game.board[position] != .empty {
+            addPiece(at: position, entrance: .pop)
+        }
+        if storedBefore != game.storage.count { storageBumpToken += 1 }
+        save()
+        Haptics.drop()
+        return true
+    }
+
+    @discardableResult
+    func claimGreenhouseProcessing() -> ProcessingClaimResult {
+        let result = game.claimProcessing(now: .now)
+        if case .claimed(let position) = result {
+            addPiece(at: position, entrance: .pop)
+            save()
+            Haptics.drop()
+        }
+        return result
     }
 
     @discardableResult
@@ -815,7 +870,7 @@ final class GameStore {
         // 생성기 레벨업은 고단계 아이템만큼 화려하게
         case .generator(let generator): (generator.chain, min(ItemChain.maxLevel, generator.level + 4))
         case .special(let source): (.relic, source.level + 3)
-        case .empty, .scrap, .energyBox, .energyPiece: (.miner, 1)
+        case .empty, .scrap, .processed, .energyBox, .energyPiece: (.miner, 1)
         }
     }
 

@@ -130,6 +130,15 @@ struct BoardView: View {
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityHint(energyHint(for: cell, isSelected: isSelected))
                 .accessibilityAction { store.tap(position) }
+                .accessibilityActions {
+                    if let source = store.selected, source != position,
+                       case .processed = store.game.board[source],
+                       cell == .empty || cell.isMovable {
+                        Button(cell == .empty ? "가공품을 이 칸으로 이동" : "가공품과 자리 바꾸기") {
+                            store.drag(from: source, to: position)
+                        }
+                    }
+                }
                 .position(grid.center(of: position))
                 .zIndex(isDragSource ? 1 : 0)
             }
@@ -208,6 +217,7 @@ struct BoardView: View {
         case .empty: "빈 칸"
         case .scrap: "고철"
         case .item(let item): "\(item.name), \(item.level)단계"
+        case .processed(let item): "\(item.displayName), 가공품"
         case .generator(let generator): "\(generator.name), \(generator.level)단계, 생성기"
         case .special(let source) where source.kind == .starlightLens: source.name
         case .special(let source): "\(source.name), 남은 횟수 \(source.remaining(at: store.now))"
@@ -218,6 +228,7 @@ struct BoardView: View {
 
     private func energyHint(for cell: Cell, isSelected: Bool) -> String {
         switch cell {
+        case .processed where !isSelected: "활성화해서 가공품을 선택해요"
         case .energyBox: "활성화하면 에너지 조각을 꺼내요"
         case .energyPiece:
             isSelected && store.isEnergyPieceArmed ? "활성화하면 에너지를 받아요" : "활성화해서 조각을 선택해요"
@@ -425,6 +436,8 @@ struct CellContent: View {
                     Image("cell-scrap").resizable()
                 case .item(let item):
                     ItemArt(name: item.assetName)
+                case .processed(let item):
+                    ProcessedItemArt(item: item)
                 case .generator(let generator):
                     GeneratorView(generator: generator, side: side)
                 case .energyBox(let box):

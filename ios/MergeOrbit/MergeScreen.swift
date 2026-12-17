@@ -262,8 +262,8 @@ struct MergeScreen: View {
         switch phase {
         case .started(let delivery, let targets, let guest, let creditIncrease, let start):
             let grid = BoardGrid(origin: boardFrame.origin, side: layout.cellSide, displayScale: displayScale)
-            let pieces = zip(delivery.positions, delivery.order.items).compactMap { position, item in
-                targets[item].map { Receipt.Piece(id: position, item: item, start: grid.center(of: position), target: $0) }
+            let pieces = zip(delivery.positions, delivery.order.requiredCells).compactMap { position, cell in
+                targets[cell].map { Receipt.Piece(id: position, cell: cell, start: grid.center(of: position), target: $0) }
             }
             receipt = Receipt(delivery: delivery, pieces: pieces, guest: guest, creditIncrease: creditIncrease, start: start)
         case .coinStarted(let start):
@@ -397,9 +397,9 @@ private struct BottomBar: View {
     let store: GameStore
     let layout: StationLayout
     let isStorageHighlighted: Bool
-    @State private var recipeItem: RecipeItem?
+    @State private var recipeItem: RecipeProduct?
 
-    private struct RecipeItem: Identifiable { let item: Item; var id: Item { item } }
+    private struct RecipeProduct: Identifiable { let cell: Cell; var id: Cell { cell } }
 
     var body: some View {
         let side = layout.actionSide
@@ -407,6 +407,9 @@ private struct BottomBar: View {
             storage.frame(width: side, height: side)
             HStack(spacing: 0) {
                 info.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if store.game.isProcessingUnlocked {
+                    greenhouse.frame(width: side, height: side)
+                }
                 tidy.frame(width: side, height: side)
                     .padding(.trailing, layout.compact ? 3 : 5)
             }
@@ -421,8 +424,7 @@ private struct BottomBar: View {
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .fullScreenCover(item: $recipeItem) { request in
-            OrderRecipePopup(root: request.item, generatorChains: store.game.board.generatorChains,
-                             close: { recipeItem = nil })
+            OrderRecipePopup(root: request.cell, store: store, close: { recipeItem = nil })
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
                 .presentationBackground(.clear)
                 .interactiveDismissDisabled()
@@ -447,11 +449,29 @@ private struct BottomBar: View {
         ToyPlanetButton(kind: .tidy, compact: layout.compact, iconOnly: true, action: store.sortBoard)
     }
 
+    private var greenhouse: some View {
+        Button {
+            recipeItem = RecipeProduct(cell: .processed(.tomatoBerryJuice))
+        } label: {
+            VStack(spacing: 0) {
+                ProcessedItemArt(item: .tomatoBerryJuice)
+                    .frame(width: 24, height: 24)
+                Text("믹서기").font(.jua(10))
+                    .foregroundStyle(ToyPlanetSurface.ink)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("온실 믹서기")
+    }
+
     private var info: some View {
         InfoBar(store: store, compact: layout.compact) {
-            if let selected = store.selected, case .item(let item) = store.game.board[selected] {
-                recipeItem = RecipeItem(item: item)
-            } else {
+            let cell = store.selected.map { store.game.board[$0] }
+            switch cell {
+            case .item, .processed:
+                if let cell { recipeItem = RecipeProduct(cell: cell) }
+            default:
                 page = .catalog
             }
         }
@@ -524,7 +544,7 @@ private struct InfoBar: View {
         let selection = store.selected.map { store.game.board[$0] }
         let boardGuidance = guidance
         let opensEnergy = switch selection {
-        case .item, .special, .energyBox, .energyPiece: false
+        case .item, .processed, .special, .energyBox, .energyPiece: false
         case .generator: store.game.board.emptyCount > 0
             && store.game.energy.current < store.game.multiplier.energyCost
         default: boardGuidance == .energy
@@ -566,6 +586,8 @@ private struct InfoBar: View {
         let summary = switch selection {
         case .item(let item):
             ("\(item.name) \(item.level)단계", item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")
+        case .processed(let item):
+            (item.displayName, "온실 믹서기")
         case .generator(let generator):
             ("\(generator.name) \(generator.level)단계", generatorDetail)
         case .special(let source):
@@ -578,7 +600,7 @@ private struct InfoBar: View {
             (guidance.text, "")
         }
         let titleFont: Font = switch selection {
-        case .item, .generator, .special, .energyBox, .energyPiece: .jua(.subheadline)
+        case .item, .processed, .generator, .special, .energyBox, .energyPiece: .jua(.subheadline)
         default: .system(.subheadline, design: .rounded, weight: .heavy)
         }
         return HStack(spacing: 0) {

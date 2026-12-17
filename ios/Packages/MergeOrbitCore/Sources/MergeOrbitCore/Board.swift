@@ -4,6 +4,7 @@ public enum Cell: Hashable, Codable, Sendable {
     /** 우주 고철 더미. 바로 옆에서 합치기가 일어나면 치워진다 */
     case scrap
     case item(Item)
+    case processed(ProcessedItem)
     case generator(Generator)
     case special(SpecialGenerator)
     case energyBox(EnergyBox)
@@ -12,7 +13,7 @@ public enum Cell: Hashable, Codable, Sendable {
     /** 드래그로 옮길 수 있는 칸인지 */
     public var isMovable: Bool {
         switch self {
-        case .item, .generator, .special, .energyBox, .energyPiece: true
+        case .item, .processed, .generator, .special, .energyBox, .energyPiece: true
         case .empty, .scrap: false
         }
     }
@@ -86,6 +87,10 @@ public struct Board: Hashable, Codable, Sendable {
     /** 보드 위 아이템 개수 (생성기 제외) */
     public func count(of item: Item) -> Int {
         cells.filter { $0 == .item(item) }.count
+    }
+
+    public func count(of item: ProcessedItem) -> Int {
+        cells.filter { $0 == .processed(item) }.count
     }
 
     private static func index(of position: BoardPosition) -> Int {

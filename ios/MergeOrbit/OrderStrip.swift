@@ -14,7 +14,7 @@ private enum DeliveryTiming {
 }
 
 enum DeliveryPresentation {
-    case started(Delivery, targets: [Item: CGPoint], guest: CGPoint, creditIncrease: Int, at: ContinuousClock.Instant)
+    case started(Delivery, targets: [Cell: CGPoint], guest: CGPoint, creditIncrease: Int, at: ContinuousClock.Instant)
     case coinStarted(at: ContinuousClock.Instant)
     case finished(Delivery)
     case cancelled(complete: Bool)
@@ -77,12 +77,12 @@ struct OrderStrip: View {
 
     private struct RecipeRequest: Hashable {
         let orderID: Int
-        let item: Item?
+        let cell: Cell?
     }
 
     private struct RecipePresentation: Identifiable {
         let id: RecipeRequest
-        let root: Item
+        let root: Cell
         let groups: [Requirement]
     }
 
@@ -91,21 +91,34 @@ struct OrderStrip: View {
     private var orders: [SupplyOrder] { store.game.station.displayOrders }
 
     private struct Requirement: Identifiable {
-        let item: Item
+        let cell: Cell
         var quantity: Int
-        var id: Item { item }
+        var id: Cell { cell }
     }
 
     private func requirements(_ order: SupplyOrder) -> [Requirement] {
         var groups: [Requirement] = []
-        for item in order.items {
-            if let index = groups.firstIndex(where: { $0.item == item }) {
+        for cell in order.requiredCells {
+            if let index = groups.firstIndex(where: { $0.cell == cell }) {
                 groups[index].quantity += 1
             } else {
-                groups.append(Requirement(item: item, quantity: 1))
+                groups.append(Requirement(cell: cell, quantity: 1))
             }
         }
         return groups
+    }
+
+    private func ownedCount(_ group: Requirement) -> Int {
+        switch group.cell {
+        case .item(let item): store.game.board.count(of: item)
+        case .processed(let item): store.game.board.count(of: item)
+        default: 0
+        }
+    }
+
+    private func isUndiscovered(_ group: Requirement) -> Bool {
+        guard case .item(let item) = group.cell else { return false }
+        return !store.game.discovered.contains(item)
     }
 
     private var deliveryInProgress: Bool { deliveryTask != nil }
@@ -155,10 +168,10 @@ struct OrderStrip: View {
         }) { presentation in
             OrderRecipePopup(
                 root: presentation.root,
-                generatorChains: store.game.board.generatorChains,
+                store: store,
                 close: { recipePresentation = nil },
                 choices: presentation.groups.map { group in
-                    OrderRecipePopup.Choice(item: group.item, detail: requirementStatus(group))
+                    OrderRecipePopup.Choice(cell: group.cell, detail: requirementStatus(group))
                 }
             )
             .dynamicTypeSize(MergeOrbitApp.gameTextSize)
@@ -171,11 +184,10 @@ struct OrderStrip: View {
         let now = store.now
         let station = store.game.station
         let reward = station.reward(for: order, at: now)
-        let waiting = order.replacementCost(at: now) > 0
+        let replacementCost = store.game.orderReplacementCost(id: order.id, now: now)
         let paid = SupplyOrder.paidReplacementCost
         let left = max(0, Int(ceil(order.freeReplacementAt.timeIntervalSince(now))))
         let name = GuestPortrait(name: order.guestName).displayName
-        let managedOrder = orders.contains { $0.id == order.id }
 
         return OrderPopup(close: { replacement = nil }) {
             VStack(alignment: .leading, spacing: 14) {
@@ -187,9 +199,9 @@ struct OrderStrip: View {
                                   isResident: station.isResident(order.guest))
                 }
                 ForEach(requirements(order)) { group in
-                    let owned = store.game.board.count(of: group.item)
-                    let discovery = store.game.discovered.contains(group.item) ? "" : " · 미발견"
-                    let itemName = Text(group.item.name).font(.jua(.body))
+                    let owned = ownedCount(group)
+                    let discovery = !isUndiscovered(group) ? "" : " · 미발견"
+                    let itemName = Text(group.cell.orderName).font(.jua(.body))
                     let quantity = group.quantity == 1 ? "" : " ×\(group.quantity)"
                     Text("\(itemName)\(quantity) · 보유 \(owned)개\(discovery)")
                 }
@@ -197,8 +209,8 @@ struct OrderStrip: View {
                 if reward.darkMatter > 0 {
                     Text("다이아 \(reward.darkMatter)개")
                 }
-                if managedOrder && !order.isFinale {
-                    if waiting {
+                if let replacementCost {
+                    if replacementCost > 0 {
                         Text("무료 교체까지 \(left / 60):\(String(format: "%02d", left % 60))")
                             .monospacedDigit()
                             .accessibilityLabel("무료 교체까지 \(left)초")
@@ -267,7 +279,7 @@ struct OrderStrip: View {
         }
 
         let targets = Dictionary(uniqueKeysWithValues: groups.enumerated().map { index, group in
-            (group.item, row.artworkCenter(index: index, in: frame, portraitHeight: portraitHeight))
+            (group.cell, row.artworkCenter(index: index, in: frame, portraitHeight: portraitHeight))
         })
         let guest = CGPoint(x: frame.midX,
                             y: frame.minY + layout.portraitHeight - layout.portraitDiameter / 2)
@@ -336,15 +348,15 @@ struct OrderStrip: View {
     }
 
     private func openRecipe(_ request: RecipeRequest, origin: RecipeRequest, groups: [Requirement] = []) {
-        guard !hasModal, !deliveryInProgress, let root = request.item ?? groups.first?.item else { return }
+        guard !hasModal, !deliveryInProgress, let root = request.cell ?? groups.first?.cell else { return }
         recipeOrigin = origin
         recipePresentation = RecipePresentation(id: request, root: root, groups: groups)
     }
 
     private func requirementStatus(_ group: Requirement, departing: Bool = false) -> String {
-        let owned = departing ? group.quantity : store.game.board.count(of: group.item)
+        let owned = departing ? group.quantity : ownedCount(group)
         let availability = owned >= group.quantity ? ", 준비 완료" : ""
-        let discovery = store.game.discovered.contains(group.item) ? "" : ", 미발견"
+        let discovery = !isUndiscovered(group) ? "" : ", 미발견"
         return "필요 \(group.quantity)개, 보유 \(owned)개" + availability + discovery
     }
 
@@ -376,8 +388,8 @@ struct OrderStrip: View {
     }
 
     private func requirementArtwork(_ group: Requirement, row: RequirementRow, departing: Bool) -> some View {
-        let owned = store.game.board.count(of: group.item)
-        return ItemArt(name: group.item.assetName)
+        let owned = ownedCount(group)
+        return OrderProductArt(cell: group.cell)
             .frame(width: row.artwork, height: row.artwork)
             .opacity(departing || owned < group.quantity ? 0.38 : 1)
             .overlay(alignment: .bottomTrailing) {
@@ -394,14 +406,14 @@ struct OrderStrip: View {
     }
 
     private func requirementButton(_ group: Requirement, orderID: Int, row: RequirementRow, departing: Bool) -> some View {
-        let request = RecipeRequest(orderID: orderID, item: group.item)
+        let request = RecipeRequest(orderID: orderID, cell: group.cell)
         return Button {
             openRecipe(request, origin: request)
         } label: {
             requirementArtwork(group, row: row, departing: departing)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel(group.item.name)
+        .accessibilityLabel(group.cell.orderName)
         .accessibilityValue(requirementStatus(group, departing: departing))
         .accessibilityHint("만드는 방법 보기")
         .accessibilityFocused($focusedRequirement, equals: request)
@@ -409,7 +421,7 @@ struct OrderStrip: View {
 
     private func recipePickerButton(_ groups: [Requirement], orderID: Int, row: RequirementRow,
                                     departing: Bool) -> some View {
-        let picker = RecipeRequest(orderID: orderID, item: nil)
+        let picker = RecipeRequest(orderID: orderID, cell: nil)
         return Button {
             openRecipe(picker, origin: picker, groups: groups)
         } label: {
@@ -423,13 +435,13 @@ struct OrderStrip: View {
             .accessibilityHidden(true)
         }
         .accessibilityLabel("주문 품목 제작법")
-        .accessibilityValue(groups.map { "\($0.item.name), \(requirementStatus($0, departing: departing))" }
+        .accessibilityValue(groups.map { "\($0.cell.orderName), \(requirementStatus($0, departing: departing))" }
             .joined(separator: ". "))
         .accessibilityHint("품목 선택")
         .accessibilityActions {
             ForEach(groups) { group in
-                Button("\(group.item.name) 제작법") {
-                    let request = RecipeRequest(orderID: orderID, item: group.item)
+                Button("\(group.cell.orderName) 제작법") {
+                    let request = RecipeRequest(orderID: orderID, cell: group.cell)
                     openRecipe(request, origin: picker)
                 }
             }
@@ -566,7 +578,7 @@ private enum OrderPopupStyle {
 }
 
 private struct OrderPopup<Content: View>: View {
-    var scrollID: [Item] = []
+    var scrollID: [Cell] = []
     var back: (() -> Void)?
     let close: () -> Void
     @ViewBuilder let content: () -> Content
@@ -641,50 +653,64 @@ private struct OrderPopupAction: View {
 }
 
 struct OrderRecipePopup: View {
-    let root: Item
+    let root: Cell
     let generatorChains: Set<ItemChain>
     let close: () -> Void
-    var recipe: (Item) -> OrderRecipe = { _ in .catalog }
-    var choices: [Choice] = []
+    let recipe: (Item) -> OrderRecipe
+    let choices: [Choice]
+    private let store: GameStore?
+
+    init(root: Item, generatorChains: Set<ItemChain>, close: @escaping () -> Void,
+         recipe: @escaping (Item) -> OrderRecipe = { _ in .catalog }) {
+        self.root = .item(root)
+        self.generatorChains = generatorChains
+        self.close = close
+        self.recipe = recipe
+        choices = []
+        store = nil
+    }
+
+    init(root: Cell, store: GameStore, close: @escaping () -> Void, choices: [Choice] = []) {
+        self.root = root
+        generatorChains = store.game.board.generatorChains
+        self.close = close
+        self.choices = choices
+        self.store = store
+        recipe = { _ in .catalog }
+    }
 
     struct Choice: Identifiable {
-        let item: Item
+        let cell: Cell
         let detail: String
-        var id: Item { item }
+        var id: Cell { cell }
     }
 
     @AccessibilityFocusState private var titleFocused: Bool
-    @State private var path: [Item] = []
+    @State private var path: [Cell] = []
 
-    private var item: Item { path.last ?? root }
+    private var product: Cell { path.last ?? root }
     private var choosing: Bool { !choices.isEmpty && path.isEmpty }
+
+    private var title: String {
+        if choosing { return "제작법을 볼 품목" }
+        if case .item(let item) = product { return itemTitle(item) }
+        return product.orderName
+    }
 
     var body: some View {
         OrderPopup(scrollID: path, back: path.isEmpty ? nil : { path.removeLast() }, close: close) {
             VStack(spacing: 12) {
-                Text(choosing ? "제작법을 볼 품목" : itemTitle(item)).font(.jua(.title3))
+                Text(title).font(.jua(.title3))
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityFocused($titleFocused)
 
                 if choosing {
                     ForEach(choices) { choice in
-                        itemButton(choice.item, detail: choice.detail)
+                        productButton(choice.cell, detail: choice.detail)
                     }
                 } else {
-                    switch recipe(item) {
-                    case .catalog:
-                        source(for: item.chain)
-                        stages(for: item)
-                    case .processing(let machine, let inputs, let duration):
-                        recipePanel(title: machine, result: item) {
-                            Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
-                            ForEach(inputs.indices, id: \.self) { index in
-                                let input = inputs[index]
-                                itemButton(input.item, detail: "필요 \(input.quantity)개")
-                            }
-                        }
-                    }
+                    recipeContent
                 }
             }
         }
@@ -699,6 +725,31 @@ struct OrderRecipePopup: View {
         .onChange(of: path) { titleFocused = true }
     }
 
+    @ViewBuilder private var recipeContent: some View {
+        switch product {
+        case .item(let item):
+            switch recipe(item) {
+            case .catalog:
+                source(for: item.chain)
+                stages(for: item)
+            case .processing(let machine, let inputs, let duration):
+                recipePanel(title: machine, result: item) {
+                    Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
+                    ForEach(inputs.indices, id: \.self) { index in
+                        let input = inputs[index]
+                        productButton(.item(input.item), detail: "필요 \(input.quantity)개")
+                    }
+                }
+            }
+        case .processed(let item):
+            if let store {
+                GreenhouseProcessingView(store: store, item: item) { path.append(.item($0)) }
+            }
+        default:
+            EmptyView()
+        }
+    }
+
     private func recipePanel<Inputs: View>(
         title: String, result: Item, @ViewBuilder inputs: () -> Inputs
     ) -> some View {
@@ -708,7 +759,7 @@ struct OrderRecipePopup: View {
             Image(systemName: "arrow.down")
                 .foregroundStyle(OrderPopupStyle.ink)
                 .accessibilityHidden(true)
-            itemRow(result, detail: "결과", symbol: nil)
+            productRow(.item(result), detail: "결과", symbol: nil)
         }
     }
 
@@ -748,20 +799,23 @@ struct OrderRecipePopup: View {
         .frame(maxWidth: 4 * 64 + 3 * 8)
     }
 
-    private func itemButton(_ item: Item, detail: String? = nil) -> some View {
-        Button { path.append(item) } label: {
-            itemRow(item, detail: detail, symbol: "chevron.right")
+    private func productButton(_ cell: Cell, detail: String? = nil) -> some View {
+        Button { path.append(cell) } label: {
+            productRow(cell, detail: detail, symbol: "chevron.right")
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityHint("만드는 방법 보기")
     }
 
-    private func itemRow(_ item: Item, detail: String?, symbol: String?) -> some View {
-        HStack(spacing: 8) {
-            art(item.assetName)
+    private func productRow(_ cell: Cell, detail: String?, symbol: String?) -> some View {
+        let title = if case .item(let item) = cell { itemTitle(item) } else { cell.orderName }
+        return HStack(spacing: 8) {
+            OrderProductArt(cell: cell)
+                .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 if let detail { Text(detail) }
-                Text(itemTitle(item)).font(.jua(.body))
+                Text(title).font(.jua(.body))
             }
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -833,10 +887,32 @@ struct OrderRecipePopup: View {
 }
 #endif
 
+private extension Cell {
+    var orderName: String {
+        switch self {
+        case .item(let item): item.name
+        case .processed(let item): item.displayName
+        default: ""
+        }
+    }
+}
+
+private struct OrderProductArt: View {
+    let cell: Cell
+
+    var body: some View {
+        switch cell {
+        case .item(let item): ItemArt(name: item.assetName)
+        case .processed(let item): ProcessedItemArt(item: item)
+        default: EmptyView()
+        }
+    }
+}
+
 struct Receipt {
     struct Piece: Identifiable {
         let id: BoardPosition
-        let item: Item
+        let cell: Cell
         let start: CGPoint
         let target: CGPoint
     }
@@ -904,7 +980,7 @@ struct RewardFlight: View {
                 ForEach(Array(receipt.pieces.enumerated()), id: \.element.id) { index, piece in
                     let start = receipt.start + .milliseconds(index * DeliveryTiming.staggerMilliseconds)
                     let progress = progress(from: start, to: now, milliseconds: DeliveryTiming.itemMilliseconds)
-                    ItemArt(name: piece.item.assetName)
+                    OrderProductArt(cell: piece.cell)
                         .frame(width: 40, height: 40)
                         .modifier(ArcFlight(progress: progress, start: piece.start, end: piece.target))
                         .opacity(now >= start ? 1 : 0)

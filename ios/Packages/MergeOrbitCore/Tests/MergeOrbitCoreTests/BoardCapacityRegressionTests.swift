@@ -47,7 +47,13 @@ private struct CapacityPlay {
     mutating func earnCost(of site: Building) throws {
         let cost = try #require(site.cost)
         for _ in 0..<cost where game.station.credits < cost {
-            let order = try #require(game.station.orders.first)
+            var order = try #require(game.station.orders.first)
+            if order.processedItem != nil {
+                try #require(game.orderReplacementCost(id: order.id, now: now) == 0)
+                let replaced = game.replaceOrder(id: order.id, now: now)
+                try #require(replaced)
+                order = try #require(game.station.orders.first)
+            }
             for item in order.items { _ = try make(item) }
             let delivery = game.deliver(orderID: order.id, now: now, using: &rng)
             try #require(delivery != nil)

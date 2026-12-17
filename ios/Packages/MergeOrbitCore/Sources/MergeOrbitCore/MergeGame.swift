@@ -116,7 +116,7 @@ public struct MergeGame: Codable, Sendable {
             board[to] = source
             board[from] = .empty
             return .moved
-        case .item, .generator, .special, .energyBox, .energyPiece:
+        case .item, .processed, .generator, .special, .energyBox, .energyPiece:
             board[to] = source
             board[from] = target
             return .swapped
@@ -501,7 +501,7 @@ public struct MergeGame: Codable, Sendable {
 
     public var isProcessingUnlocked: Bool { station.projects.completed(12) }
 
-    /// 남은 시간을 갱신한다. 완성품은 수령을 연결할 때까지 슬롯에 남는다.
+    /// 남은 시간을 갱신한다. 완성품은 보드로 수령할 때까지 슬롯에 남는다.
     public mutating func processingPhase(now: Date) -> Processing.Phase {
         processing.update(at: now)
         return processing.phase
@@ -511,8 +511,9 @@ public struct MergeGame: Codable, Sendable {
     public mutating func startProcessing(
         _ first: BoardPosition, _ second: BoardPosition, now: Date
     ) -> Bool {
-        guard isProcessingUnlocked else { return false }
-        return processing.start(first, second, board: &board, at: now)
+        guard isProcessingUnlocked, processing.start(first, second, board: &board, at: now) else { return false }
+        station.markProcessingStarted()
+        return true
     }
 
     @discardableResult
@@ -521,16 +522,21 @@ public struct MergeGame: Codable, Sendable {
         return processing.cancel(board: &board, storage: &storage, freeStorageSlots: freeStorageSlots, at: now)
     }
 
+    @discardableResult
+    public mutating func claimProcessing(now: Date) -> ProcessingClaimResult {
+        processing.claim(board: &board, at: now)
+    }
+
     // MARK: 정리
 
     /**
      정리 버튼: 생성기와 고철 더미는 그대로 두고,
-     나머지 칸에 아이템을 체인 → 단계 높은 순으로 모으고, 에너지 상자와 조각을 기존 순서대로 뒤에 놓는다.
+     나머지 칸에 아이템을 체인 → 단계 높은 순으로 모으고, 가공품과 에너지 물품을 기존 순서대로 뒤에 놓는다.
      */
     public mutating func sortBoard() {
         let freePositions = BoardLayout.allPositions.filter {
             switch board[$0] {
-            case .empty, .item, .energyBox, .energyPiece: true
+            case .empty, .item, .processed, .energyBox, .energyPiece: true
             case .scrap, .generator, .special: false
             }
         }
@@ -545,13 +551,13 @@ public struct MergeGame: Codable, Sendable {
                 if l != r { return l < r }
                 return lhs.level > rhs.level
             }
-        let energyCells = freePositions.map { board[$0] }.filter {
+        let otherCells = freePositions.map { board[$0] }.filter {
             switch $0 {
-            case .energyBox, .energyPiece: true
+            case .processed, .energyBox, .energyPiece: true
             default: false
             }
         }
-        let sorted = items.map(Cell.item) + energyCells
+        let sorted = items.map(Cell.item) + otherCells
         for (index, position) in freePositions.enumerated() {
             board[position] = index < sorted.count ? sorted[index] : .empty
         }
@@ -715,11 +721,15 @@ extension MergeGame {
         return delivery
     }
 
+    public func orderReplacementCost(id: Int, now: Date) -> Int? {
+        station.replacementCost(id: id, board: board, now: now, processingInUse: processing.phase != .idle)
+    }
+
     /// 유료 교체는 사용자가 확인한 상한을 전달한 경우에만 허용한다.
     public mutating func replaceOrder(id: Int, now: Date, maxCost: Int = 0) -> Bool {
         refreshDay(now: now)
         return station.replace(id: id, board: board, storageFull: storage.count >= storageCapacity,
-                               chapter: chapter, now: now, maxCost: maxCost)
+                               chapter: chapter, now: now, maxCost: maxCost, processingInUse: processing.phase != .idle)
     }
 }
 
