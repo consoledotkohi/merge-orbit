@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Observation
 import UIKit
@@ -113,6 +114,8 @@ final class GameStore {
     private var toastTask: Task<Void, Never>?
     private var bannerTask: Task<Void, Never>?
     private let saveURL: URL
+    private let isSaveBlocked: Bool
+    private var needsSaveWarning = false
     /** 실광고·결제 연동 전까지 본앱은 미연동 기본값을 쓰고, 테스트에서만 주입한다 */
     private let adRewards: any AdRewardProviding
     private let supplyEligibility: any SupplyEligibilityProviding
@@ -130,15 +133,17 @@ final class GameStore {
         self.saveURL = saveURL
         self.adRewards = adRewards
         self.supplyEligibility = supplyEligibility
-        if let data = try? Data(contentsOf: saveURL),
-           let saved = try? JSONDecoder().decode(StoredGame.self, from: data) {
+        switch StoredGame.load(from: saveURL) {
+        case .loaded(let saved):
+            isSaveBlocked = false
             game = saved.game
             pendingStoryScene = saved.pendingStoryScene
             cutscene = pendingStoryScene?.cutscene
             game.resume(now: now)
             // 금화 이행 표식과 환산 잔액을 같은 스냅샷에 기록한다.
             writeSave()
-        } else {
+        case .missing:
+            isSaveBlocked = false
             game = .newGame(now: now)
             // 튜토리얼 0단계: 첫 실행에만 할머니 편지와 도착 장면
             if !UserDefaults.standard.bool(forKey: Self.introSeenKey) {
@@ -146,6 +151,10 @@ final class GameStore {
                 writeSave()
                 cutscene = .intro
             }
+        case .unreadable:
+            isSaveBlocked = true
+            needsSaveWarning = true
+            game = .newGame(now: now)
         }
         if !game.placePendingSpecials(allowStarlightLens: true).isEmpty { writeSave() }
         Appearance.shared.update(game.station.wardrobe)
@@ -170,6 +179,10 @@ final class GameStore {
 
     /** 회복 또는 일일 주문 갱신 시에만 보드를 다시 계산한다. */
     func tick() {
+        if needsSaveWarning {
+            needsSaveWarning = false
+            showToast("기존 저장을 불러오지 못했어요. 이번 플레이는 저장되지 않아요.", duration: .seconds(5))
+        }
         now = .now
         var energy = game.energy
         energy.regenerate(now: now)
@@ -801,11 +814,11 @@ final class GameStore {
         }
     }
 
-    private func showToast(_ message: String) {
+    private func showToast(_ message: String, duration: Duration = .seconds(1.6)) {
         toast = message
         toastTask?.cancel()
         toastTask = Task {
-            try? await Task.sleep(for: .seconds(1.6))
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             toast = nil
         }
@@ -831,6 +844,7 @@ final class GameStore {
     }
 
     private func writeSave() {
+        guard !isSaveBlocked else { return }
         do {
             try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene)
@@ -859,6 +873,35 @@ private enum PendingStoryScene: Equatable {
 
 /// 진행도와 컷신 대기 상태를 같은 원자적 저장에 기록한다. 이전 저장의 게임 키는 그대로 둔다.
 private struct StoredGame: Codable {
+    enum LoadResult {
+        case loaded(StoredGame)
+        case missing
+        case unreadable
+    }
+
+    static func load(from url: URL) -> LoadResult {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && error.code == NSFileReadNoSuchFileError {
+            // A dangling symlink also fails to read, but still occupies the save path.
+            let isMissing = url.withUnsafeFileSystemRepresentation { path in
+                guard let path else { return false }
+                var info = stat()
+                return lstat(path, &info) == -1 && errno == ENOENT
+            }
+            return isMissing ? .missing : .unreadable
+        } catch {
+            return .unreadable
+        }
+        do {
+            return .loaded(try JSONDecoder().decode(Self.self, from: data))
+        } catch {
+            return .unreadable
+        }
+    }
+
     let game: MergeGame
     let pendingStoryScene: PendingStoryScene?
 
