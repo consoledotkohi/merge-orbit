@@ -21,6 +21,22 @@ struct OrderCandidateTests {
         #expect(afterCommitment.production == 4)
     }
 
+    @Test func valuesStockBackedUpgradesAgainstExtraProductionAndMerges() {
+        let ore = Item(chain: .miner, level: 2)
+        let bolt = Item(chain: .miner, level: 4)
+        let supplies = inventory([3, 2])
+        let short = supplies.cost(of: [ore])
+        let upgrade = supplies.cost(of: [bolt])
+        #expect(short.production == 0)
+        #expect(upgrade.production == 2)
+        #expect(upgrade.hasBetterYield(value: 8, than: short, value: 2) == false)
+
+        let noSurplus = inventory([])
+        let freshOre = noSurplus.cost(of: [ore])
+        #expect(upgrade.hasBetterYield(value: 8, than: freshOre, value: 2))
+        #expect(noSurplus.cost(of: [bolt]).hasBetterYield(value: 8, than: freshOre, value: 2))
+    }
+
     @Test func protectsExactMatchesAndDoesNotSplitHigherItems() {
         let plate = Item(chain: .miner, level: 3)
         let bolt = Item(chain: .miner, level: 4)

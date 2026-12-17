@@ -4,6 +4,13 @@ struct OrderCandidateInventory {
         var production = 0
         var merges = 0
         var consecutiveMerges = 0
+
+        func hasBetterYield(value: Int, than other: Cost, value otherValue: Int) -> Bool {
+            // Include the delivery itself so ready orders have a finite yield.
+            let actions = 1 + production + merges
+            let otherActions = 1 + other.production + other.merges
+            return (actions * otherValue, -value) < (otherActions * value, -otherValue)
+        }
     }
 
     private var counts: [Item: Int] = [:]

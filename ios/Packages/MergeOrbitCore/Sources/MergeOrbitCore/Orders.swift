@@ -96,7 +96,11 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
 
     /** 주문 아이템 가치 합. 가치 = 2^(단계-1) */
-    public var value: Int { items.reduce(0) { $0 + (1 << ($1.level - 1)) } }
+    public var value: Int { Self.value(of: items) }
+
+    static func value(of items: [Item]) -> Int {
+        items.reduce(0) { $0 + (1 << ($1.level - 1)) }
+    }
 
     /// resident: 손님 종족이 마을에 입주했으면 금화 +10%. 선호 보너스 +20%와 곱해서 적용한다.
     public func reward(at now: Date, resident: Bool = false) -> OrderReward {
@@ -499,7 +503,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
                 let first = Item(chain: chain, level: level)
                 let items = [first] + requirements(first: first, slot: slot, board: board, chapter: chapter,
                                                    chains: chains, express: false, easy: easy, stuck: false)
-                return (items: items, cost: inventory.cost(of: items))
+                let value = SupplyOrder.value(of: items)
+                return (items: items, value: value, cost: inventory.cost(of: items))
             }
         }
         let affordable = ranked.filter { option in
@@ -507,7 +512,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             // Extra low-tier stock still earns a short order. On an empty board,
             // keep production-only low-tier work on the chain introduced first.
             let first = option.items[0]
-            let usesStock = option.cost.production < (1 << (first.level - 1))
+            let usesStock = option.cost.production < option.value
             return chapter != 1 || slot < 2 || usesStock
                 || first.level > levels.lowerBound || first.chain == orders.first?.item.chain
         }
@@ -528,6 +533,11 @@ public struct StationProgress: Codable, Equatable, Sendable {
             option.items.allSatisfy { !(recentOrdinaryItems?[$0.chain]?.contains($0) ?? false) }
         }
         let choices = fresh.isEmpty ? (distinct.isEmpty ? pool : distinct) : fresh
+        if chapter == 1 {
+            return choices.min {
+                $0.cost.hasBetterYield(value: $0.value, than: $1.cost, value: $1.value)
+            }?.items
+        }
         return choices.min {
             ($0.cost.production, $0.cost.merges, -$0.items[0].level)
                 < ($1.cost.production, $1.cost.merges, -$1.items[0].level)
