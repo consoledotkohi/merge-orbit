@@ -440,10 +440,6 @@ struct OrderStrip: View {
     private func guestButton(_ order: SupplyOrder, ready: Bool, responding: Bool,
                              layout: OrderCounterLayout, deliver: @escaping () -> Void) -> some View {
         let portrait = GuestPortrait(name: order.guestName)
-        let express = order.isExpress(at: store.now)
-        let remaining = order.expressUntil?.timeIntervalSince(store.now) ?? 0
-        let fraction = CGFloat(min(1, max(0, remaining / StationProgress.expressWindow)))
-        let badge = order.isFinale ? "sparkles" : express ? "timer" : order.isDaily ? "calendar" : nil
         let station = store.game.station
         return Button {
             if ready { deliver() }
@@ -451,28 +447,7 @@ struct OrderStrip: View {
         } label: {
             portrait
                 .frame(width: layout.portraitDiameter, height: layout.portraitDiameter)
-                .overlay(alignment: .topTrailing) {
-                    Group {
-                        if express {
-                            Image(decorative: "clay-timer").resizable().scaledToFit()
-                        } else if let badge {
-                            Image(systemName: badge)
-                                .font(.system(size: 8, weight: .black))
-                                .foregroundStyle(OrderCounterColor.ink)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(order.isDaily ? OrderCounterColor.gold : OrderCounterColor.cream,
-                                            in: Circle())
-                        }
-                    }
-                        .frame(width: 16, height: 16)
-                        .overlay {
-                            if express {
-                                Circle().trim(from: 0, to: fraction)
-                                    .stroke(OrderCounterColor.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
-                            }
-                        }
-                }
+                .overlay(alignment: .topTrailing) { guestBadge(order) }
                 .overlay {
                     Circle()
                         .strokeBorder(OrderPopupStyle.mint.opacity(ready ? 1 : 0), lineWidth: 2)
@@ -480,7 +455,8 @@ struct OrderStrip: View {
                 }
                 .rotationEffect(.degrees(responding ? 7 : 0))
                 .offset(y: responding ? 3 : 0)
-                .frame(width: layout.guestWidth, height: layout.guestHeight)
+                .frame(width: max(OrderCounterLayout.touch, layout.portraitDiameter),
+                       height: layout.portraitHeight, alignment: .bottom)
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
         }
@@ -493,6 +469,32 @@ struct OrderStrip: View {
         .accessibilityIdentifier(ready ? "deliver-\(order.id)" : "guest-\(order.id)")
         .accessibilityValue(orderStatus(order, ready: ready)
                             + (station.affinityUnlocked ? ", 호감도 \(station.affinity.hearts(order.guest))단계" : ""))
+    }
+
+    private func guestBadge(_ order: SupplyOrder) -> some View {
+        let express = order.isExpress(at: store.now)
+        let remaining = order.expressUntil?.timeIntervalSince(store.now) ?? 0
+        let fraction = CGFloat(min(1, max(0, remaining / StationProgress.expressWindow)))
+        let badge: String? = order.isFinale ? "sparkles" : express ? "timer" : order.isDaily ? "calendar" : nil
+        return Group {
+            if express {
+                Image(decorative: "clay-timer").resizable().scaledToFit()
+            } else if let badge {
+                Image(systemName: badge)
+                    .font(.system(size: 8, weight: .black))
+                    .foregroundStyle(OrderCounterColor.ink)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(order.isDaily ? OrderCounterColor.gold : OrderCounterColor.cream, in: Circle())
+            }
+        }
+        .frame(width: 16, height: 16)
+        .overlay {
+            if express {
+                Circle().trim(from: 0, to: fraction)
+                    .stroke(OrderCounterColor.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+        }
     }
 
     private func openDetails(_ order: SupplyOrder) {
