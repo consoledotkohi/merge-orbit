@@ -213,6 +213,13 @@ public struct StationProgress: Codable, Equatable, Sendable {
         var earnedCredits = 0
     }
 
+    private static let openingItems: [Item] = [
+        Item(chain: .miner, level: 2), Item(chain: .miner, level: 3),
+        Item(chain: .hydrofarm, level: 3), Item(chain: .hydrofarm, level: 4),
+        Item(chain: .miner, level: 4)
+    ]
+
+    private var recentOrdinaryItems: [ItemChain: [Item]]?
     private var batch: Batch?
     public private(set) var lastCompletedOrderBatch: OrderBatchCompletion?
     public var orderBatch: OrderBatchProgress {
@@ -297,6 +304,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         // Discard invalid selections on load so a later unlock never changes the face.
         if profilePortrait == .yuri { profilePortraitID = nil }
         displaySlots = try values.decodeIfPresent([Int].self, forKey: .displaySlots)
+        recentOrdinaryItems = try values.decodeIfPresent([ItemChain: [Item]].self, forKey: .recentOrdinaryItems)
         batch = try values.decodeIfPresent(Batch.self, forKey: .batch)
         lastCompletedOrderBatch = try values.decodeIfPresent(OrderBatchCompletion.self, forKey: .lastCompletedOrderBatch)
         paidEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .paidEnergyRefills)
@@ -395,7 +403,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     private mutating func issue(slot: Int, replacing index: Int? = nil, board: Board,
                                 chapter: Int, now: Date, isDaily: Bool = false,
-                                freeWithFullStorage: Bool = false, easierTail: Bool = false) {
+                                freeWithFullStorage: Bool = false, easierTail: Bool = false,
+                                adaptive: Bool = false, opening: Bool = false) {
         let orderLevels = orderLevels(chapter: chapter)
         let lowest = orderLevels.lowerBound
         let isStuck = board.isStuck
@@ -429,6 +438,21 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let visitor: GuestSpecies? = chapter >= 7 ? [.oldlumen, .nova, nil][nextID % 3] : nil
         var requested = [item] + requirements(first: item, slot: slot, board: board, chapter: chapter,
                                               chains: producers, express: express, easy: easy, stuck: isStuck)
+        let bulk = slot == 3 && projects.completed(Building.workshop)
+        let story = slot == 2 && projects.completed(Building.library) && producers.contains(.relic)
+        let ordinary = !isDaily && !express && !bulk && !story && visitor == nil && !isStuck
+        if opening {
+            requested = [Self.openingItems[slot]]
+        } else if adaptive && ordinary {
+            // The introductory batches have extra short slots. Later batches keep
+            // the chapter's longer requirements alongside the two adaptive slots.
+            let adaptiveSlots = chapter == 1 && orderBatch.number <= 3 ? 4 : 2
+            if slot < adaptiveSlots {
+                requested = adaptiveRequirements(slot: slot, board: board, chapter: chapter,
+                                                 chains: Array(producers.prefix(3)), easy: easy,
+                                                 levels: min(easyLevel, lowest)...orderLevels.upperBound) ?? requested
+            }
+        }
         if isStuck {
             if freeWithFullStorage {
                 if let item = rescueItem(on: board, levels: orderLevels) { requested = [item] }
@@ -444,6 +468,13 @@ public struct StationProgress: Codable, Equatable, Sendable {
            }) {
             requested[requested.count - 1] = piece
         }
+        if adaptive && ordinary {
+            var history = recentOrdinaryItems ?? [:]
+            for item in requested {
+                history[item.chain] = Array(((history[item.chain] ?? []) + [item]).suffix(2))
+            }
+            recentOrdinaryItems = history
+        }
         nextID += 1
         let order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
                                 isDaily: isDaily, freeReplacementAt: now.addingTimeInterval(Self.freeWait),
@@ -457,6 +488,50 @@ public struct StationProgress: Codable, Equatable, Sendable {
             orders.append(order)
             batch?.slots.append(slot)
         }
+    }
+
+    private func adaptiveRequirements(slot: Int, board: Board, chapter: Int,
+                                      chains: [ItemChain], easy: Bool, levels: ClosedRange<Int>) -> [Item]? {
+        let committed = orders.flatMap(\.items)
+        let inventory = OrderCandidateInventory(board: board, committed: committed)
+        let ranked = levels.flatMap { level in
+            chains.map { chain in
+                let first = Item(chain: chain, level: level)
+                let items = [first] + requirements(first: first, slot: slot, board: board, chapter: chapter,
+                                                   chains: chains, express: false, easy: easy, stuck: false)
+                return (items: items, cost: inventory.cost(of: items))
+            }
+        }
+        let affordable = ranked.filter { option in
+            guard option.cost.production <= 4 else { return false }
+            // Extra low-tier stock still earns a short order. On an empty board,
+            // keep production-only low-tier work on the chain introduced first.
+            let first = option.items[0]
+            let usesStock = option.cost.production < (1 << (first.level - 1))
+            return chapter != 1 || slot < 2 || usesStock
+                || first.level > levels.lowerBound || first.chain == orders.first?.item.chain
+        }
+        let ready = affordable.filter { $0.cost.merges == 0 && $0.cost.production == 0 }
+        let shortRoutes = affordable.filter { $0.cost.merges == 1 }
+        let cascadeRoutes = affordable.filter { $0.cost.consecutiveMerges >= 2 }
+        let preferred = slot == 0 ? (ready.isEmpty ? shortRoutes : ready)
+            : slot == 1 ? cascadeRoutes : affordable
+        if slot == 1 && preferred.isEmpty && chapter == 1,
+           affordable.allSatisfy({ $0.cost.production > 0 }), let first = orders.first?.item,
+           first.level == 2, chains.contains(first.chain) {
+            // With no carry-over route, keep the first two goals on a shared chain.
+            return [Item(chain: first.chain, level: 3)]
+        }
+        let pool = preferred.isEmpty ? affordable : preferred
+        let distinct = pool.filter { option in option.items.allSatisfy { !committed.contains($0) } }
+        let fresh = distinct.filter { option in
+            option.items.allSatisfy { !(recentOrdinaryItems?[$0.chain]?.contains($0) ?? false) }
+        }
+        let choices = fresh.isEmpty ? (distinct.isEmpty ? pool : distinct) : fresh
+        return choices.min {
+            ($0.cost.production, $0.cost.merges, -$0.items[0].level)
+                < ($1.cost.production, $1.cost.merges, -$1.items[0].level)
+        }?.items
     }
 
     /// 보드와 창고가 모두 찼어도 기존 납품이나 캡슐 소진으로 자리를 낼 수 있으면 일반 주문을 유지한다.
@@ -513,6 +588,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
     /// 이전 저장의 미납 주문을 첫 묶음에 편입하고 빈 자리만 채운다.
     mutating func prepareOrderBatch(board: Board, chapter: Int, now: Date) {
         guard batch == nil else { return }
+        let opening = chapter == 1 && nextID == 0 && orders.isEmpty && board == .chapterOneStart()
+        let adaptive = lastCompletedOrderBatch != nil && orders.isEmpty
         batch = Batch(slots: Array(orders.indices))
         let count = switch chapter {
         case ...1: 5
@@ -523,7 +600,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         while orders.count < count {
             let slot = orders.count
             issue(slot: slot, board: board, chapter: chapter, now: now,
-                  isDaily: slot == 2 && dailyCompleted < dailyLimit)
+                  isDaily: slot == 2 && dailyCompleted < dailyLimit,
+                  adaptive: adaptive, opening: opening)
         }
     }
 
