@@ -7,7 +7,8 @@ struct MergeScreen: View {
     @Environment(\.displayScale) private var displayScale
     @State private var store = GameStore()
     @State private var boardFrame = CGRect.zero
-    @State private var receipts: [Receipt] = []
+    @State private var receipt: Receipt?
+    @State private var creditsCenter: CGPoint?
     @State private var batchBonus: OrderBatchCompletion?
     @State private var page: StationPage?
     @State private var storageFrame: CGRect = .zero
@@ -45,8 +46,9 @@ struct MergeScreen: View {
     }
 
     private func orderNavigation(_ layout: StationLayout) -> some View {
+        let credits = displayedCredits ?? store.game.station.credits
         let available = store.game.buildings.filter {
-            $0.isUnlocked && ($0.cost.map { $0 <= store.game.station.credits } ?? false)
+            $0.isUnlocked && ($0.cost.map { $0 <= credits } ?? false)
         }.count
         let side = layout.navigationSide
         let faceInset: CGFloat = side < 46 ? 1 : 0
@@ -70,7 +72,9 @@ struct MergeScreen: View {
             StationHUD(store: store, width: layout.width, spacing: layout.controlGap, showsMultiplier: true,
                        onProfile: { page = .profile },
                        onEnergy: { store.isEnergyPanelOpen.toggle() },
-                       onMatter: { page = .matter })
+                       onMatter: { page = .matter },
+                       creditsOverride: displayedCredits,
+                       onCreditsCenterChange: { creditsCenter = $0 })
                 .frame(width: layout.width, height: StationLayout.minimumTouch)
             HStack(alignment: .top, spacing: layout.controlGap) {
                 orderNavigation(layout)
@@ -79,16 +83,8 @@ struct MergeScreen: View {
                         .frame(height: layout.orderHeight)
                 } else {
                     OrderStrip(store: store, portraitHeight: layout.portraitHeight,
-                               ticketHeight: layout.ticketHeight) { delivery, target in
-                        let start = BoardGrid(origin: boardFrame.origin, side: layout.cellSide,
-                                              displayScale: displayScale).center(of: delivery.position)
-                        if !reduced {
-                            receipts.append(Receipt(delivery: delivery, start: start, target: target))
-                        }
-                        if let bonus = delivery.completedOrderBatch {
-                            batchBonus = bonus
-                            AccessibilityNotification.Announcement("주문 묶음 완료, 보너스 금화 \(bonus.bonusCredits)개").post()
-                        }
+                               ticketHeight: layout.ticketHeight) {
+                        presentDelivery($0, layout: layout)
                     }
                 }
             }
@@ -117,11 +113,9 @@ struct MergeScreen: View {
                 .padding(.top, StationLayout.boardFooterGap)
         }
         .overlay {
-            ForEach(receipts) { receipt in
-                let showsBonus = batchBonus != nil || receipt.delivery.completedOrderBatch != nil
-                RewardFlight(receipt: receipt, rewardBottom: showsBonus ? boardFrame.minY - 4 : nil) {
-                    receipts.removeAll { $0.id == receipt.id }
-                }
+            if let receipt, !reduced {
+                RewardFlight(receipt: receipt, creditsCenter: creditsCenter ?? receipt.guest)
+                    .id(receipt.delivery.order.id)
             }
         }
         .overlay(alignment: .top) {
@@ -257,6 +251,42 @@ struct MergeScreen: View {
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.cooldownPosition)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.levelUp)
         .transaction { if reduced { $0.animation = nil; $0.disablesAnimations = true } }
+    }
+
+    private var displayedCredits: Int? {
+        guard let receipt, !reduced else { return nil }
+        return max(0, store.game.station.credits - receipt.creditIncrease)
+    }
+
+    private func presentDelivery(_ phase: DeliveryPresentation, layout: StationLayout) {
+        switch phase {
+        case .started(let delivery, let targets, let guest, let creditIncrease, let start):
+            let grid = BoardGrid(origin: boardFrame.origin, side: layout.cellSide, displayScale: displayScale)
+            let pieces = zip(delivery.positions, delivery.order.items).compactMap { position, item in
+                targets[item].map { Receipt.Piece(id: position, item: item, start: grid.center(of: position), target: $0) }
+            }
+            receipt = Receipt(delivery: delivery, pieces: pieces, guest: guest, creditIncrease: creditIncrease, start: start)
+        case .coinStarted(let start):
+            receipt?.coinStart = start
+        case .finished(let delivery):
+            finishDelivery(delivery)
+        case .cancelled(let complete):
+            if complete, let delivery = receipt?.delivery {
+                finishDelivery(delivery)
+            } else {
+                receipt = nil
+            }
+        }
+    }
+
+    private func finishDelivery(_ delivery: Delivery) {
+        receipt = nil
+        var announcement = "납품 완료, 금화 \(delivery.credits)개"
+        if let bonus = delivery.completedOrderBatch {
+            batchBonus = bonus
+            announcement += ", 주문 묶음 완료, 보너스 금화 \(bonus.bonusCredits)개 포함"
+        }
+        AccessibilityNotification.Announcement(announcement).post()
     }
 
     /** 상점처럼 화면 전체를 덮는 곳과, 아래에서 올라오는 시트를 나눈다 */
@@ -456,7 +486,7 @@ private struct InfoBar: View {
 
         var text: String {
             switch self {
-            case .deliver: "완료를 눌러 납품해 보세요."
+            case .deliver: "납품을 눌러 보세요."
             case .merge: "같은 아이템을 겹쳐 보세요."
             case .store: "아이템을 창고로 옮겨 보세요."
             case .boardFull: "보드가 꽉 찼어요."

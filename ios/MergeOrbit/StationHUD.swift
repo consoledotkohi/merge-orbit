@@ -13,6 +13,8 @@ struct StationHUD: View {
     var onMatter: (() -> Void)?
     var closeLabel = "닫기"
     var onClose: (() -> Void)?
+    var creditsOverride: Int? = nil
+    var onCreditsCenterChange: ((CGPoint) -> Void)? = nil
 
     private var hasMultiplier: Bool { showsMultiplier && store.game.availableMultipliers.count > 1 }
 
@@ -21,6 +23,7 @@ struct StationHUD: View {
         let gapCount = onClose == nil ? 3 : 4
         let chipSpace = width - CGFloat(gapCount) * spacing - CGFloat(reservedControls) * Chip.touchSide
         let layout = HUDChipLayout(availableWidth: chipSpace)
+        let credits = creditsOverride ?? store.game.station.credits
         HStack(spacing: spacing) {
             control(onProfile) {
                 Chip(icon: .level, value: store.game.station.level,
@@ -69,10 +72,20 @@ struct StationHUD: View {
                     .frame(height: Chip.faceHeight)
             }
 
-            Chip(icon: .credits, value: store.game.station.credits,
-                 width: layout.balanceWidth, iconSlot: layout.iconSlot)
+            Chip(icon: .credits, value: credits, width: layout.balanceWidth, iconSlot: layout.iconSlot)
+                .background {
+                    if let onCreditsCenterChange {
+                        Color.clear
+                            .onGeometryChange(for: CGPoint.self) { proxy in
+                                let frame = proxy.frame(in: .named("station"))
+                                return CGPoint(x: frame.midX, y: frame.midY)
+                            } action: { center in
+                                onCreditsCenterChange(center)
+                            }
+                    }
+                }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("금화 \(store.game.station.credits)")
+                .accessibilityLabel("금화 \(credits)")
             control(onMatter) {
                 Chip(icon: .diamonds, value: store.game.station.darkMatter,
                      width: layout.balanceWidth, iconSlot: layout.iconSlot)
