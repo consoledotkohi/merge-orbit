@@ -254,6 +254,7 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
     func makeCoordinator() -> PointerPress {
         let press = PointerPress()
         press.cancelsTouchesInView = false
+        press.observeDeactivation()
         return press
     }
 
@@ -272,6 +273,14 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         view.isUserInteractionEnabled = enabled
     }
 
+    static func dismantleUIView(_ view: UIView, coordinator: PointerPress) {
+        NotificationCenter.default.removeObserver(coordinator)
+        coordinator.onPressChange = nil
+        coordinator.action = nil
+        coordinator.invalidatePress()
+        view.removeGestureRecognizer(coordinator)
+    }
+
     // Observe down immediately, even while a scroll view delays delivery to its
     // content. Stay possible until release so its pan can cancel the press.
     final class PointerPress: UIGestureRecognizer {
@@ -279,6 +288,29 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         var action: (() -> Void)?
         var onPressChange: ((Bool) -> Void)?
         weak var trackingTouch: UITouch?
+
+        func observeDeactivation() {
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(appWillDeactivate(_:)),
+                               name: UIApplication.willResignActiveNotification, object: nil)
+            center.addObserver(self, selector: #selector(sceneWillDeactivate(_:)),
+                               name: UIScene.willDeactivateNotification, object: nil)
+        }
+
+        @objc private func appWillDeactivate(_ notification: Notification) {
+            invalidatePress()
+        }
+
+        @objc private func sceneWillDeactivate(_ notification: Notification) {
+            guard let scene = view?.window?.windowScene, notification.object as? UIScene === scene else { return }
+            invalidatePress()
+        }
+
+        func invalidatePress() {
+            guard trackingTouch != nil else { return }
+            clearPress()
+            if state == .possible { state = .failed }
+        }
 
         override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
             false
@@ -320,7 +352,9 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         }
 
         private func contains(_ touch: UITouch) -> Bool {
-            guard let view, view.isUserInteractionEnabled, view.window != nil else { return false }
+            guard UIApplication.shared.applicationState == .active,
+                  let view, view.isUserInteractionEnabled, let window = view.window,
+                  window.windowScene.map({ $0.activationState == .foregroundActive }) ?? true else { return false }
             return view.bounds.contains(touch.location(in: view))
         }
 
