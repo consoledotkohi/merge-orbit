@@ -7,11 +7,14 @@ private let penguinMarketID = 25
 /** S2 마을 화면 */
 struct VillageScreen: View {
     let store: GameStore
+    let onFirstDockingRepair: (Int?) -> Void
     @State private var showsMap = false
     @State private var visitingChapter: Int?
     @State private var showsShop = false
     @State private var showsPenguinMarket = false
     @State private var notice: BuildNotice?
+    @State private var dockingGuest: GuestSpecies?
+    @State private var pendingDockingGuest: GuestSpecies?
     @State private var selectedBuildingID: Int?
     @State private var buildingPulse = 0
     @State private var showsCatalog = false
@@ -22,6 +25,7 @@ struct VillageScreen: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduced
 
+    private static let dockingGateID = 11
     private static let horizontalInset: CGFloat = 16
     private static let hudSpacing: CGFloat = 4
     private static let purple = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
@@ -44,6 +48,7 @@ struct VillageScreen: View {
         let total = buildings.reduce(0) { $0 + $1.maxStage }
         let art = RestorationVillageArt.scene(chapter: chapter)
         let selectedSite = art?.sites.first(where: { $0.id == selectedBuildingID })
+        let walkingSite = dockingGuest == nil ? selectedSite : art?.sites.first(where: { $0.id == Self.dockingGateID })
         let fullSize = CGSize(width: size.width, height: size.height + safeArea.top + safeArea.bottom)
         let rise = art?.isPortrait == true ? min(9, max(0, (740 - fullSize.height) / 8)) : 0
         // Trade top and bottom space without changing the island's scale or its scene coordinates.
@@ -59,7 +64,8 @@ struct VillageScreen: View {
                         Residents(guests: villageResidents(game: game, chapter: chapter), scale: scale,
                                   art: art, reduced: reduced)
                         VillageYuriWalker(store: store, chapter: chapter, portraitRoute: art.portraitRoute,
-                                          destination: selectedSite?.entrance, approach: selectedSite?.approach ?? [])
+                                          destination: walkingSite?.entrance, approach: walkingSite?.approach ?? [],
+                                          dockingGuest: dockingGuest)
                             .id(chapter)
                     }
                 }
@@ -126,6 +132,8 @@ struct VillageScreen: View {
             if let notice {
                 BuildCompleteOverlay(notice: notice) {
                     self.notice = nil
+                    dockingGuest = pendingDockingGuest
+                    pendingDockingGuest = nil
                     store.playPendingCutscene()
                 }
                 .transition(.opacity)
@@ -219,6 +227,7 @@ struct VillageScreen: View {
     }
 
     private func selectBuilding(_ id: Int) {
+        if id != Self.dockingGateID { dockingGuest = nil }
         focusesBuildingCard = false
         selectedBuildingID = id
         buildingPulse += 1
@@ -305,6 +314,12 @@ struct VillageScreen: View {
     private func build(_ building: Building) {
         let chapter = store.game.chapter
         guard notice == nil, store.build(building) else { return }
+        if chapter == 1, building.id == Self.dockingGateID, building.stage == 0 {
+            let orders = store.game.station.displayOrders
+            let plantOrder = orders.first { $0.item.chain == .hydrofarm }
+            pendingDockingGuest = plantOrder?.guest ?? orders.first?.guest
+            onFirstDockingRepair(plantOrder?.id)
+        }
         let finishes = building.stage + 1 == building.maxStage
         notice = BuildNotice(chapter: chapter, buildingID: building.id, name: building.name,
                              stage: building.stage + 1, maxStage: building.maxStage, unlock: finishes ? VillageSite.unlock(for: building.name) : nil)

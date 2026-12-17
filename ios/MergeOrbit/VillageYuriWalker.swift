@@ -7,6 +7,7 @@ struct VillageYuriWalker: View {
     var portraitRoute: [CGPoint]? = nil
     var destination: CGPoint? = nil
     var approach: [CGPoint] = []
+    var dockingGuest: GuestSpecies? = nil
 
     var body: some View {
         let artHeight: CGFloat = portraitRoute == nil ? 320 : 585
@@ -21,7 +22,7 @@ struct VillageYuriWalker: View {
                 VillageWalkStop(door: artPoint($0, height: artHeight),
                                 approach: approach.map { artPoint($0, height: artHeight) })
             }
-            VillageCompanions(road: road, artHeight: artHeight, stop: stop,
+            VillageCompanions(road: road, artHeight: artHeight, stop: stop, dockingGuest: dockingGuest,
                               rig: .outfit(wardrobe.equipped(.outfit)?.id),
                               paint: .equipped(wardrobe.equipped(.paint)?.id))
                 .id(chapter)
@@ -53,6 +54,7 @@ private struct VillageCompanions: View {
     let road: YuriWalkRoute
     let artHeight: CGFloat
     let stop: VillageWalkStop?
+    let dockingGuest: GuestSpecies?
     let rig: YuriWalkRig
     let paint: BiboWalkPaint
 
@@ -62,6 +64,7 @@ private struct VillageCompanions: View {
     @State private var elapsed: TimeInterval = 0
     @State private var yuri = YuriWalkPlan(actor: .yuri)
     @State private var bibo = YuriWalkPlan(actor: .bibo)
+    @State private var guestArrivalStart: TimeInterval?
 
     private var isWalking: Bool { scenePhase == .active && !reduceMotion }
 
@@ -84,6 +87,9 @@ private struct VillageCompanions: View {
                 startedAt = nil
             }
         }
+        .onChange(of: dockingGuest, initial: true) { _, guest in
+            guestArrivalStart = guest == nil ? nil : clock(.now)
+        }
         .onChange(of: stop, initial: true) { _, stop in
             let time = clock(.now)
             let nextYuri = yuri.redirect(to: stop, on: road, at: time)
@@ -105,9 +111,34 @@ private struct VillageCompanions: View {
     }
 
     private func frame(at time: TimeInterval) -> some View {
-        VillageWalkFrame(artHeight: artHeight, rig: rig, paint: paint, time: time,
-                         yuri: yuri.sample(at: time, on: road),
-                         bibo: bibo.sample(at: time, on: road))
+        let snapToGate = reduceMotion && dockingGuest != nil
+        let yuriTime = snapToGate ? yuri.begins + (yuri.journey?.duration ?? 0) : time
+        let biboTime = snapToGate ? bibo.begins + (bibo.journey?.duration ?? 0) : time
+        return VillageWalkFrame(artHeight: artHeight, rig: rig, paint: paint, time: reduceMotion ? 0 : time,
+                                yuri: yuri.sample(at: yuriTime, on: road),
+                                bibo: bibo.sample(at: biboTime, on: road))
+            .overlay {
+                if let dockingGuest, let stop {
+                    dockingArrival(dockingGuest, door: stop.door, elapsed: time - (guestArrivalStart ?? time))
+                }
+            }
+    }
+
+    private func dockingArrival(_ guest: GuestSpecies, door: CGPoint, elapsed: TimeInterval) -> some View {
+        let junction = road.nearestDistance(to: door)
+        let start = min(road.length, junction + 76)
+        let progress = reduceMotion ? 1 : min(1, max(0, elapsed / 1.9))
+        let ground = progress < 0.85
+            ? road.point(at: start + (junction - start) * (progress / 0.85))
+            : road.point(at: junction).mixed(with: door, fraction: (progress - 0.85) / 0.15)
+        let pose = progress == 1 ? "idle" : (Int(max(0, elapsed) * 6) % 2 == 0 ? "walk1" : "walk2")
+        return GeometryReader { proxy in
+            let scale = proxy.size.width / 390
+            Image(decorative: "resident-\(guest.rawValue)-\(pose)")
+                .resizable()
+                .frame(width: 38 * scale, height: 38 * scale)
+                .position(x: ground.x * scale, y: ground.y / artHeight * proxy.size.height - 13 * scale)
+        }
     }
 }
 

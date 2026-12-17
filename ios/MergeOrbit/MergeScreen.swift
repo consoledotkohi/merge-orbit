@@ -11,6 +11,8 @@ struct MergeScreen: View {
     @State private var creditsCenter: CGPoint?
     @State private var batchBonus: OrderBatchCompletion?
     @State private var page: StationPage?
+    @State private var dockingOrderID: Int?
+    @State private var orderToReveal: Int?
     @State private var storageFrame: CGRect = .zero
     @State private var dragLocation: CGPoint?
 
@@ -89,7 +91,7 @@ struct MergeScreen: View {
                         .frame(height: layout.orderHeight)
                 } else {
                     OrderStrip(store: store, portraitHeight: layout.portraitHeight,
-                               ticketHeight: layout.ticketHeight) {
+                               ticketHeight: layout.ticketHeight, orderToReveal: $orderToReveal) {
                         presentDelivery($0, layout: layout)
                     }
                 }
@@ -205,8 +207,13 @@ struct MergeScreen: View {
             StationSheet(store: store, page: $0)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-        .fullScreenCover(item: coverPage) {
-            StationCover(store: store, page: $0)
+        .fullScreenCover(item: coverPage, onDismiss: {
+            if let dockingOrderID {
+                orderToReveal = dockingOrderID
+                self.dockingOrderID = nil
+            }
+        }) { page in
+            StationCover(store: store, page: page) { dockingOrderID = $0 }
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .fullScreenCover(isPresented: Binding(get: { store.isStorageOpen }, set: { store.isStorageOpen = $0 })) {

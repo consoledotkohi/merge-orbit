@@ -45,6 +45,7 @@ struct OrderStrip: View {
     let store: GameStore
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
+    @Binding var orderToReveal: Int?
     let presentDelivery: (DeliveryPresentation) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var replacement: SupplyOrder?
@@ -57,11 +58,13 @@ struct OrderStrip: View {
     @State private var guestResponding = false
     @State private var deliveryTask: Task<Void, Never>?
 
-    init(store: GameStore, portraitHeight: CGFloat, ticketHeight: CGFloat, presentDelivery: @escaping (DeliveryPresentation) -> Void) {
+    init(store: GameStore, portraitHeight: CGFloat, ticketHeight: CGFloat, orderToReveal: Binding<Int?>,
+         presentDelivery: @escaping (DeliveryPresentation) -> Void) {
         self.store = store
         self.portraitHeight = portraitHeight
         self.ticketHeight = ticketHeight
         self.presentDelivery = presentDelivery
+        _orderToReveal = orderToReveal
         _slots = State(initialValue: store.game.station.displayOrders.map { Slot(id: $0.id) })
         _displayedBatch = State(initialValue: store.game.station.orderBatch.number)
     }
@@ -124,31 +127,53 @@ struct OrderStrip: View {
     var body: some View {
         GeometryReader { proxy in
             let layout = OrderCounterLayout(width: proxy.size.width, portraitHeight: portraitHeight, ticketHeight: ticketHeight)
-            ScrollView(.horizontal) {
-                HStack(spacing: OrderCounterLayout.spacing) {
-                    ForEach(slots) { slot in
-                        if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
-                            let cardLayout = order.isFinale
-                                ? OrderCounterLayout(width: layout.width, portraitHeight: portraitHeight,
-                                                     ticketHeight: ticketHeight, minimumTicketWidth: 158)
-                                : layout
-                            cell(order, departing: slot.leaving != nil, layout: cardLayout)
+            ScrollViewReader { scrollProxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: OrderCounterLayout.spacing) {
+                        ForEach(slots) { slot in
+                            if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
+                                let cardLayout = order.isFinale
+                                    ? OrderCounterLayout(width: layout.width, portraitHeight: portraitHeight,
+                                                         ticketHeight: ticketHeight, minimumTicketWidth: 158)
+                                    : layout
+                                cell(order, departing: slot.leaving != nil, layout: cardLayout)
+                                    .onGeometryChange(for: CGRect?.self) { geometry in
+                                        guard slot.leaving == nil, slot.id == orderToReveal else { return nil }
+                                        return geometry.frame(in: .named("orderViewport"))
+                                    } action: { frame in
+                                        guard let frame, frame.width > 0, orderToReveal == slot.id else { return }
+                                        orderToReveal = nil
+                                        if frame.maxX <= 0 || frame.minX >= layout.width {
+                                            withAnimation(reduced ? nil : .easeInOut(duration: 0.22)) {
+                                                scrollProxy.scrollTo(slot.id, anchor: .center)
+                                            }
+                                        }
+                                    }
+                                    .id(slot.id)
+                            }
                         }
                     }
+                    .scrollTargetLayout()
+                    .frame(minWidth: layout.width)
                 }
-                .scrollTargetLayout()
-                .frame(minWidth: layout.width)
+                .scrollDisabled(deliveryInProgress)
+                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollClipDisabled()
+                .clipShape(HorizontalClip())
+                .coordinateSpace(name: "orderViewport")
+                .id(displayedBatch)
             }
-            .scrollDisabled(deliveryInProgress)
-            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollClipDisabled()
-            .clipShape(HorizontalClip())
-            .id(displayedBatch)
         }
         .frame(height: height)
-        .onChange(of: orders.map(\.id)) { flushArrivals() }
+        .onChange(of: orders.map(\.id)) { _, ids in
+            if let target = orderToReveal, !ids.contains(target) { orderToReveal = nil }
+            flushArrivals()
+        }
+        .onChange(of: orderToReveal, initial: true) { _, target in
+            if let target, !orders.contains(where: { $0.id == target }) { orderToReveal = nil }
+        }
         .onAppear { settleImmediately() }
         .onDisappear { settleImmediately() }
         .onChange(of: reduced) { _, isReduced in

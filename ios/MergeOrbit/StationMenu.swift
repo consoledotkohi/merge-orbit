@@ -12,6 +12,8 @@ struct StationCover: View {
     let store: GameStore
     let page: StationPage
 
+    let onFirstDockingRepair: (Int?) -> Void
+
     /** 스크린샷용: -shopTab season */
     private static var debugTab: ShopScreen.Tab? {
         #if DEBUG
@@ -23,7 +25,7 @@ struct StationCover: View {
 
     var body: some View {
         switch page {
-        case .village: VillageScreen(store: store)
+        case .village: VillageScreen(store: store, onFirstDockingRepair: onFirstDockingRepair)
         case .map: WarpMap(chapter: store.game.chapter, showsNewRoute: store.game.isLighthouseLit)
         case .matter: ShopScreen(store: store, tab: .darkMatter)
         case .catalog: CatalogScreen(store: store)
