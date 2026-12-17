@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import MergeOrbitCore
 
 private enum DeliveryTiming {
@@ -453,34 +455,50 @@ struct OrderStrip: View {
                              layout: OrderCounterLayout, deliver: @escaping () -> Void) -> some View {
         let portrait = GuestPortrait(name: order.guestName)
         let station = store.game.station
-        return Button {
+        let touchWidth = max(OrderCounterLayout.touch, layout.portraitDiameter)
+        let touchHeight = max(OrderCounterLayout.touch, layout.portraitHeight)
+        let activation = OrderGuestActivation(order: order, ready: ready,
+                                              enabled: !hasModal && !deliveryInProgress)
+        let isCurrent = {
+            orders.first(where: { $0.id == order.id }) == order
+                && order.isReady(on: store.game.board) == ready
+        }
+        let details = {
+            if isCurrent() { openDetails(order) }
+        }
+        let tap = {
+            guard isCurrent() else { return }
             if ready { deliver() }
             else { openDetails(order) }
-        } label: {
-            portrait
-                .frame(width: layout.portraitDiameter, height: layout.portraitDiameter)
-                .overlay(alignment: .topTrailing) { guestBadge(order) }
-                .overlay {
-                    Circle()
-                        .strokeBorder(ToyPlanetPanels.panelMint.opacity(ready ? 1 : 0.55), lineWidth: ready ? 4 : 1)
-                        .allowsHitTesting(false)
-                }
-                .rotationEffect(.degrees(responding ? 7 : 0))
-                .offset(y: responding ? 3 : 0)
-                .frame(width: max(OrderCounterLayout.touch, layout.portraitDiameter),
-                       height: layout.portraitHeight, alignment: .bottom)
-                .contentShape(Rectangle())
-                .accessibilityHidden(true)
         }
-        .contextMenu {
-            Button("주문 상세") { openDetails(order) }
-        }
-        .accessibilityAction(named: Text("주문 상세")) { openDetails(order) }
-        .accessibilityHint(ready ? "길게 눌러 주문 상세 열기" : "주문 상세 열기")
-        .accessibilityLabel(ready ? "\(portrait.displayName)에게 건네기" : "\(portrait.displayName) 주문 상세")
-        .accessibilityIdentifier(ready ? "deliver-\(order.id)" : "guest-\(order.id)")
-        .accessibilityValue(orderStatus(order, ready: ready)
-                            + (station.affinityUnlocked ? ", 호감도 \(station.affinity.hearts(order.guest))단계" : ""))
+        return portrait
+            .frame(width: layout.portraitDiameter, height: layout.portraitDiameter)
+            .overlay(alignment: .topTrailing) { guestBadge(order) }
+            .overlay {
+                Circle()
+                    .strokeBorder(ToyPlanetPanels.panelMint.opacity(ready ? 1 : 0.55), lineWidth: ready ? 4 : 1)
+                    .allowsHitTesting(false)
+            }
+            .rotationEffect(.degrees(responding ? 7 : 0))
+            .offset(y: responding ? 3 : 0)
+            .frame(width: touchWidth, height: layout.portraitHeight, alignment: .bottom)
+            .accessibilityHidden(true)
+            .overlay(alignment: .bottom) {
+                OrderGuestTouch(activation: activation, tap: tap, details: details)
+                    .frame(width: touchWidth, height: touchHeight)
+                    .accessibilityRepresentation {
+                        Button(action: tap) {
+                            Color.clear.frame(width: touchWidth, height: touchHeight)
+                        }
+                        .accessibilityLabel(ready ? "\(portrait.displayName)에게 건네기" : "\(portrait.displayName) 주문 상세")
+                        .accessibilityAction(named: Text("주문 상세"), details)
+                        .accessibilityHint(ready ? "길게 눌러 주문 상세 열기" : "주문 상세 열기")
+                        .accessibilityIdentifier(ready ? "deliver-\(order.id)" : "guest-\(order.id)")
+                        .accessibilityValue(orderStatus(order, ready: ready)
+                                            + (station.affinityUnlocked ? ", 호감도 \(station.affinity.hearts(order.guest))단계" : ""))
+                        .disabled(!activation.enabled)
+                    }
+            }
     }
 
     private func guestBadge(_ order: SupplyOrder) -> some View {
@@ -558,6 +576,112 @@ struct OrderStrip: View {
 
 }
 
+
+private struct OrderGuestActivation: Equatable {
+    let order: SupplyOrder
+    let ready: Bool
+    let enabled: Bool
+}
+
+private struct OrderGuestTouch: UIViewRepresentable {
+    let activation: OrderGuestActivation
+    let tap: () -> Void
+    let details: () -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isAccessibilityElement = false
+        let recognizer = context.coordinator
+        recognizer.addTarget(recognizer, action: #selector(OrderGuestRecognizer.activate))
+        view.addGestureRecognizer(recognizer)
+        return view
+    }
+
+    func makeCoordinator() -> OrderGuestRecognizer { OrderGuestRecognizer() }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        let recognizer = context.coordinator
+        recognizer.configure(activation: activation, tap: tap, details: details)
+    }
+}
+
+private final class OrderGuestRecognizer: UIGestureRecognizer {
+    private static let holdDuration: TimeInterval = 0.4
+    private static let movementLimit: CGFloat = 10
+
+    private var activation: OrderGuestActivation?
+    private var tap: (() -> Void)?
+    private var details: (() -> Void)?
+    private var activationAtTouch: OrderGuestActivation?
+    private var touch: UITouch?
+    private var start = CGPoint.zero
+    private var downAt: TimeInterval = 0
+    private var hold: Task<Void, Never>?
+    private var held = false
+
+    func configure(activation: OrderGuestActivation, tap: @escaping () -> Void, details: @escaping () -> Void) {
+        if self.activation != activation, touch != nil, state == .possible { state = .failed }
+        self.activation = activation
+        self.tap = tap
+        self.details = details
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard activation?.enabled == true, touch == nil, touches.count == 1, let first = touches.first else {
+            state = .failed
+            return
+        }
+        touch = first
+        activationAtTouch = activation
+        start = first.location(in: nil)
+        downAt = first.timestamp
+        hold = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.holdDuration))
+            guard !Task.isCancelled else { return }
+            self?.recognize(held: true)
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch, touches.contains(touch), !withinLimit(touch) { state = .failed }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch, touches.contains(touch), withinLimit(touch) else {
+            state = .failed
+            return
+        }
+        recognize(held: touch.timestamp - downAt >= Self.holdDuration)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+
+    override func reset() {
+        hold?.cancel()
+        hold = nil
+        touch = nil
+        activationAtTouch = nil
+        held = false
+        super.reset()
+    }
+
+    private func withinLimit(_ touch: UITouch) -> Bool {
+        let point = touch.location(in: nil)
+        return hypot(point.x - start.x, point.y - start.y) <= Self.movementLimit
+    }
+
+    private func recognize(held: Bool) {
+        guard state == .possible, let touch, withinLimit(touch) else { return }
+        self.held = held
+        state = .recognized
+    }
+
+    @objc func activate() {
+        guard state == .recognized, activationAtTouch == activation else { return }
+        if held { details?() }
+        else { tap?() }
+    }
+}
 
 enum OrderRecipe {
     case catalog
