@@ -214,7 +214,7 @@ private struct ProfilePortraitPicker: View {
         if locked {
             card.accessibilityElement(children: .ignore)
                 .accessibilityLabel(portrait.name)
-                .accessibilityValue(progress.map { "잠김, 호감도 첫 하트 필요, 납품 \($0.current)/\($0.needed)" }
+                .accessibilityValue(progress.map { "잠김, 호감도 첫 하트 필요, 주문 완료 \($0.current)/\($0.needed)" }
                                     ?? "잠김, 유리 의상 획득 필요")
         } else {
             Button {
@@ -239,14 +239,14 @@ private struct AffinityCountdown: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            Text("다음 하트까지 납품 \(remaining)번").fixedSize()
+            Text("다음 하트까지 주문 완료 \(remaining)번").fixedSize()
             VStack(alignment: .leading, spacing: 2) {
                 Text("다음 하트까지")
-                Text("납품 \(remaining)번")
+                Text("주문 완료 \(remaining)번")
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("다음 하트까지 납품 \(remaining)번")
+        .accessibilityLabel("다음 하트까지 주문 완료 \(remaining)번")
     }
 }
 

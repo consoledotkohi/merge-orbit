@@ -288,7 +288,7 @@ struct LighthouseLightingPopup: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("등대 점등").font(.jua(26)).accessibilityAddTraits(.isHeader)
                 if game.finaleDelivered {
-                    Label("피날레 주문 납품 완료", systemImage: "checkmark.circle.fill")
+                    Label("피날레 주문 완료", systemImage: "checkmark.circle.fill")
                         .font(.subheadline.weight(.semibold))
                 }
                 VStack(alignment: .leading, spacing: 4) {

@@ -291,7 +291,7 @@ struct VillageScreen: View {
             .accessibilityValue(shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "")
 
             if building.requiresFinaleDelivery && !store.game.finaleDelivered {
-                Text("피날레 주문을 먼저 납품해요")
+                Text("피날레 주문을 먼저 완료해요")
                     .font(.caption.weight(.semibold))
             }
             if shortfall > 0 {

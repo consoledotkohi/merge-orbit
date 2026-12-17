@@ -281,7 +281,7 @@ struct MergeScreen: View {
 
     private func finishDelivery(_ delivery: Delivery) {
         receipt = nil
-        var announcement = "납품 완료, 금화 \(delivery.credits)개"
+        var announcement = "주문 완료, 금화 \(delivery.credits)개"
         if let bonus = delivery.completedOrderBatch {
             batchBonus = bonus
             announcement += ", 주문 묶음 완료, 보너스 금화 \(bonus.bonusCredits)개 포함"
@@ -486,14 +486,14 @@ private struct InfoBar: View {
 
         var text: String {
             switch self {
-            case .deliver: "납품을 눌러 보세요."
+            case .deliver: "준비된 손님을 눌러 건네요."
             case .merge: "같은 아이템을 겹쳐 보세요."
             case .store: "아이템을 창고로 옮겨 보세요."
             case .boardFull: "보드가 꽉 찼어요."
             case .storageFull: "보드와 창고가 꽉 찼어요."
             case .energy: "에너지가 부족해요."
             case .tidy: "정리 버튼은 아이템을 종류별로 모아요."
-            case .empty: "납품할 아이템이 아직 없어요."
+            case .empty: "주문에 필요한 아이템이 아직 없어요."
             }
         }
     }

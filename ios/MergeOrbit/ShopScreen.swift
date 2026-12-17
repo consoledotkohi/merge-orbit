@@ -1217,7 +1217,7 @@ private struct SeasonPassTab: View {
             } else {
                 Text("모든 단계를 채웠어요").font(.subheadline.bold())
             }
-            Text(pass.isActive(at: now) ? "주문을 납품하면 아이템 가치만큼 포인트가 쌓여요."
+            Text(pass.isActive(at: now) ? "주문을 완료하면 아이템 가치만큼 포인트가 쌓여요."
                  : "받지 않은 보상은 지금 받을 수 있어요.")
                 .font(.footnote)
         }
