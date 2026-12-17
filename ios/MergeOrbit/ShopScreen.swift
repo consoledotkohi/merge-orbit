@@ -1049,6 +1049,24 @@ private struct SeasonPassTab: View {
     @State private var receipt: String?
     @AccessibilityFocusState(for: .voiceOver) private var focus: Focus?
 
+    private func claimButton(_ tier: Int, reward: SeasonReward) -> some View {
+        SeasonClaimButton(label: "\(tier)단계 \(reward.title) 받기") {
+            guard let received = store.claimSeasonReward(tier: tier) else { return }
+            let result = "\(tier)단계 \(received.title) 받음"
+            receipt = result
+            if let next = store.game.seasonPass.claimableTiers.first {
+                focus = .claim(next)
+                let announcement = NSAttributedString(
+                    string: result, attributes: [.accessibilitySpeechQueueAnnouncement: true]
+                )
+                UIAccessibility.post(notification: .announcement, argument: announcement)
+            } else {
+                focus = .receipt
+            }
+        }
+        .accessibilityFocused($focus, equals: .claim(tier))
+    }
+
     /** 프리미엄 트랙 (표시만, 결제 연동 전). 기획: 유리 의상, 비보 페인트, 보드 테마, 마을 장식 3, 다이아 300, 큰 캡슐 3 */
     private static let premium: [Int: (SeasonRewardTitle, String)] = [
         3: (SeasonRewardTitle(name: "다이아", quantity: "100"), "toy-planet-hud-darkmatter"),
@@ -1095,27 +1113,7 @@ private struct SeasonPassTab: View {
                     rewardCard(tier, title: reward.displayTitle, state: "받기 가능", symbol: .gift) {
                         reward.icon
                     } action: {
-                        Button {
-                            guard let received = store.claimSeasonReward(tier: tier) else { return }
-                            let result = "\(tier)단계 \(received.title) 받음"
-                            receipt = result
-                            if let next = store.game.seasonPass.claimableTiers.first {
-                                focus = .claim(next)
-                                let announcement = NSAttributedString(
-                                    string: result, attributes: [.accessibilitySpeechQueueAnnouncement: true]
-                                )
-                                UIAccessibility.post(notification: .announcement, argument: announcement)
-                            } else {
-                                focus = .receipt
-                            }
-                        } label: {
-                            RewardClaimLabel {
-                                ClayIcon(kind: .check, size: 22)
-                            }
-                        }
-                        .buttonStyle(ClayActionStyle(tone: .action))
-                        .accessibilityLabel("\(tier)단계 \(reward.title) 받기")
-                        .accessibilityFocused($focus, equals: .claim(tier))
+                        claimButton(tier, reward: reward)
                     }
                 }
             }
@@ -1293,6 +1291,28 @@ private struct SeasonPassTab: View {
         case "board": Image(ClayIcon.Kind.merge.asset).resizable().scaledToFit()
         default: Image(image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
         }
+    }
+}
+
+private struct SeasonClaimButton: View {
+    let label: String
+    let claim: () -> Void
+    @State private var size: CGSize = .zero
+
+    var body: some View {
+        Button(action: claim) {
+            RewardClaimLabel {
+                ClayIcon(kind: .check, size: 22)
+            }
+        }
+        .buttonStyle(ClayActionStyle(tone: .action))
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
+        // SwiftUI can deliver pointer taps from outside a button's layout bounds.
+        .highPriorityGesture(SpatialTapGesture().onEnded { tap in
+            guard CGRect(origin: .zero, size: size).contains(tap.location) else { return }
+            claim()
+        })
+        .accessibilityLabel(label)
     }
 }
 
