@@ -132,9 +132,7 @@ struct CloseButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "xmark")
-                .font(.system(size: size == .standard ? 18 : 16, weight: .black))
-                .foregroundStyle(ToyPlanetSurface.ink)
+            ClayCloseGlyph(font: .system(size: size == .standard ? 18 : 16, weight: .black))
                 .frame(width: size == .standard ? 44 : 31, height: size == .standard ? 44 : 31)
                 .background {
                     if size != .glyph {
@@ -150,6 +148,13 @@ struct CloseButton: View {
 }
 
 extension View {
+    func clayTile(radius: CGFloat = 14, fill: Color, border: Color = .clear,
+                  borderWidth: CGFloat = 0) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        return background(fill, in: shape)
+            .overlay { shape.strokeBorder(border, lineWidth: borderWidth).allowsHitTesting(false) }
+    }
+
     func clayCard(radius: CGFloat = 22, inset: CGFloat = 12, tone: ClaySurface.Tone = .cream) -> some View {
         padding(inset)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -168,6 +173,12 @@ struct ClayActionStyle: ButtonStyle {
     var alignment: Alignment = .center
     var surfaceTone: ClaySurface.Tone?
     var disabledTone: ClaySurface.Tone = .locked
+    var labelFont: Font?
+    var labelColor: Color = ToyPlanetSurface.ink
+    var disabledLabelColor: Color?
+    var elevation: ClaySurface.Elevation = .standard
+    var disabledElevation: ClaySurface.Elevation?
+    var expands = true
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -182,15 +193,22 @@ struct ClayActionStyle: ButtonStyle {
         }
     }
 
+    private var defaultFont: Font {
+        switch tone {
+        case .currencyPrice, .cashPrice: .system(.subheadline, design: .rounded, weight: .heavy)
+        default: .jua(.subheadline)
+        }
+    }
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(tone == .action ? .jua(.subheadline) : .system(.subheadline, design: .rounded, weight: .heavy))
-            .foregroundStyle(ToyPlanetSurface.ink)
+            .font(labelFont ?? defaultFont)
+            .foregroundStyle(enabled ? labelColor : disabledLabelColor ?? labelColor)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(insets)
-            .frame(minWidth: 44, maxWidth: .infinity, minHeight: max(44, height), alignment: alignment)
-            .background { ClaySurface(radius: radius, tone: surface) }
+            .frame(minWidth: 44, maxWidth: expands ? .infinity : nil, minHeight: max(44, height), alignment: alignment)
+            .background { ClaySurface(radius: radius, tone: surface, elevation: enabled ? elevation : disabledElevation ?? elevation) }
             .modifier(ClayPressFeedback(pressed: configuration.isPressed, depth: reduced ? 0 : 2, shade: 0.05))
             .contentShape(Rectangle())
     }
@@ -201,9 +219,10 @@ struct CurrencyAmount: View {
     let amount: Int
     var iconSize: CGFloat = 21
     var minimumScale: CGFloat = 0.6
+    var spacing: CGFloat = 4
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: spacing) {
             CurrencyIcon(currency: currency, size: iconSize)
             Text(amount.formatted())
                 .monospacedDigit()
@@ -223,5 +242,43 @@ struct CashPriceLabel: View {
             .monospacedDigit()
             .lineLimit(1)
             .minimumScaleFactor(0.65)
+    }
+}
+
+
+struct ClayCloseGlyph: View {
+    var font: Font = .caption2.bold()
+    var tint: Color = ToyPlanetSurface.ink
+
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(font)
+            .foregroundStyle(tint)
+            .accessibilityHidden(true)
+    }
+}
+
+struct ClayTabButton<Label: View>: View {
+    let selected: Bool
+    var tone: ClaySurface.Tone = .selected
+    var idleTone: ClaySurface.Tone?
+    var radius: CGFloat = 16
+    var elevation: ClaySurface.Elevation = .standard
+    var pressDepth: CGFloat = 0
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .background {
+                    if let fill = selected ? tone : idleTone {
+                        ClaySurface(radius: radius, tone: fill, elevation: elevation)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ClayPressStyle(depth: pressDepth))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

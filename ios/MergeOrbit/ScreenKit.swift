@@ -87,6 +87,9 @@ struct ClaySky: View {
 
 enum ToyPlanetPanels {
     static let lavender = Color(red: 241.0 / 255, green: 232.0 / 255, blue: 251.0 / 255)
+    static let panelInk = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
+    static let panelCream = Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255)
+    static let panelGold = Color(red: 1, green: 201 / 255, blue: 77 / 255)
     static let pink = Color(red: 1, green: 0.66, blue: 0.81)
     static let mint = Color(red: 0.63, green: 0.90, blue: 0.76)
     static let yellow = Color(red: 1, green: 0.86, blue: 0.48)
@@ -128,7 +131,7 @@ struct TabPills<Tab: Hashable>: View {
     private func buttons(singleLine: Bool) -> some View {
         ForEach(tabs, id: \.0) { tab, title in
             let selected = tab == selection
-            Button {
+            ClayTabButton(selected: selected) {
                 withAnimation(reduced ? nil : .easeInOut(duration: 0.2)) { selection = tab }
             } label: {
                 Text(title)
@@ -140,13 +143,7 @@ struct TabPills<Tab: Hashable>: View {
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, minHeight: 52,
                            maxHeight: singleLine ? nil : .infinity)
-                    .background {
-                        if selected { ClaySurface(radius: 16, tone: .selected) }
-                    }
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(ClayPressStyle(depth: 0))
-            .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
 }
@@ -258,9 +255,7 @@ struct OverlayCard<Content: View, Actions: View>: View {
 
     var body: some View {
         ZStack {
-            ToyPlanetSurface.ink.opacity(0.55).ignoresSafeArea()
-                .onTapGesture { dismiss?() }
-                .accessibilityHidden(true)
+            ModalBackdrop(dismiss: dismiss)
             VStack(spacing: 12) {
                 if let dismiss {
                     CloseButton(action: dismiss)
@@ -277,11 +272,98 @@ struct OverlayCard<Content: View, Actions: View>: View {
             .foregroundStyle(ToyPlanetSurface.ink)
             .padding(16)
             .frame(maxWidth: 340)
-            .background { ClaySurface(radius: 24) }
+            .background { ClayPopupSurface() }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
         }
+    }
+}
+
+
+struct ModalBackdrop: View {
+    var dismiss: (() -> Void)?
+
+    var body: some View {
+        ToyPlanetSurface.ink.opacity(0.55)
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture { dismiss?() }
+            .accessibilityHidden(true)
+    }
+}
+
+struct ClayPopupSurface: View {
+    var radius: CGFloat = 24
+
+    var body: some View {
+        ClaySurface(radius: radius)
+    }
+}
+
+struct ClayPopupHeader<Lead: View>: View {
+    var spacing: CGFloat? = nil
+    let close: CloseButton
+    @ViewBuilder let lead: () -> Lead
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            lead()
+            Spacer(minLength: 0)
+            close
+        }
+    }
+}
+
+struct ClayTitle: View {
+    let title: String
+    var font: Font = .jua(.title2)
+
+    var body: some View {
+        Text(title).font(font).accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct RecipeMaterialCard<Art: View>: View {
+    var title: String? = nil
+    var detail: String? = nil
+    var symbol: String? = nil
+    var axis: Axis = .horizontal
+    var height: CGFloat? = nil
+    var fill: Color = ToyPlanetPanels.lavender
+    @ViewBuilder let art: () -> Art
+
+    var body: some View {
+        let layout = axis == .horizontal
+            ? AnyLayout(HStackLayout(spacing: 8))
+            : AnyLayout(VStackLayout(spacing: 2))
+        layout {
+            art().frame(width: 44, height: 44).accessibilityHidden(true)
+            if title != nil || detail != nil {
+                VStack(alignment: axis == .horizontal ? .leading : .center, spacing: 2) {
+                    if let detail { Text(detail) }
+                    if let title {
+                        Text(title)
+                            .font(axis == .vertical ? .jua(.caption) : .jua(.body))
+                            .lineLimit(axis == .vertical ? 1 : nil)
+                            .minimumScaleFactor(axis == .vertical ? 0.75 : 1)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            if axis == .horizontal { Spacer(minLength: 0) }
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.caption.bold())
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity)
+        .frame(height: height, alignment: axis == .vertical ? .top : .center)
+        .clayTile(fill: fill)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
