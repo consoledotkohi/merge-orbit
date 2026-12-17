@@ -992,14 +992,32 @@ private struct CosmeticPreview: View {
 
 // MARK: - 시즌 패스
 
+private struct SeasonRewardTitle {
+    let name: String
+    var quantity: String?
+
+    var spoken: String {
+        quantity.map { "\(name) \($0)" } ?? name
+    }
+
+    var text: Text {
+        let name = Text(name).font(.jua(.headline))
+        guard let quantity else { return name }
+        let amount = Text(quantity).font(.headline.monospacedDigit())
+        return Text("\(name) \(amount)")
+    }
+}
+
 extension SeasonReward {
-    var title: String {
+    var title: String { displayTitle.spoken }
+
+    fileprivate var displayTitle: SeasonRewardTitle {
         switch self {
-        case .credits(let amount): "금화 \(amount.formatted())"
-        case .energy(let amount): "에너지 \(amount)"
-        case .capsule(let level): SpecialGenerator(kind: .capsule, level: level).name
-        case .darkMatter(let amount): "다이아 \(amount)개"
-        case .cosmetic(let id): CosmeticCatalog.item(id)?.name ?? "꾸미기"
+        case .credits(let amount): SeasonRewardTitle(name: "금화", quantity: amount.formatted())
+        case .energy(let amount): SeasonRewardTitle(name: "에너지", quantity: "\(amount)")
+        case .capsule(let level): SeasonRewardTitle(name: SpecialGenerator(kind: .capsule, level: level).name)
+        case .darkMatter(let amount): SeasonRewardTitle(name: "다이아", quantity: "\(amount)개")
+        case .cosmetic(let id): SeasonRewardTitle(name: CosmeticCatalog.item(id)?.name ?? "꾸미기")
         }
     }
 
@@ -1032,11 +1050,19 @@ private struct SeasonPassTab: View {
     @AccessibilityFocusState(for: .voiceOver) private var focus: Focus?
 
     /** 프리미엄 트랙 (표시만, 결제 연동 전). 기획: 유리 의상, 비보 페인트, 보드 테마, 마을 장식 3, 다이아 300, 큰 캡슐 3 */
-    private static let premium: [Int: (String, String)] = [
-        3: ("다이아 100", "toy-planet-hud-darkmatter"), 5: ("큰 캡슐", "bonus-capsule-l"), 8: ("마을 장식", "decor"),
-        10: ("비보 페인트", "paint-picnic-thumb"), 13: ("다이아 100", "toy-planet-hud-darkmatter"), 15: ("큰 캡슐", "bonus-capsule-l"),
-        18: ("마을 장식", "decor"), 20: ("보드 테마", "board"), 23: ("다이아 100", "toy-planet-hud-darkmatter"),
-        25: ("큰 캡슐", "bonus-capsule-l"), 28: ("마을 장식", "decor"), 30: ("유리 의상", "outfit-picnic-thumb")
+    private static let premium: [Int: (SeasonRewardTitle, String)] = [
+        3: (SeasonRewardTitle(name: "다이아", quantity: "100"), "toy-planet-hud-darkmatter"),
+        5: (SeasonRewardTitle(name: "큰 캡슐"), "bonus-capsule-l"),
+        8: (SeasonRewardTitle(name: "마을 장식"), "decor"),
+        10: (SeasonRewardTitle(name: "비보 페인트"), "paint-picnic-thumb"),
+        13: (SeasonRewardTitle(name: "다이아", quantity: "100"), "toy-planet-hud-darkmatter"),
+        15: (SeasonRewardTitle(name: "큰 캡슐"), "bonus-capsule-l"),
+        18: (SeasonRewardTitle(name: "마을 장식"), "decor"),
+        20: (SeasonRewardTitle(name: "보드 테마"), "board"),
+        23: (SeasonRewardTitle(name: "다이아", quantity: "100"), "toy-planet-hud-darkmatter"),
+        25: (SeasonRewardTitle(name: "큰 캡슐"), "bonus-capsule-l"),
+        28: (SeasonRewardTitle(name: "마을 장식"), "decor"),
+        30: (SeasonRewardTitle(name: "유리 의상"), "outfit-picnic-thumb")
     ]
 
     var body: some View {
@@ -1066,7 +1092,7 @@ private struct SeasonPassTab: View {
                 }
                 ForEach(claimable, id: \.self) { tier in
                     let reward = rewards[tier - 1]
-                    rewardCard(tier, title: reward.title, state: "받기 가능", symbol: .gift) {
+                    rewardCard(tier, title: reward.displayTitle, state: "받기 가능", symbol: .gift) {
                         reward.icon
                     } action: {
                         Button {
@@ -1083,9 +1109,7 @@ private struct SeasonPassTab: View {
                                 focus = .receipt
                             }
                         } label: {
-                            Label {
-                                Text("받기")
-                            } icon: {
+                            RewardClaimLabel {
                                 ClayIcon(kind: .check, size: 22)
                             }
                         }
@@ -1109,7 +1133,7 @@ private struct SeasonPassTab: View {
                     }
                     ForEach(claimed.reversed(), id: \.self) { tier in
                         let reward = rewards[tier - 1]
-                        rewardCard(tier, title: reward.title, state: "받음", symbol: .check) {
+                        rewardCard(tier, title: reward.displayTitle, state: "받음", symbol: .check) {
                             reward.icon
                         } action: {
                             EmptyView()
@@ -1149,7 +1173,7 @@ private struct SeasonPassTab: View {
 
     private func lockedReward(_ tier: Int, reward: SeasonReward, points: Int) -> some View {
         let needed = tier * SeasonInfo.pointsPerTier - points
-        return rewardCard(tier, title: reward.title,
+        return rewardCard(tier, title: reward.displayTitle,
                           state: "잠김 · \(needed.formatted())포인트 더 필요", symbol: .lock) {
             reward.icon
         } action: {
@@ -1215,7 +1239,7 @@ private struct SeasonPassTab: View {
     }
 
     private func rewardCard<Art: View, Action: View>(
-        _ tier: Int, title: String, state: String, symbol: ClayIcon.Kind,
+        _ tier: Int, title: SeasonRewardTitle, state: String, symbol: ClayIcon.Kind,
         @ViewBuilder art: () -> Art, @ViewBuilder action: () -> Action
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1239,7 +1263,7 @@ private struct SeasonPassTab: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(tier)단계 \(title), \(state)")
+                .accessibilityLabel("\(tier)단계 \(title.spoken), \(state)")
                 action()
             }
         }
@@ -1250,9 +1274,9 @@ private struct SeasonPassTab: View {
         art.frame(width: 56, height: 56)
     }
 
-    private func rewardDetails(_ title: String, state: String, symbol: ClayIcon.Kind) -> some View {
+    private func rewardDetails(_ title: SeasonRewardTitle, state: String, symbol: ClayIcon.Kind) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.jua(.headline))
+            title.text
             Label {
                 Text(state)
             } icon: {

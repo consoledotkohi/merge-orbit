@@ -214,6 +214,30 @@ extension View {
 
 typealias ChunkyButtonStyle = ClayActionStyle
 
+struct RewardClaimLabel<Icon: View>: View {
+    var title: LocalizedStringKey = "받기"
+    var amount: Int?
+    var spacing: CGFloat = 8
+    var titleFont: Font = .jua(.subheadline)
+    var amountFont: Font = .system(.subheadline, design: .rounded, weight: .heavy).monospacedDigit()
+    @ViewBuilder let icon: () -> Icon
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            icon().accessibilityHidden(true)
+            let action = Text(title).font(titleFont)
+            if let amount {
+                let count = Text("+\(amount)").font(amountFont)
+                Text("\(count) \(action)")
+            } else {
+                action
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+}
+
 struct OverlayActionLabel: View {
     let title: LocalizedStringKey
     let symbol: String

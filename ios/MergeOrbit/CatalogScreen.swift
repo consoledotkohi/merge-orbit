@@ -111,12 +111,11 @@ struct CatalogScreen: View {
                         AccessibilityNotification.Announcement("도감 보상 에너지 \(amount) 받았어요").post()
                     }
                 } label: {
-                    HStack(spacing: 3) {
+                    RewardClaimLabel(title: rewards.pendingTotal == 0 ? "수령 완료" : "받기",
+                                     amount: rewards.pendingTotal == 0 ? nil : rewards.pendingTotal,
+                                     spacing: 3, titleFont: .jua(17),
+                                     amountFont: .system(size: 17, weight: .heavy, design: .rounded).monospacedDigit()) {
                         bolt
-                        Text(rewards.pendingTotal == 0 ? "수령 완료" : "+\(rewards.pendingTotal) 받기")
-                            .font(.jua(17))
-                            .lineLimit(1)
-                            .fixedSize()
                     }
                 }
                 .buttonStyle(ClayActionStyle(tone: .action, height: 44,
@@ -125,6 +124,7 @@ struct CatalogScreen: View {
                 .disabled(!rewards.canClaimAll)
                 .accessibilityLabel("도감 보상 에너지 \(rewards.pendingTotal) 받기")
                 .accessibilityIdentifier("catalog-claim")
+                .layoutPriority(1)
             }
             if rewards.pendingTotal > rewards.remainingCapacity {
                 Text("에너지를 사용해 보상 \(rewards.pendingTotal)개를 받을 공간을 확보해요.")

@@ -149,7 +149,7 @@ struct LevelUpOverlay: View {
             Image(asset).resizable().scaledToFit()
                 .frame(width: 36, height: 36)
                 .accessibilityHidden(true)
-            Text(title).font(.footnote.bold())
+            Text(title).font(.jua(.footnote))
             Text(amount).font(.subheadline.bold().monospacedDigit())
         }
         .padding(8)
