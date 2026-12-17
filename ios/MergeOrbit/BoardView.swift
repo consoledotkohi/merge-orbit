@@ -161,6 +161,9 @@ struct BoardView: View {
         .onChange(of: isTouchActive) { _, active in
             if !active { clearDrag() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            clearDrag()
+        }
         .rattle(reduced ? 0 : store.boardShakeToken)
         .padding(BoardGrid.rim)
         .background { ClayBoardTray() }
@@ -244,6 +247,7 @@ struct BoardView: View {
             .onEnded { value in
                 guard dragState == nil || dragState?.from == position else { return }
                 defer { clearDrag() }
+                guard UIApplication.shared.applicationState == .active else { return }
                 if dragState == nil && hypot(value.translation.width, value.translation.height) < 5 {
                     store.tap(position)
                     return
