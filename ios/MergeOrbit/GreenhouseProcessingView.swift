@@ -13,19 +13,15 @@ struct ProcessedItemArt: View {
     let item: ProcessedItem
 
     var body: some View {
-        GeometryReader { proxy in
-            Image(systemName: symbol)
-                .font(.system(size: min(proxy.size.width, proxy.size.height) * 0.77, weight: .semibold))
-                .foregroundStyle(ToyPlanetSurface.ink, ToyPlanetPanels.lavender)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
-
-    private var symbol: String {
         switch item {
-        case .tomatoBerryJuice: "takeoutbag.and.cup.and.straw.fill"
+        case .tomatoBerryJuice:
+            Image(systemName: "waterbottle.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(ToyPlanetSurface.ink, ToyPlanetPanels.lavender)
+                .scaleEffect(0.82)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
         }
     }
 }
@@ -40,74 +36,80 @@ struct GreenhouseProcessingView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text("온실 믹서기").font(.jua(20))
-                .accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
                 ForEach(item.ingredients, id: \.self) { ingredient in
                     Button {
                         openIngredient(ingredient)
                     } label: {
-                        VStack(spacing: 4) {
+                        RecipeMaterialCard(title: ingredient.name, axis: .vertical, height: 78) {
                             ItemArt(name: ingredient.assetName)
-                                .frame(width: 44, height: 44)
-                            Text("\(ingredient.name) ×1")
-                                .font(.caption.weight(.semibold))
-                                .multilineTextAlignment(.center)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 66)
                     }
-                    .buttonStyle(ClayActionStyle(tone: .action, height: 70, surfaceTone: .cream))
+                    .buttonStyle(ClayPressStyle(depth: 0))
                     .accessibilityLabel("\(ingredient.name) 한 개")
                     .accessibilityHint("제작법 열기")
                 }
 
-                VStack(spacing: 4) {
+                RecipeMaterialCard(axis: .vertical, height: 78) {
                     ProcessedItemArt(item: item)
-                        .frame(width: 44, height: 44)
-                    Text(item.displayName)
-                        .font(.caption.weight(.semibold))
-                        .multilineTextAlignment(.center)
                 }
-                .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("결과, \(item.displayName) 한 개")
             }
 
             if store.game.isProcessingUnlocked {
                 TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    controls(at: clock.date)
-                }
-                if let message {
-                    Text(message)
-                        .font(.footnote.weight(.semibold))
-                        .accessibilityAddTraits(.updatesFrequently)
+                    let phase = store.greenhousePhase(at: clock.date)
+                    status(for: phase)
+                    controls(for: phase)
+                    feedback(for: phase)
                 }
             } else {
+                status(for: .idle)
                 Text("온실을 완공하면 가공할 수 있어요.")
                     .font(.footnote)
-                duration
+                    .frame(minHeight: 44)
+                feedback(for: .idle, locked: true)
             }
         }
     }
 
+    private var hasIngredients: Bool {
+        store.greenhouseInputs(for: item).count == item.ingredients.count
+    }
+
+    private func feedback(for phase: Processing.Phase, locked: Bool = false) -> some View {
+        let text = message ?? (phase == .idle && !locked && !hasIngredients
+                               ? "보드에 재료를 한 개씩 준비해 주세요." : nil)
+        return Text(text ?? "")
+            .font(.footnote.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .top)
+            .accessibilityHidden(text == nil)
+            .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private func status(for phase: Processing.Phase) -> some View {
+        let label: String = switch phase {
+        case .idle: "\(Int(store.game.processingDuration))초"
+        case .running(let remaining): "\(Int(ceil(remaining)))초 남음"
+        case .ready: "가공 완료"
+        }
+        return Text(label)
+            .font(.footnote.monospacedDigit())
+            .frame(maxWidth: .infinity, minHeight: 18)
+            .accessibilityAddTraits(.updatesFrequently)
+    }
+
     @ViewBuilder
-    private func controls(at date: Date) -> some View {
-        switch store.greenhousePhase(at: date) {
+    private func controls(for phase: Processing.Phase) -> some View {
+        switch phase {
         case .idle:
-            duration
-            let available = store.greenhouseInputs(for: item).count == item.ingredients.count
-            if !available {
-                Text("보드에 재료를 한 개씩 준비해 주세요.")
-                    .font(.footnote)
-            }
             action("가공 시작") {
                 message = store.startGreenhouseProcessing(item) ? nil : "보드의 재료를 다시 확인해 주세요."
             }
-            .disabled(!available)
-        case .running(let remaining):
-            Text("가공 중 · \(Int(ceil(remaining)))초 남음")
-                .font(.footnote.monospacedDigit())
-                .accessibilityAddTraits(.updatesFrequently)
+            .disabled(!hasIngredients)
+        case .running:
             action("가공 취소") {
                 if store.cancelGreenhouseProcessing() {
                     message = nil
@@ -118,7 +120,6 @@ struct GreenhouseProcessingView: View {
                 }
             }
         case .ready:
-            Text("가공 완료").font(.footnote.weight(.semibold))
             action("수령") {
                 switch store.claimGreenhouseProcessing() {
                 case .claimed: message = nil
@@ -127,11 +128,6 @@ struct GreenhouseProcessingView: View {
                 }
             }
         }
-    }
-
-    private var duration: some View {
-        Text("첫 가공 15초 · 이후 45초")
-            .font(.footnote)
     }
 
     private func action(_ title: LocalizedStringKey, perform: @escaping () -> Void) -> some View {

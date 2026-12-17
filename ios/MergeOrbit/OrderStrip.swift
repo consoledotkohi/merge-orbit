@@ -189,9 +189,8 @@ struct OrderStrip: View {
         let left = max(0, Int(ceil(order.freeReplacementAt.timeIntervalSince(now))))
         let name = GuestPortrait(name: order.guestName).displayName
 
-        return OrderPopup(close: { replacement = nil }) {
+        return OrderPopup(title: Text(name), close: { replacement = nil }) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(name).font(.jua(.title3)).accessibilityAddTraits(.isHeader)
                 Text(orderStatus(order, ready: order.isReady(on: store.game.board)))
                 if station.affinityUnlocked {
                     GuestAffinity(name: order.guestName,
@@ -231,7 +230,7 @@ struct OrderStrip: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background { Color.black.opacity(0.42).ignoresSafeArea() }
+        .background { ModalBackdrop() }
         .presentationBackground(.clear)
         .presentationDetents([.large])
     }
@@ -578,8 +577,6 @@ enum OrderRecipe {
 
 private enum OrderPopupStyle {
     static let ink = Color(red: 74 / 255, green: 47 / 255, blue: 110 / 255)
-    static let cream = Color(red: 255 / 255, green: 246 / 255, blue: 232 / 255)
-    static let edge = Color(red: 228 / 255, green: 211 / 255, blue: 243 / 255)
     static let tile = Color(red: 241 / 255, green: 232 / 255, blue: 251 / 255)
     static let mint = Color(red: 170 / 255, green: 231 / 255, blue: 202 / 255)
 }
@@ -587,6 +584,8 @@ private enum OrderPopupStyle {
 private struct OrderPopup<Content: View>: View {
     var scrollID: [Cell] = []
     var back: (() -> Void)?
+    let title: Text
+    var titleFocus: AccessibilityFocusState<Bool>.Binding?
     let close: () -> Void
     @ViewBuilder let content: () -> Content
 
@@ -594,12 +593,17 @@ private struct OrderPopup<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            ClayPopupHeader(spacing: 8, close: CloseButton(size: .compact, action: close)) {
                 if let back {
                     control("뒤로", symbol: "chevron.backward", fill: OrderPopupStyle.tile, action: back)
+                } else {
+                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
-                Spacer(minLength: 8)
-                CloseButton(size: .compact, action: close)
+                if let titleFocus {
+                    heading.accessibilityFocused(titleFocus)
+                } else {
+                    heading
+                }
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -620,7 +624,7 @@ private struct OrderPopup<Content: View>: View {
         }
         .font(.body)
         .foregroundStyle(OrderPopupStyle.ink)
-        .background { ClaySurface(radius: 28) }
+        .background { ClayPopupSurface(radius: 28) }
         .frame(maxWidth: 330)
         .padding(.horizontal, 12)
         .padding(.top, 12)
@@ -628,6 +632,13 @@ private struct OrderPopup<Content: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
+    }
+
+    private var heading: some View {
+        title.font(.jua(.title3))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func control(_ title: String, symbol: String, fill: Color, action: @escaping () -> Void) -> some View {
@@ -700,18 +711,17 @@ struct OrderRecipePopup: View {
 
     private var title: String {
         if choosing { return "제작법을 볼 품목" }
-        if case .item(let item) = product { return itemTitle(item) }
+        if case .item(let item) = product {
+            if case .processing(let machine, _, _) = recipe(item) { return machine }
+            return itemTitle(item)
+        }
         return product.orderName
     }
 
     var body: some View {
-        OrderPopup(scrollID: path, back: path.isEmpty ? nil : { path.removeLast() }, close: close) {
+        OrderPopup(scrollID: path, back: path.isEmpty ? nil : { path.removeLast() },
+                   title: Text(title), titleFocus: $titleFocused, close: close) {
             VStack(spacing: 12) {
-                Text(title).font(.jua(.title3))
-                    .multilineTextAlignment(.center)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityFocused($titleFocused)
-
                 if choosing {
                     ForEach(choices) { choice in
                         productButton(choice.cell, detail: choice.detail)
@@ -721,13 +731,7 @@ struct OrderRecipePopup: View {
                 }
             }
         }
-        .background {
-            Color.black.opacity(0.72).ignoresSafeArea()
-                .contentShape(Rectangle())
-                // 딤이 바깥 탭을 소비해 뒤 화면의 주문·보드 버튼은 눌리지 않는다.
-                .onTapGesture { close() }
-                .accessibilityHidden(true)
-        }
+        .background { ModalBackdrop(dismiss: close) }
         .onAppear { titleFocused = true }
         .onChange(of: path) { titleFocused = true }
     }
@@ -739,8 +743,8 @@ struct OrderRecipePopup: View {
             case .catalog:
                 source(for: item.chain)
                 stages(for: item)
-            case .processing(let machine, let inputs, let duration):
-                recipePanel(title: machine, result: item) {
+            case .processing(_, let inputs, let duration):
+                recipePanel(result: item) {
                     Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
                     ForEach(inputs.indices, id: \.self) { index in
                         let input = inputs[index]
@@ -758,10 +762,9 @@ struct OrderRecipePopup: View {
     }
 
     private func recipePanel<Inputs: View>(
-        title: String, result: Item, @ViewBuilder inputs: () -> Inputs
+        result: Item, @ViewBuilder inputs: () -> Inputs
     ) -> some View {
         VStack(spacing: 10) {
-            Text(title).font(.jua(.headline)).accessibilityAddTraits(.isHeader)
             inputs()
             Image(systemName: "arrow.down")
                 .foregroundStyle(OrderPopupStyle.ink)
@@ -816,27 +819,9 @@ struct OrderRecipePopup: View {
 
     private func productRow(_ cell: Cell, detail: String?, symbol: String?) -> some View {
         let title = if case .item(let item) = cell { itemTitle(item) } else { cell.orderName }
-        return HStack(spacing: 8) {
+        return RecipeMaterialCard(title: title, detail: detail, symbol: symbol, fill: OrderPopupStyle.tile) {
             OrderProductArt(cell: cell)
-                .frame(width: 44, height: 44)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                if let detail { Text(detail) }
-                Text(title).font(.jua(.body))
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.caption.bold())
-                    .foregroundStyle(OrderPopupStyle.ink)
-                    .accessibilityHidden(true)
-            }
         }
-        .padding(6)
-        .background(OrderPopupStyle.tile, in: RoundedRectangle(cornerRadius: 14))
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 
     private func itemTitle(_ item: Item) -> String { "Lv\(item.level) \(item.name)" }
@@ -910,13 +895,7 @@ private struct OrderProductArt: View {
     var body: some View {
         switch cell {
         case .item(let item): ItemArt(name: item.assetName)
-        case .processed(.tomatoBerryJuice):
-            Image(systemName: "takeoutbag.and.cup.and.straw.fill")
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(ToyPlanetSurface.ink, ToyPlanetPanels.lavender)
-                .scaleEffect(0.82)
-                .accessibilityHidden(true)
+        case .processed(let item): ProcessedItemArt(item: item)
         default: EmptyView()
         }
     }

@@ -4,12 +4,13 @@ import SwiftUI
 /// Supply a parent width to use it in either a compact row or an equal-width toolbar.
 struct ToyPlanetButton: View {
     enum Kind {
-        case storage, tidy, village, catalog, shop, merge, wardrobe
+        case storage, tidy, mixer, village, catalog, shop, merge, wardrobe
 
         var title: LocalizedStringKey {
             switch self {
             case .storage: "창고"
             case .tidy: "정리"
+            case .mixer: "온실 믹서기"
             case .village: "마을"
             case .catalog: "도감"
             case .shop: "상점"
@@ -18,10 +19,11 @@ struct ToyPlanetButton: View {
             }
         }
 
-        fileprivate var asset: String {
+        fileprivate var asset: String? {
             switch self {
             case .storage: "toy-planet-storage"
             case .tidy: "toy-planet-tidy"
+            case .mixer: nil
             case .village: "toy-planet-village"
             case .catalog: "clay-catalog"
             case .shop: "toy-planet-hud-shop-bag"
@@ -53,7 +55,7 @@ struct ToyPlanetButton: View {
         fileprivate var tone: ClaySurface.Tone {
             switch self {
             case .storage: .mint
-            case .tidy, .merge: .gold
+            case .tidy, .mixer, .merge: .gold
             case .village, .catalog, .shop, .wardrobe: .selected
             }
         }
@@ -86,10 +88,9 @@ struct ToyPlanetButton: View {
             let pointSize = min(labelSize, 20)
             GeometryReader { proxy in
                 if let tabIconSize {
-                    let artwork = tabIconSize * kind.tabArtwork.scale
-                    Image(decorative: kind.asset)
-                        .resizable().scaledToFit()
-                        .frame(width: artwork, height: artwork)
+                    let artworkSide = tabIconSize * kind.tabArtwork.scale
+                    artwork
+                        .frame(width: artworkSide, height: artworkSide)
                         .offset(y: kind.tabArtwork.baseline)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if iconOnly {
@@ -98,18 +99,18 @@ struct ToyPlanetButton: View {
                     let offset: CGSize = if navigationScale != nil {
                         CGSize(width: kind == .village ? proxy.size.width * 0.003 : 0,
                                height: proxy.size.height * 0.01)
+                    } else if kind == .tidy {
+                        CGSize(width: side * 0.01, height: side * 0.014)
                     } else {
                         CGSize(width: 0, height: badge == nil ? 0 : 2)
                     }
-                    Image(decorative: kind.asset)
-                        .resizable().scaledToFit()
+                    artwork
                         .frame(width: side, height: side)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .offset(offset)
                 } else if let labeledSize {
                     VStack(spacing: 3) {
-                        Image(decorative: kind.asset)
-                            .resizable().scaledToFit()
+                        artwork
                             .frame(width: labeledSize.artwork, height: labeledSize.artwork)
                             .accessibilityHidden(true)
                         Text(kind.title)
@@ -128,8 +129,7 @@ struct ToyPlanetButton: View {
                     VStack(spacing: artworkGap) {
                         Color.clear.frame(height: artHeight)
                             .overlay {
-                                Image(kind.asset)
-                                    .resizable().scaledToFit()
+                                artwork
                                     .frame(width: canvas, height: canvas)
                                     .accessibilityHidden(true)
                             }
@@ -178,6 +178,43 @@ struct ToyPlanetButton: View {
         .accessibilityLabel(kind.title)
         .accessibilityValue(badge ?? "")
         .frame(width: labeledSize?.width ?? side, height: labeledSize?.height ?? side)
+    }
+
+    @ViewBuilder private var artwork: some View {
+        if let asset = kind.asset {
+            Image(decorative: asset).resizable().scaledToFit()
+        } else {
+            // Temporary blender silhouette until the dedicated artwork is available.
+            Canvas { context, size in
+                let side = min(size.width, size.height)
+                let unit = side / 40
+                context.translateBy(x: (size.width - side) / 2, y: (size.height - side) / 2)
+                context.scaleBy(x: unit, y: unit)
+                context.translateBy(x: -0.7, y: 0)
+                let jar = Path { path in
+                    path.move(to: CGPoint(x: 9, y: 7))
+                    path.addLine(to: CGPoint(x: 29, y: 7))
+                    path.addLine(to: CGPoint(x: 25, y: 24))
+                    path.addLine(to: CGPoint(x: 13, y: 24))
+                    path.closeSubpath()
+                }
+                let ink = GraphicsContext.Shading.color(ToyPlanetSurface.ink)
+                context.fill(jar, with: .color(ToyPlanetPanels.lavender))
+                context.stroke(jar, with: ink, style: StrokeStyle(lineWidth: 2, lineJoin: .round))
+                let lid = CGRect(x: 8, y: 4, width: 22, height: 4)
+                let base = CGRect(x: 9, y: 25, width: 20, height: 11)
+                context.fill(Path(roundedRect: lid, cornerRadius: 2), with: ink)
+                context.fill(Path(roundedRect: base, cornerRadius: 4), with: ink)
+                context.fill(Path(ellipseIn: CGRect(x: 17, y: 29, width: 4, height: 4)),
+                             with: .color(ToyPlanetSurface.cream))
+                let handle = Path { path in
+                    path.move(to: CGPoint(x: 29, y: 10))
+                    path.addQuadCurve(to: CGPoint(x: 27, y: 20), control: CGPoint(x: 38, y: 15))
+                }
+                context.stroke(handle, with: ink, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+            .accessibilityHidden(true)
+        }
     }
 
 }

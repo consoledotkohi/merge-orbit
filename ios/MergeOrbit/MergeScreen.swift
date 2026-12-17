@@ -450,19 +450,10 @@ private struct BottomBar: View {
     }
 
     private var greenhouse: some View {
-        Button {
+        ToyPlanetButton(kind: .mixer, compact: layout.compact, iconOnly: true) {
             recipeItem = RecipeProduct(cell: .processed(.tomatoBerryJuice))
-        } label: {
-            VStack(spacing: 0) {
-                ProcessedItemArt(item: .tomatoBerryJuice)
-                    .frame(width: 24, height: 24)
-                Text("믹서기").font(.jua(10))
-                    .foregroundStyle(ToyPlanetSurface.ink)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
         }
-        .accessibilityLabel("온실 믹서기")
+        .accessibilityIdentifier("merge-mixer")
     }
 
     private var info: some View {
@@ -501,54 +492,10 @@ private struct InfoBar: View {
         return SkipOffer(position: position, pieceID: pieceID, source: source, cost: cost)
     }
 
-    private enum BoardGuidance {
-        case deliver, merge, store, boardFull, storageFull, energy, tidy, empty
-
-        var text: String {
-            switch self {
-            case .deliver: "준비된 손님을 눌러 건네요."
-            case .merge: "같은 아이템을 겹쳐 보세요."
-            case .store: "아이템을 창고로 옮겨 보세요."
-            case .boardFull: "보드가 꽉 찼어요."
-            case .storageFull: "보드와 창고가 꽉 찼어요."
-            case .energy: "에너지가 부족해요."
-            case .tidy: "정리 버튼은 아이템을 종류별로 모아요."
-            case .empty: "주문에 필요한 아이템이 아직 없어요."
-            }
-        }
-    }
-
-    private var guidance: BoardGuidance {
-        let game = store.game
-        if game.station.orders.contains(where: { $0.isReady(on: game.board) }) { return .deliver }
-        var candidates: [Cell] = []
-        var hasItem = false
-        for position in BoardLayout.allPositions {
-            let cell = game.board[position]
-            guard cell.isMovable else { continue }
-            if candidates.contains(where: { MergeGame.merge($0, cell) != nil }) { return .merge }
-            candidates.append(cell)
-            if case .item = cell { hasItem = true }
-        }
-        if game.board.emptyCount == 0 {
-            let hasRoom = game.storage.count < game.storageCapacity
-            if hasRoom && hasItem { return .store }
-            return hasRoom ? .boardFull : .storageFull
-        }
-        if game.energy.current < game.multiplier.energyCost { return .energy }
-        return hasItem ? .tidy : .empty
-    }
-
     var body: some View {
         let current = offer
         let selection = store.selected.map { store.game.board[$0] }
-        let boardGuidance = guidance
-        let opensEnergy = switch selection {
-        case .item, .processed, .special, .energyBox, .energyPiece: false
-        case .generator: store.game.board.emptyCount > 0
-            && store.game.energy.current < store.game.multiplier.energyCost
-        default: boardGuidance == .energy
-        }
+        let opensEnergy = canOpenEnergy(for: selection)
         Button {
             if let current {
                 if pending == nil && offer == current { pending = current }
@@ -558,7 +505,7 @@ private struct InfoBar: View {
                 openInfo()
             }
         } label: {
-            content(selection, guidance: boardGuidance, opensEnergy: opensEnergy)
+            content(selection, opensEnergy: opensEnergy)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .contextMenu {
@@ -582,7 +529,7 @@ private struct InfoBar: View {
         }
     }
 
-    private func content(_ selection: Cell?, guidance: BoardGuidance, opensEnergy: Bool) -> some View {
+    private func content(_ selection: Cell?, opensEnergy: Bool) -> some View {
         let summary = switch selection {
         case .item(let item):
             ("\(item.name) \(item.level)단계", item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")
@@ -597,34 +544,20 @@ private struct InfoBar: View {
         case .energyPiece(let piece):
             ("에너지 +\(piece.amount)", energyPieceDetail(amount: piece.amount))
         default:
-            (guidance.text, "")
+            (boardStatus(opensEnergy: opensEnergy), "")
         }
         let titleFont: Font = switch selection {
         case .item, .processed, .generator, .special, .energyBox, .energyPiece: .jua(.subheadline)
         default: .system(.subheadline, design: .rounded, weight: .heavy)
         }
         return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(summary.0)
-                    .font(titleFont)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
-                    .layoutPriority(1)
-                if case .special = selection {
-                    detail(selection)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
-                } else if !summary.1.isEmpty {
-                    Text(summary.1)
-                        .font(.system(.caption, design: .rounded, weight: .semibold))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
-                }
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(visibleTitle(selection, title: summary.0, opensEnergy: opensEnergy))
+                .font(titleFont)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.leading, 10)
+                .padding(.trailing, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             Image(decorative: offer != nil ? "clay-timer" : opensEnergy ? "toy-planet-hud-bolt" : "clay-info")
                 .resizable().scaledToFit()
@@ -657,35 +590,52 @@ private struct InfoBar: View {
         if source.kind == .starlightLens { return "탭해서 별빛 융합" }
         let remaining = "남은 \(source.remaining(at: store.now))회"
         guard let offer else { return remaining }
-        return "\(remaining). 다이아 \(offer.cost)개로 건너뛰기"
+        let seconds = Int(ceil((source.cooldownUntil ?? store.now).timeIntervalSince(store.now)))
+        return "\(remaining). \(seconds)초 남음. 다이아 \(offer.cost)개로 건너뛰기"
     }
 
-    @ViewBuilder
-    private func detail(_ cell: Cell?) -> some View {
-        switch cell {
-        case .special(let source) where source.kind == .starlightLens:
-            Text(specialDetail(source))
-        case .special(let source):
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 3) {
-                    Text("남은 \(source.remaining(at: store.now))회")
-                    if let until = source.cooldownUntil, until > store.now {
-                        let seconds = Int(ceil(until.timeIntervalSince(store.now)))
-                        Text(String(format: "%02d:%02d", seconds / 60, seconds % 60)).monospacedDigit()
-                    }
-                }
-                if let offer {
-                    HStack(spacing: 3) {
-                        Text("건너뛰기").font(.jua(.caption))
-                        CurrencyIcon(currency: .darkMatter, size: 13)
-                        Text("\(offer.cost)")
-                    }
-                    .foregroundStyle(ToyPlanetSurface.ink)
-                }
+    private func canOpenEnergy(for selection: Cell?) -> Bool {
+        let game = store.game
+        guard game.board.emptyCount > 0, game.energy.current < game.multiplier.energyCost else { return false }
+        switch selection {
+        case .item, .processed, .special, .energyBox, .energyPiece:
+            return false
+        case .generator:
+            return true
+        default:
+            guard !game.station.orders.contains(where: { $0.isReady(on: game.board) }) else { return false }
+            var candidates: [Cell] = []
+            for position in BoardLayout.allPositions {
+                let cell = game.board[position]
+                guard cell.isMovable else { continue }
+                if candidates.contains(where: { MergeGame.merge($0, cell) != nil }) { return false }
+                candidates.append(cell)
             }
-        default: EmptyView()
+            return true
         }
     }
+
+    private func boardStatus(opensEnergy: Bool) -> String {
+        if store.game.board.emptyCount == 0 { return "보드가 꽉 찼어요" }
+        if opensEnergy { return "에너지가 부족해요" }
+        return "도감"
+    }
+
+    private func visibleTitle(_ cell: Cell?, title: String, opensEnergy: Bool) -> String {
+        if case .generator = cell, opensEnergy || store.game.board.emptyCount == 0 {
+            return boardStatus(opensEnergy: opensEnergy)
+        }
+        if let offer, let until = offer.source.cooldownUntil {
+            let seconds = Int(ceil(until.timeIntervalSince(store.now)))
+            let remaining = String(format: "%02d:%02d", seconds / 60, seconds % 60)
+            return "\(remaining) · 다이아 \(offer.cost)"
+        }
+        if case .special(let source) = cell, source.kind != .starlightLens {
+            return "\(source.name) · \(source.remaining(at: store.now))회"
+        }
+        return title
+    }
+
 }
 
 private struct InfoCardFace: Shape {

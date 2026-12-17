@@ -499,6 +499,8 @@ public struct MergeGame: Codable, Sendable {
 
     // MARK: 온실 가공
 
+    public var processingDuration: TimeInterval { processing.nextDuration }
+
     public var isProcessingUnlocked: Bool { station.projects.completed(12) }
 
     /// 남은 시간을 갱신한다. 완성품은 보드로 수령할 때까지 슬롯에 남는다.
