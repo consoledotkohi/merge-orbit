@@ -1050,7 +1050,7 @@ private struct SeasonPassTab: View {
     @AccessibilityFocusState(for: .voiceOver) private var focus: Focus?
 
     private func claimButton(_ tier: Int, reward: SeasonReward) -> some View {
-        SeasonClaimButton(label: "\(tier)단계 \(reward.title) 받기") {
+        BoundedClayAction(actionID: tier, style: ClayActionStyle(tone: .action)) {
             guard let received = store.claimSeasonReward(tier: tier) else { return }
             let result = "\(tier)단계 \(received.title) 받음"
             receipt = result
@@ -1063,7 +1063,12 @@ private struct SeasonPassTab: View {
             } else {
                 focus = .receipt
             }
+        } label: {
+            RewardClaimLabel {
+                ClayIcon(kind: .check, size: 22)
+            }
         }
+        .accessibilityLabel("\(tier)단계 \(reward.title) 받기")
         .accessibilityFocused($focus, equals: .claim(tier))
     }
 
@@ -1291,28 +1296,6 @@ private struct SeasonPassTab: View {
         case "board": Image(ClayIcon.Kind.merge.asset).resizable().scaledToFit()
         default: Image(image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
         }
-    }
-}
-
-private struct SeasonClaimButton: View {
-    let label: String
-    let claim: () -> Void
-    @State private var size: CGSize = .zero
-
-    var body: some View {
-        Button(action: claim) {
-            RewardClaimLabel {
-                ClayIcon(kind: .check, size: 22)
-            }
-        }
-        .buttonStyle(ClayActionStyle(tone: .action))
-        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
-        // SwiftUI can deliver pointer taps from outside a button's layout bounds.
-        .highPriorityGesture(SpatialTapGesture().onEnded { tap in
-            guard CGRect(origin: .zero, size: size).contains(tap.location) else { return }
-            claim()
-        })
-        .accessibilityLabel(label)
     }
 }
 

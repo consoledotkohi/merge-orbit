@@ -103,12 +103,12 @@ struct GreenhouseProcessingView: View {
     private func controls(for phase: Processing.Phase) -> some View {
         switch phase {
         case .idle:
-            action("가공 시작") {
+            action("가공 시작", phase: .idle) {
                 message = store.startGreenhouseProcessing(item) ? nil : "보드의 재료를 다시 확인해 주세요."
             }
             .disabled(!hasIngredients)
         case .running:
-            action("가공 취소") {
+            action("가공 취소", phase: .running) {
                 if store.cancelGreenhouseProcessing() {
                     message = nil
                 } else if case .running = store.greenhousePhase(at: .now) {
@@ -118,7 +118,7 @@ struct GreenhouseProcessingView: View {
                 }
             }
         case .ready:
-            action("수령") {
+            action("수령", phase: .ready) {
                 switch store.claimGreenhouseProcessing() {
                 case .claimed: message = nil
                 case .boardFull: message = "보드에 빈 칸을 만들면 수령할 수 있어요."
@@ -128,8 +128,15 @@ struct GreenhouseProcessingView: View {
         }
     }
 
-    private func action(_ title: LocalizedStringKey, perform: @escaping () -> Void) -> some View {
-        Button(title, action: perform)
-            .buttonStyle(ClayActionStyle(tone: .action, height: 44, surfaceTone: .mint))
+    private enum ActionPhase: Hashable {
+        case idle, running, ready
+    }
+
+    private func action(_ title: LocalizedStringKey, phase: ActionPhase, perform: @escaping () -> Void) -> some View {
+        BoundedClayAction(actionID: phase,
+                          style: ClayActionStyle(tone: .action, height: 44, surfaceTone: .mint),
+                          action: perform) {
+            Text(title)
+        }
     }
 }

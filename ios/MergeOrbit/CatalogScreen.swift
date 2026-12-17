@@ -106,7 +106,12 @@ struct CatalogScreen: View {
                     .minimumScaleFactor(0.75)
                     .accessibilityIdentifier("catalog-discoveries")
                 Spacer(minLength: 0)
-                Button {
+                BoundedClayAction(
+                    actionID: rewards.pendingTotal,
+                    style: ClayActionStyle(tone: .action, height: 44,
+                                           insets: EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 13),
+                                           elevation: .low, expands: false)
+                ) {
                     if case .claimed(let amount) = store.claimAllCatalogRewards() {
                         AccessibilityNotification.Announcement("도감 보상 에너지 \(amount) 받았어요").post()
                     }
@@ -118,9 +123,6 @@ struct CatalogScreen: View {
                         bolt
                     }
                 }
-                .buttonStyle(ClayActionStyle(tone: .action, height: 44,
-                                             insets: EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 13),
-                                             elevation: .low, expands: false))
                 .disabled(!rewards.canClaimAll)
                 .accessibilityLabel(rewards.pendingTotal == 0
                                     ? "도감 보상 수령 완료"

@@ -89,6 +89,7 @@ struct StarlightLensPopup: View {
         let fusion = store.game.starlightSlots[index]
         let remaining = fusion?.remaining(at: now) ?? 0
         let ready = fusion != nil && remaining <= 0
+        let title: LocalizedStringKey = fusion == nil ? "재료 선택" : ready ? "수령" : "가속"
         return VStack(spacing: 7) {
             Text(fusion == nil ? "빈 슬롯" : ready ? "완료" : "융합 중")
                 .font(.jua(16))
@@ -105,7 +106,10 @@ struct StarlightLensPopup: View {
             } else {
                 Color.clear.frame(height: 4).accessibilityHidden(true)
             }
-            Button(fusion == nil ? "재료 선택" : ready ? "수령" : "가속") {
+            BoundedClayAction(
+                actionID: SlotAction(readyAt: fusion?.readyAt, ready: ready),
+                style: ClayActionStyle(tone: .action, height: 44, surfaceTone: fusion == nil ? .cream : .mint)
+            ) {
                 message = nil
                 if let fusion {
                     if ready {
@@ -123,14 +127,20 @@ struct StarlightLensPopup: View {
                     quote = nil
                     choosingSlot = index
                 }
+            } label: {
+                Text(title)
             }
-            .buttonStyle(ClayActionStyle(tone: .action, height: 44, surfaceTone: fusion == nil ? .cream : .mint))
             .accessibilityIdentifier("starlight-slot-\(index)")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
         .background { ClaySurface(radius: 16, tone: fusion == nil ? .gold : ready ? .mint : .violet) }
+    }
+
+    private struct SlotAction: Hashable {
+        let readyAt: Date?
+        let ready: Bool
     }
 
     private func slotDetail(_ fusion: StarlightFusion?, remaining: TimeInterval) -> String {

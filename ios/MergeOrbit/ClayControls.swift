@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 struct ClayArtShadow: View {
     let width: CGFloat
@@ -179,6 +181,7 @@ struct ClayActionStyle: ButtonStyle {
     var elevation: ClaySurface.Elevation = .standard
     var disabledElevation: ClaySurface.Elevation?
     var expands = true
+    var pointerPressed = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -209,8 +212,123 @@ struct ClayActionStyle: ButtonStyle {
             .padding(insets)
             .frame(minWidth: 44, maxWidth: expands ? .infinity : nil, minHeight: max(44, height), alignment: alignment)
             .background { ClaySurface(radius: radius, tone: surface, elevation: enabled ? elevation : disabledElevation ?? elevation) }
-            .modifier(ClayPressFeedback(pressed: configuration.isPressed, depth: reduced ? 0 : 2, shade: 0.05))
+            .modifier(ClayPressFeedback(pressed: configuration.isPressed || pointerPressed, depth: reduced ? 0 : 2, shade: 0.05))
             .contentShape(Rectangle())
+    }
+}
+
+/// Keeps the native Button for focus and activation while UIKit tracks pointer
+/// contacts against the unshifted layout bounds.
+struct BoundedClayAction<Label: View>: View {
+    let actionID: AnyHashable
+    let style: ClayActionStyle
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    @Environment(\.isEnabled) private var enabled
+    @State private var pressed = false
+
+    var body: some View {
+        var style = style
+        style.pointerPressed = enabled && pressed
+        return Button(action: action, label: label)
+            .buttonStyle(style)
+            .allowsHitTesting(false)
+            .overlay {
+                BoundedActionTouchSurface(actionID: actionID, enabled: enabled, action: action) {
+                    pressed = $0
+                }
+                .accessibilityHidden(true)
+            }
+            .onChange(of: actionID) { pressed = false }
+            .onChange(of: enabled) { pressed = false }
+    }
+}
+
+private struct BoundedActionTouchSurface: UIViewRepresentable {
+    let actionID: AnyHashable
+    let enabled: Bool
+    let action: () -> Void
+    let onPressChange: (Bool) -> Void
+
+    func makeCoordinator() -> PointerPress {
+        let press = PointerPress()
+        press.cancelsTouchesInView = false
+        return press
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.addGestureRecognizer(context.coordinator)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        let press = context.coordinator
+        if press.actionID != actionID || !enabled { press.trackingTouch = nil }
+        press.actionID = actionID
+        press.action = action
+        press.onPressChange = onPressChange
+        view.isUserInteractionEnabled = enabled
+    }
+
+    // Observe down immediately, even while a scroll view delays delivery to its
+    // content. Stay possible until release so its pan can cancel the press.
+    final class PointerPress: UIGestureRecognizer {
+        var actionID: AnyHashable?
+        var action: (() -> Void)?
+        var onPressChange: ((Bool) -> Void)?
+        weak var trackingTouch: UITouch?
+
+        override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool {
+            false
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard trackingTouch == nil, let touch = touches.first, contains(touch) else {
+                state = .failed
+                return
+            }
+            trackingTouch = touch
+            onPressChange?(true)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard let touch = trackingTouch, touches.contains(touch), !contains(touch) else { return }
+            state = .failed
+            clearPress()
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard let touch = trackingTouch, touches.contains(touch), contains(touch) else {
+                state = .failed
+                return
+            }
+            clearPress()
+            state = .recognized
+            action?()
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+            state = .failed
+            clearPress()
+        }
+
+        override func reset() {
+            super.reset()
+            clearPress()
+        }
+
+        private func contains(_ touch: UITouch) -> Bool {
+            guard let view, view.isUserInteractionEnabled, view.window != nil else { return false }
+            return view.bounds.contains(touch.location(in: view))
+        }
+
+        private func clearPress() {
+            guard trackingTouch != nil else { return }
+            trackingTouch = nil
+            onPressChange?(false)
+        }
     }
 }
 
