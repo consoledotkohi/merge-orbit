@@ -33,8 +33,7 @@ private struct OrderCounterLayout {
     let ticketHeight: CGFloat
     var minimumTicketWidth = 2 * Self.touch + Self.itemGap
 
-    var guestWidth: CGFloat { ticketWidth - Self.touch - Self.itemGap }
-    var portraitDiameter: CGFloat { min(68, portraitHeight, guestWidth) }
+    var portraitDiameter: CGFloat { min(68, portraitHeight, ticketWidth) }
     var ticketWidth: CGFloat { max(minimumTicketWidth, (width - 2 * Self.spacing) / 3) }
 }
 
@@ -270,7 +269,7 @@ struct OrderStrip: View {
         let targets = Dictionary(uniqueKeysWithValues: groups.enumerated().map { index, group in
             (group.item, row.artworkCenter(index: index, in: frame, portraitHeight: portraitHeight))
         })
-        let guest = CGPoint(x: frame.minX + layout.guestWidth / 2,
+        let guest = CGPoint(x: frame.midX,
                             y: frame.minY + layout.portraitHeight - layout.portraitDiameter / 2)
         let clock = ContinuousClock()
         let start = clock.now
@@ -474,14 +473,10 @@ struct OrderStrip: View {
                             }
                         }
                 }
-                .overlay(alignment: .bottomTrailing) {
-                    if ready {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .heavy))
-                            .foregroundStyle(OrderCounterColor.ink)
-                            .frame(width: 19, height: 19)
-                            .background(OrderPopupStyle.mint, in: Circle())
-                    }
+                .overlay {
+                    Circle()
+                        .strokeBorder(OrderPopupStyle.mint.opacity(ready ? 1 : 0), lineWidth: 2)
+                        .allowsHitTesting(false)
                 }
                 .rotationEffect(.degrees(responding ? 7 : 0))
                 .offset(y: responding ? 3 : 0)
@@ -489,6 +484,11 @@ struct OrderStrip: View {
                 .contentShape(Rectangle())
                 .accessibilityHidden(true)
         }
+        .contextMenu {
+            Button("주문 상세") { openDetails(order) }
+        }
+        .accessibilityAction(named: Text("주문 상세")) { openDetails(order) }
+        .accessibilityHint(ready ? "길게 눌러 주문 상세 열기" : "주문 상세 열기")
         .accessibilityLabel(ready ? "\(portrait.displayName)에게 건네기" : "\(portrait.displayName) 주문 상세")
         .accessibilityIdentifier(ready ? "deliver-\(order.id)" : "guest-\(order.id)")
         .accessibilityValue(orderStatus(order, ready: ready)
@@ -500,29 +500,11 @@ struct OrderStrip: View {
         replacement = order
     }
 
-    private func detailsButton(_ order: SupplyOrder) -> some View {
-        Button {
-            openDetails(order)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 15, weight: .black))
-                .foregroundStyle(OrderCounterColor.ink)
-                .frame(width: 24, height: 24)
-                .background(OrderCounterColor.cream, in: Circle())
-                .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(order.isFinale ? "피날레 주문 상세" : "주문 상세 및 교체")
-    }
-
     private func card(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
                       layout: OrderCounterLayout, row: RequirementRow, deliver: @escaping () -> Void) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .bottom, spacing: OrderCounterLayout.itemGap) {
-                guestButton(order, ready: ready, responding: departing && guestResponding,
-                            layout: layout, deliver: deliver)
-                detailsButton(order)
-            }
+            guestButton(order, ready: ready, responding: departing && guestResponding,
+                        layout: layout, deliver: deliver)
             Group {
                 if row.direct {
                     HStack(spacing: row.gap) {
@@ -544,7 +526,7 @@ struct OrderStrip: View {
             }
             .background(alignment: .topLeading) {
                 Path { path in
-                    let x = layout.guestWidth / 2
+                    let x = layout.ticketWidth / 2
                     path.move(to: CGPoint(x: x - 8, y: 5))
                     path.addQuadCurve(to: CGPoint(x: x - 5, y: -7), control: CGPoint(x: x - 8, y: -3))
                     path.addQuadCurve(to: CGPoint(x: x + 9, y: 5), control: CGPoint(x: x - 1, y: -2))
