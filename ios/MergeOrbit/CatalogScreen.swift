@@ -122,7 +122,9 @@ struct CatalogScreen: View {
                                              insets: EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 13),
                                              elevation: .low, expands: false))
                 .disabled(!rewards.canClaimAll)
-                .accessibilityLabel("도감 보상 에너지 \(rewards.pendingTotal) 받기")
+                .accessibilityLabel(rewards.pendingTotal == 0
+                                    ? "도감 보상 수령 완료"
+                                    : "도감 보상 에너지 \(rewards.pendingTotal) 받기")
                 .accessibilityIdentifier("catalog-claim")
                 .layoutPriority(1)
             }
