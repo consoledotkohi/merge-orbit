@@ -282,19 +282,37 @@ struct VillageScreen: View {
         return "\(building.stage)단계 → \(building.stage + 1)단계"
     }
 
+    private struct RepairQuote: Hashable {
+        let chapter: Int
+        let buildingID: Int
+        let stage: Int
+        let cost: Int
+    }
+
     private func upgradeButton(_ building: Building, cost: Int) -> some View {
         let shortfall = max(0, cost - store.game.station.credits)
+        let quote = RepairQuote(chapter: store.game.chapter, buildingID: building.id, stage: building.stage, cost: cost)
+        let isCurrent = {
+            selectedBuildingID == quote.buildingID && store.game.chapter == quote.chapter
+                && visitingChapter == nil && notice == nil && lightingBuilding == nil
+                && store.cutscene == nil && store.affinityNotice == nil
+                && !showsMap && !showsShop && !showsPenguinMarket && !showsCatalog && !showsWardrobe
+                && store.game.canBuild(building)
+        }
         return VStack(spacing: 3) {
-            Button { build(building) } label: {
+            BoundedClayAction(actionID: quote,
+                              style: ClayActionStyle(tone: .action, height: 44,
+                                                     insets: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8),
+                                                     disabledTone: .gray),
+                              isCurrent: isCurrent) {
+                build(building)
+            } label: {
                 HStack(spacing: 6) {
                     Text("업그레이드").font(.jua(.subheadline))
                     CurrencyAmount(currency: .credits, amount: cost, iconSize: 18)
                         .font(.subheadline.bold())
                 }
             }
-            .buttonStyle(ClayActionStyle(tone: .action, height: 44,
-                                         insets: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8),
-                                         disabledTone: .gray))
             .disabled(!store.game.canBuild(building))
             .accessibilityLabel("업그레이드, 금화 \(cost.formatted())")
             .accessibilityValue(shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "")

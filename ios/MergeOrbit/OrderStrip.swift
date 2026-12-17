@@ -48,7 +48,7 @@ struct OrderStrip: View {
     @Binding var orderToReveal: Int?
     let presentDelivery: (DeliveryPresentation) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var replacement: SupplyOrder?
+    @State private var replacement: ReplacementPresentation?
     @State private var recipePresentation: RecipePresentation?
     @State private var recipeOrigin: RecipeRequest?
     @AccessibilityFocusState private var focusedRequirement: RecipeRequest?
@@ -72,6 +72,23 @@ struct OrderStrip: View {
     private struct Slot: Identifiable, Equatable {
         let id: Int
         var leaving: SupplyOrder?
+    }
+
+    private struct ReplacementPresentation: Identifiable {
+        let id = UUID()
+        let order: SupplyOrder
+    }
+
+    private struct ReplacementQuote: Hashable {
+        let presentationID: UUID
+        let order: SupplyOrder
+        let cost: Int
+
+        func hash(into hasher: inout Hasher) {
+            hasher.combine(presentationID)
+            hasher.combine(order.id)
+            hasher.combine(cost)
+        }
     }
 
     private struct RecipeRequest: Hashable {
@@ -201,12 +218,13 @@ struct OrderStrip: View {
         }
     }
 
-    private func replacementSheet(_ order: SupplyOrder) -> some View {
+    private func replacementSheet(_ presentation: ReplacementPresentation) -> some View {
+        let currentOrder = orders.first { $0.id == presentation.order.id }
+        let order = currentOrder ?? presentation.order
         let now = store.now
         let station = store.game.station
         let reward = station.reward(for: order, at: now)
-        let replacementCost = store.game.orderReplacementCost(id: order.id, now: now)
-        let paid = SupplyOrder.paidReplacementCost
+        let replacementCost = currentOrder.flatMap { store.game.orderReplacementCost(id: $0.id, now: now) }
         let left = max(0, Int(ceil(order.freeReplacementAt.timeIntervalSince(now))))
         let name = GuestPortrait(name: order.guestName).displayName
 
@@ -236,15 +254,10 @@ struct OrderStrip: View {
                             .accessibilityLabel("무료 교체까지 \(left)초")
                         if !store.game.board.isStuck {
                             Text("보유 금화 \(station.credits)")
-                            OrderPopupAction(title: "금화 \(paid)개로 바로 교체", includesPrice: true, fill: ToyPlanetPanels.panelGold) {
-                                if store.replaceOrder(id: order.id, maxCost: paid) { replacement = nil }
-                            }
-                            .disabled(paid > station.credits)
+                            replacementButton(presentation, order: order, cost: replacementCost)
                         }
                     } else {
-                        OrderPopupAction(title: "무료 교체", fill: ToyPlanetPanels.panelMint) {
-                            if store.replaceOrder(id: order.id, maxCost: 0) { replacement = nil }
-                        }
+                        replacementButton(presentation, order: order, cost: replacementCost)
                     }
                 }
             }
@@ -254,6 +267,26 @@ struct OrderStrip: View {
         .background { ModalBackdrop() }
         .presentationBackground(.clear)
         .presentationDetents([.large])
+    }
+
+    private func replacementButton(_ presentation: ReplacementPresentation, order: SupplyOrder, cost: Int) -> some View {
+        let quote = ReplacementQuote(presentationID: presentation.id, order: order, cost: cost)
+        let paid = cost > 0
+        let fill = paid ? ToyPlanetPanels.panelGold : ToyPlanetPanels.panelMint
+        let style = ClayActionStyle(tone: paid ? .currencyPrice : .action, height: 56,
+                                    surfaceTone: .custom(top: fill, bottom: fill))
+        return BoundedClayAction(actionID: quote, style: style, isCurrent: {
+            replacement?.id == quote.presentationID
+                && store.canReplaceOrder(quote.order, cost: quote.cost, now: .now)
+        }) {
+            if replacement?.id == quote.presentationID, store.replaceOrder(quote.order, cost: quote.cost) {
+                replacement = nil
+            }
+        } label: {
+            Text(paid ? "금화 \(cost)개로 바로 교체" : "무료 교체")
+                .font(paid ? .body.bold() : .jua(.body))
+        }
+        .disabled(cost > store.game.station.credits)
     }
 
     private func orderStatus(_ order: SupplyOrder, ready: Bool) -> String {
@@ -554,7 +587,7 @@ struct OrderStrip: View {
 
     private func openDetails(_ order: SupplyOrder) {
         guard !hasModal, !deliveryInProgress, orders.contains(where: { $0.id == order.id }) else { return }
-        replacement = order
+        replacement = ReplacementPresentation(order: order)
     }
 
     private func card(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
@@ -844,22 +877,6 @@ private struct OrderPopup<Content: View>: View {
         .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel(title)
     }
-}
-
-private struct OrderPopupAction: View {
-    let title: String
-    var includesPrice = false
-    let fill: Color
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(includesPrice ? .body.bold() : .jua(.body))
-        }
-        .buttonStyle(ClayActionStyle(tone: includesPrice ? .currencyPrice : .action, height: 56,
-                                     surfaceTone: .custom(top: fill, bottom: fill)))
-    }
-
 }
 
 struct OrderRecipePopup: View {

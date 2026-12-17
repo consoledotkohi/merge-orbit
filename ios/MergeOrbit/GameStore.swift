@@ -409,9 +409,25 @@ final class GameStore {
         return result
     }
 
+    func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date) -> Bool {
+        Self.canReplaceOrder(order, cost: cost, now: now, in: game)
+    }
+
+    private static func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date, in game: MergeGame) -> Bool {
+        game.station.orders.contains(order)
+            && game.orderReplacementCost(id: order.id, now: now) == cost
+            && game.station.credits >= cost
+            && (cost == 0 || !game.board.isStuck)
+    }
+
     @discardableResult
-    func replaceOrder(id: Int, maxCost: Int = 0) -> Bool {
-        guard game.replaceOrder(id: id, now: .now, maxCost: maxCost) else { return false }
+    func replaceOrder(_ order: SupplyOrder, cost: Int) -> Bool {
+        let now = Date.now
+        var current = game
+        current.refreshDay(now: now)
+        guard Self.canReplaceOrder(order, cost: cost, now: now, in: current),
+              current.replaceOrder(id: order.id, now: now, maxCost: cost) else { return false }
+        game = current
         save()
         return true
     }
