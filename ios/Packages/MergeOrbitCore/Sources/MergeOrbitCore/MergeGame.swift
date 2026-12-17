@@ -61,6 +61,7 @@ public struct MergeGame: Codable, Sendable {
     public private(set) var discovered: Set<Item>
     public static let starlightSlotCount = 3
     public private(set) var starlightSlots: [StarlightFusion?] = Array(repeating: nil, count: starlightSlotCount)
+    private var processing = Processing()
     private var catalogRewardClaims = CatalogRewardClaims()
     /** 이전 저장에는 없다. 처음 불러온 시각을 시즌 1 시작으로 둔다 */
     private var seasonPassState: SeasonPass?
@@ -401,6 +402,7 @@ public struct MergeGame: Codable, Sendable {
     public mutating func resume(now: Date) {
         energy.regenerate(now: now)
         starlightSlots = starlightSlots.map { $0?.normalized(at: now) }
+        processing.update(at: now)
         refreshDay(now: now)
         startSeasonIfNeeded(now: now)
     }
@@ -494,6 +496,30 @@ public struct MergeGame: Codable, Sendable {
         return .success
     }
 
+    // MARK: 온실 가공
+
+    public var isProcessingUnlocked: Bool { station.projects.completed(12) }
+
+    /// 남은 시간을 갱신한다. 완성품은 수령을 연결할 때까지 슬롯에 남는다.
+    public mutating func processingPhase(now: Date) -> Processing.Phase {
+        processing.update(at: now)
+        return processing.phase
+    }
+
+    @discardableResult
+    public mutating func startProcessing(
+        _ first: BoardPosition, _ second: BoardPosition, now: Date
+    ) -> Bool {
+        guard isProcessingUnlocked else { return false }
+        return processing.start(first, second, board: &board, at: now)
+    }
+
+    @discardableResult
+    public mutating func cancelProcessing(now: Date) -> Bool {
+        let freeStorageSlots = max(0, storageCapacity) - storage.count
+        return processing.cancel(board: &board, storage: &storage, freeStorageSlots: freeStorageSlots, at: now)
+    }
+
     // MARK: 정리
 
     /**
@@ -580,6 +606,14 @@ extension MergeGame {
         // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
             ?? StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
+        if values.contains(.processing) {
+            processing = try values.decode(Processing.self, forKey: .processing)
+            guard isProcessingUnlocked || processing == Processing() else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .processing, in: values, debugDescription: "Processing requires a completed greenhouse"
+                )
+            }
+        }
         station.prepareOrderBatch(board: board, chapter: chapter, now: energy.lastRegenAt)
         station.issueFinaleIfNeeded(board: board, chapter: chapter, now: energy.lastRegenAt)
         // 자정 갱신을 쓰던 저장은 첫 갱신 때 실행 시각을 함께 보고 05시 기준으로 옮긴다 (StationProgress.migrateResetSchedule)
