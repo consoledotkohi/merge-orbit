@@ -134,6 +134,11 @@ struct BoardView: View {
                 .zIndex(isDragSource ? 1 : 0)
             }
 
+            if !reduced && !store.effects.isEmpty {
+                EffectsLayer(effects: store.effects, grid: grid)
+                    .zIndex(0.5)
+            }
+
             // 들어 올린 자리에 남는 흐린 그림자
             if let dragState, store.game.board[dragState.from].isMovable {
                 CellContent(cell: store.game.board[dragState.from])
@@ -150,11 +155,6 @@ struct BoardView: View {
             }
         }
         .frame(width: grid.size.width, height: grid.size.height)
-        .overlay {
-            if !reduced && !store.effects.isEmpty {
-                EffectsLayer(effects: store.effects, grid: grid)
-            }
-        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("station")) } action: { boardFrame = $0 }
         .coordinateSpace(name: "board")
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { boardOrigin = $0 }
@@ -164,7 +164,7 @@ struct BoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             clearDrag()
         }
-        .rattle(reduced ? 0 : store.boardShakeToken)
+        .onDisappear { clearDrag() }
         .padding(BoardGrid.rim)
         .background { ClayBoardTray() }
     }
@@ -179,18 +179,20 @@ struct BoardView: View {
         return MovingPiece(
             piece: piece,
             pitch: grid.pitch,
-            pulse: store.squishTokens[piece.id, default: 0],
-            shake: store.shakeTokens[piece.id, default: 0],
+            pulse: reduced ? 0 : store.squishTokens[piece.id, default: 0],
+            shake: reduced ? 0 : store.shakeTokens[piece.id, default: 0],
             lifted: lifted,
-            tilt: dragState?.tilt ?? 0,
+            tilt: reduced ? 0 : dragState?.tilt ?? 0,
             isMergeTarget: isMergeTarget(piece.position, hovered: hovered),
             breathes: idle && store.selected == piece.position && store.selectedMergePieceID != piece.id,
             isHint: false
         )
+        .id(piece.entrance)
         .frame(width: grid.artSide, height: grid.artSide)
-        .scaleEffect(lifted ? 1.2 : 1)
+        .modifier(BoardProductionFlight(origin: piece.productionOrigin.map { grid.center(of: $0) }, home: home))
+        .scaleEffect(lifted && !reduced ? 1.2 : 1)
         .shadow(color: .black.opacity(lifted ? 0.55 : 0), radius: lifted ? 10 : 0, y: lifted ? 9 : 0)
-        .animation(.spring(duration: 0.2, bounce: 0.5), value: lifted)
+        .animation(reduced ? nil : .spring(duration: 0.2, bounce: 0.5), value: lifted)
         .position(target)
         .animation(pieceAnimation(lifted: lifted, at: piece.position), value: target)
         .allowsHitTesting(false)
@@ -227,12 +229,14 @@ struct BoardView: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("board"))
             .updating($isTouchActive) { _, active, _ in active = true }
             .onChanged { value in
-                guard store.game.board[position].isMovable else { return }
+                guard UIApplication.shared.applicationState == .active,
+                      store.game.board[position].isMovable else { return }
                 guard dragState?.from == position ||
                         (dragState == nil && hypot(value.translation.width, value.translation.height) >= 5)
                 else { return }
                 let previous = dragState
                 if previous == nil {
+                    store.beginBoardPickup(at: position)
                     Haptics.prepare()
                     Haptics.pickup()
                 }
@@ -305,6 +309,34 @@ struct BoardView: View {
 
     private func global(_ local: CGPoint) -> CGPoint {
         CGPoint(x: local.x + boardOrigin.x, y: local.y + boardOrigin.y)
+    }
+}
+
+private struct BoardProductionFlight: ViewModifier {
+    let origin: CGPoint?
+    let home: CGPoint
+
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var arrived = false
+
+    func body(content: Content) -> some View {
+        if let origin, !reduced {
+            content
+                .offset(x: arrived ? 0 : origin.x - home.x,
+                        y: arrived ? 0 : origin.y - home.y)
+                .transition(.identity)
+                .task {
+                    guard !arrived else { return }
+                    withAnimation(.easeOut(duration: 0.16)) { arrived = true }
+                    try? await Task.sleep(for: .milliseconds(160))
+                    guard !Task.isCancelled else { return }
+                    Haptics.land()
+                }
+        } else {
+            content
+                .transition(.identity)
+                .onAppear { arrived = true }
+        }
     }
 }
 

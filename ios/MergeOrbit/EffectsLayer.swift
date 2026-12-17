@@ -1,12 +1,6 @@
 import SwiftUI
 
-/**
- 보드 위 파티클 효과. Canvas 한 장에 시간에 따라 계산해서 그린다 (상태 없음, 같은 id면 같은 모양).
- - 합치기: 칸 섬광 → 충격파 고리 → 별 파티클(중력) → 반짝이 / 큰 합치기는 빛줄기 (보드 전체 번쩍임은 없음)
- - 고철: 타일이 네 조각으로 깨져 튀고 먼지가 퍼짐
- - 생성: 생성기 둘레에 작은 고리 + 불꽃
- - 글자: 콤보, 최고 단계가 통통 튀며 떠오름
- */
+/** 보드 위의 접지, 고철, 특수 생성기 효과. 말보다 뒤에 그린다. */
 struct EffectsLayer: View {
     let effects: [BoardEffect]
     let grid: BoardGrid
@@ -20,14 +14,12 @@ struct EffectsLayer: View {
                     guard elapsed >= 0, elapsed < effect.duration else { continue }
                     let center = grid.center(of: effect.position)
                     switch effect.kind {
-                    case .merge(let chain, let tier):
-                        drawMerge(&context, at: center, t: elapsed, tint: chain.tint, tier: tier, seed: effect.id)
+                    case .mergeContact(let chain):
+                        drawMergeContact(&context, at: center, progress: elapsed / effect.duration, tint: chain.tint)
                     case .scrap:
                         drawScrap(&context, at: center, t: elapsed, seed: effect.id)
                     case .spawn(let chain):
                         drawSpawn(&context, at: center, t: elapsed, tint: chain.tint, seed: effect.id)
-                    case .text(let text, let gold):
-                        drawText(&context, text, at: center, t: elapsed, gold: gold)
                     }
                 }
             }
@@ -36,105 +28,18 @@ struct EffectsLayer: View {
         .accessibilityHidden(true)
     }
 
-    // MARK: 합치기
+    // MARK: 접지
 
-    private func drawMerge(_ context: inout GraphicsContext, at c: CGPoint,
-                           t: TimeInterval, tint: Color, tier: Int, seed: Int) {
-        let big = tier >= ItemSpecial.bigMergeLevel
-        let power = 0.8 + CGFloat(tier) * 0.12
-
-        let durationScale = big ? 1.0 : 1.5
-
-        // 시작 속도를 유지하고 끝으로 갈수록 늦춰 기존 범위 안에서 사라지게 한다.
-        func progress(_ elapsed: TimeInterval, over duration: TimeInterval) -> Double {
-            let linear = elapsed / (duration * durationScale)
-            return linear + (durationScale - 1) * linear * (1 - linear)
-        }
-
-        // 빛줄기 (큰 합치기): 천천히 도는 부채꼴
-        if big, t < 1.1 {
-            var rays = context
-            rays.translateBy(x: c.x, y: c.y)
-            rays.rotate(by: .radians(t * 1.4))
-            rays.opacity = 0.5 * sin(.pi * min(1, t / 1.1))
-            let length = side * 3.2
-            for i in 0..<10 {
-                var ray = Path()
-                let a = Double(i) / 10 * 2 * .pi
-                ray.move(to: .zero)
-                ray.addLine(to: CGPoint(x: cos(a - 0.09) * length, y: sin(a - 0.09) * length))
-                ray.addLine(to: CGPoint(x: cos(a + 0.09) * length, y: sin(a + 0.09) * length))
-                ray.closeSubpath()
-                rays.fill(ray, with: .radialGradient(Gradient(colors: [.white, tint.opacity(0)]),
-                                                     center: .zero, startRadius: 0, endRadius: length))
-            }
-        }
-
-        // 섬광: 순간 하얗게 부풀었다 사라짐
-        if t < 0.18 * durationScale {
-            let p = progress(t, over: 0.18)
-            let r = side * (0.35 + 0.45 * p) * power
-            var glow = context
-            glow.opacity = 1 - p
-            glow.fill(Path(ellipseIn: rect(c, r)),
-                      with: .radialGradient(Gradient(colors: [.white, tint.opacity(0.6), tint.opacity(0)]),
-                                            center: c, startRadius: 0, endRadius: r))
-        }
-
-        // 충격파 고리 (두 겹)
-        for (index, delay) in [0.0, 0.08].enumerated() {
-            let local = t - delay
-            guard local > 0, local < 0.45 * durationScale else { continue }
-            let p = progress(local, over: 0.45)
-            let eased = 1 - pow(1 - p, 3)
-            let r = side * (0.3 + 1.1 * eased) * power
-            var ring = context
-            ring.opacity = (1 - p) * (index == 0 ? 1 : 0.6)
-            ring.stroke(Path(ellipseIn: rect(c, r)), with: .color(index == 0 ? tint : .white),
-                        lineWidth: side * 0.12 * (1 - p) + 1)
-        }
-
-        // 별 파티클: 사방으로 튀어서 감속 + 중력, 회전하며 사라짐
-        let count = big ? 30 : 10 + tier * 2
-        for i in 0..<count {
-            let r = Random(seed: seed &* 31 &+ i)
-            let life = 0.55 + r.next() * 0.35 + (big ? 0.3 : 0)
-            guard t < life * durationScale else { continue }
-            let p = progress(t, over: life)
-            let motionTime = big ? t : p * life
-            let angle = r.next() * 2 * .pi
-            let speed = side * (1.4 + r.next() * 2.2) * power
-            let drag = 5.0
-            let travel = speed * (1 - exp(-drag * motionTime)) / drag
-            let gravity = side * 2.6 * motionTime * motionTime
-            let x = c.x + cos(angle) * travel
-            let y = c.y + sin(angle) * travel + gravity
-            let size = side * (0.06 + r.next() * 0.07) * (1 - p * 0.7)
-            var spark = context
-            spark.opacity = 1 - pow(p, 2)
-            spark.translateBy(x: x, y: y)
-            spark.rotate(by: .radians(angle + motionTime * 8))
-            let color: Color = i % 4 == 0 ? .white : (i % 4 == 1 && tier >= 5 ? Theme.credit : tint)
-            spark.fill(star(size), with: .color(color))
-        }
-
-        // 반짝이: 조금 늦게 주변에서 깜빡
-        if t > 0.12 {
-            for i in 0..<(big ? 12 : 5) {
-                let r = Random(seed: seed &* 97 &+ i)
-                let start = 0.12 + r.next() * 0.3
-                let local = t - start
-                guard local > 0, local < 0.35 * durationScale else { continue }
-                let distance = side * (0.5 + r.next() * 0.9) * power
-                let angle = r.next() * 2 * .pi
-                let phase = big ? .pi * local / 0.35 : .pi * progress(local, over: 0.35)
-                let twinkle = sin(phase)
-                var dot = context
-                dot.opacity = twinkle
-                dot.translateBy(x: c.x + cos(angle) * distance, y: c.y + sin(angle) * distance)
-                dot.fill(star(side * 0.1 * twinkle, thin: true), with: .color(.white))
-            }
-        }
+    private func drawMergeContact(_ context: inout GraphicsContext, at center: CGPoint,
+                                  progress: Double, tint: Color) {
+        var contact = context
+        contact.opacity = 0.85 * (1 - progress)
+        let width = side * 0.9
+        let height = side * 0.24
+        let bounds = CGRect(x: center.x - width / 2, y: center.y + side * 0.31,
+                            width: width, height: height)
+        contact.fill(Path(ellipseIn: bounds), with: .color(tint))
+        contact.stroke(Path(ellipseIn: bounds), with: .color(.white), lineWidth: 1.5)
     }
 
     // MARK: 고철
@@ -211,26 +116,6 @@ struct EffectsLayer: View {
             spark.translateBy(x: c.x + cos(angle) * distance, y: c.y + sin(angle) * distance)
             spark.fill(star(side * 0.07 * (1 - p * 0.5), thin: true), with: .color(i.isMultiple(of: 2) ? .white : tint))
         }
-    }
-
-    // MARK: 글자
-
-    private func drawText(_ context: inout GraphicsContext, _ string: String, at c: CGPoint, t: TimeInterval, gold: Bool) {
-        // 0~0.18초: 통 튀어나옴 / 이후: 천천히 떠오르며 사라짐
-        let pop = t < 0.18 ? 0.4 + 0.9 * sin(.pi / 2 * t / 0.18) * 1.15 : 1.0 + 0.15 * exp(-(t - 0.18) * 12)
-        let rise = side * 0.9 * min(1, t / 1.1)
-        var label = context
-        label.opacity = t > 0.7 ? max(0, 1 - (t - 0.7) / 0.4) : 1
-        label.translateBy(x: c.x, y: c.y - side * 0.55 - rise)
-        label.scaleBy(x: pop, y: pop)
-        let font = Font.system(size: side * 0.36, weight: .black, design: .rounded)
-        let color = gold ? Theme.credit : .white
-        // 테두리 대신 그림자 여러 겹
-        for offset in [CGSize(width: 0, height: 2), CGSize(width: 1.5, height: 0), CGSize(width: -1.5, height: 0)] {
-            label.draw(Text(string).font(font).foregroundStyle(Color.black.opacity(0.7)),
-                       at: CGPoint(x: offset.width, y: offset.height))
-        }
-        label.draw(Text(string).font(font).foregroundStyle(color), at: .zero)
     }
 
     // MARK: 도형
