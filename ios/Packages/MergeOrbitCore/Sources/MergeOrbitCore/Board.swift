@@ -40,7 +40,19 @@ public struct Board: Hashable, Codable, Sendable {
 
     /** origin에서 가장 가까운 빈칸 (맨해튼 거리, 같으면 위쪽 행 → 왼쪽 열 우선) */
     public func nearestEmpty(to origin: BoardPosition) -> BoardPosition? {
-        BoardLayout.allPositions
+        nearestEmpty(to: origin, among: BoardLayout.allPositions)
+    }
+
+    /** 같은 아이템과 변을 공유하는 빈칸 중 생산원에서 가장 가까운 칸. */
+    public func nearestEmpty(adjacentTo item: Item, toward origin: BoardPosition) -> BoardPosition? {
+        let neighbors = BoardLayout.allPositions
+            .filter { self[$0] == .item(item) }
+            .flatMap(Self.neighbors)
+        return nearestEmpty(to: origin, among: neighbors)
+    }
+
+    private func nearestEmpty(to origin: BoardPosition, among positions: [BoardPosition]) -> BoardPosition? {
+        positions
             .filter { self[$0] == .empty }
             .min { lhs, rhs in
                 let l = Self.distance(lhs, origin)

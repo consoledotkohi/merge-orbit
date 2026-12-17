@@ -208,14 +208,14 @@ public struct MergeGame: Codable, Sendable {
         multiplier = options[(index + 1) % options.count]
     }
 
-    /** 기본 생성기 탭: 에너지를 쓰고 가장 가까운 빈칸에 아이템 생산 */
+    /** 기본 생성기 탭: 같은 아이템 옆의 빈칸에 우선 생산 */
     public mutating func tapGenerator<R: RandomNumberGenerator>(
         at position: BoardPosition,
         now: Date,
         using rng: inout R
     ) -> ProduceResult {
         guard case .generator(let generator) = board[position] else { return .notAGenerator }
-        guard let target = board.nearestEmpty(to: position) else { return .boardFull }
+        guard let fallback = board.nearestEmpty(to: position) else { return .boardFull }
         guard energy.spend(multiplier.energyCost, now: now) else { return .notEnoughEnergy }
 
         var level = multiplier.baseLevel
@@ -226,6 +226,7 @@ public struct MergeGame: Codable, Sendable {
             level += 1
         }
         let item = Item(chain: generator.chain, level: min(level, ItemChain.maxLevel))
+        let target = board.nearestEmpty(adjacentTo: item, toward: position) ?? fallback
         board[target] = .item(item)
         discovered.insert(item)
         return .produced(item, at: target)
