@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import MergeOrbitCore
 
 /** S1 머지 화면: 위 줄 → 주문 줄 → 보드 → 아래 줄 */
@@ -678,30 +679,42 @@ private struct InfoCardFace: Shape {
 
 private struct EnergyPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var scenePhase
+    @AccessibilityFocusState private var focus: Focus?
     let store: GameStore
-    @State private var quote: EnergyRefillStatus?
-    @State private var confirming = false
+    @State private var confirmation: Confirmation?
+    @State private var inputSuspended = false
+    @State private var inputRevision = 0
+    @State private var restoresRefillFocus = false
     @State private var request: UUID?
     @State private var feedback: String?
     @State private var rewarded = false
 
+    private enum Focus: Hashable { case panel, refill, confirmation }
+
+    private enum ActionID: Hashable {
+        case offer(EnergyRefillSource, cost: Int, usedToday: Int?, reset: Date?, remaining: Int)
+        case cancelAd(UUID)
+        case confirm(UUID)
+        case dismiss(UUID)
+    }
+
+    private struct Confirmation {
+        let id = UUID()
+        let status: EnergyRefillStatus
+    }
+
+    private var acceptsInput: Bool {
+        !inputSuspended && store.isEnergyPanelOpen && scenePhase == .active
+            && UIApplication.shared.applicationState == .active
+    }
+
     var body: some View {
-        let energy = store.game.energy
-        VStack(spacing: 8) {
-            ClayPopupHeader(close: CloseButton(label: "에너지 패널 닫기", action: close)) {
-                Label {
-                    Text("\(Text("에너지").font(.jua(.headline))) \(energy.current) / \(Energy.capacity)")
-                } icon: {
-                    EnergyIcon(size: 28)
-                }
-                    .font(.headline.bold())
-                    .accessibilityLabel("에너지 \(energy.current), 최대 \(Energy.capacity)")
-                    .accessibilityAddTraits(.isHeader)
-            }
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            ViewThatFits(in: .vertical) {
-                options.fixedSize(horizontal: false, vertical: true)
-                ScrollView { options }
+        Group {
+            if let confirmation {
+                confirmationContent(confirmation)
+            } else {
+                panelContent.onAppear { focus = restoresRefillFocus ? .refill : .panel }
             }
         }
         .foregroundStyle(ToyPlanetSurface.ink)
@@ -713,16 +726,30 @@ private struct EnergyPanel: View {
         .shadow(color: ToyPlanetSurface.ink.opacity(0.28), radius: 12, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape, close)
-        .alert("에너지 +\(quote?.amount ?? 0)", isPresented: $confirming, presenting: quote) { status in
-            Button("취소", role: .cancel) { quote = nil }
-            Button("충전") {
-                guard quote == status else { return }
-                quote = nil
-                submit(status)
+        .accessibilityAction(.escape) { escape() }
+        .onKeyPress(.escape) {
+            escape() ? .handled : .ignored
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            suspendInput()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
+            suspendInput()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            inputSuspended = false
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                inputSuspended = false
+            } else {
+                suspendInput()
             }
-        } message: { status in
-            Text("다이아 \(status.cost)개로 에너지를 \(status.amount)만큼 충전할까요? 오늘 \((status.quote?.usedToday ?? 0) + 1)번째 충전이에요.")
+        }
+        .onChange(of: store.energyRefillStatus(.darkMatter)) { _, latest in
+            guard let confirmation, !matches(confirmation.status, latest) else { return }
+            dismissConfirmation()
+            showRefillBlock(latest)
         }
         .task(id: feedback) {
             guard let feedback else { return }
@@ -733,6 +760,61 @@ private struct EnergyPanel: View {
                 rewarded = false
             }
         }
+    }
+
+    private var panelContent: some View {
+        let energy = store.game.energy
+        return VStack(spacing: 8) {
+            ClayPopupHeader(close: CloseButton(label: "에너지 패널 닫기", boundsPointerInput: true, action: close)) {
+                Label {
+                    Text("\(Text("에너지").font(.jua(.headline))) \(energy.current) / \(Energy.capacity)")
+                } icon: {
+                    EnergyIcon(size: 28)
+                }
+                    .font(.headline.bold())
+                    .accessibilityLabel("에너지 \(energy.current), 최대 \(Energy.capacity)")
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($focus, equals: .panel)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            ViewThatFits(in: .vertical) {
+                options.fixedSize(horizontal: false, vertical: true)
+                ScrollView { options }
+            }
+        }
+    }
+
+    private func confirmationContent(_ current: Confirmation) -> some View {
+        let status = current.status
+        return VStack(spacing: 9) {
+            Text("\(Text("에너지").font(.jua(.title2))) +\(status.amount)")
+                .font(.title2.bold())
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($focus, equals: .confirmation)
+            Text("다이아 \(status.cost)개로 에너지를 \(status.amount)만큼 충전할까요? 오늘 \((status.quote?.usedToday ?? 0) + 1)번째 충전이에요.")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 9) {
+                BoundedClayAction(actionID: ActionID.dismiss(current.id), style: ClayActionStyle(tone: .grey),
+                                  isCurrent: { acceptsInput && confirmation?.id == current.id }) {
+                    dismissConfirmation()
+                } label: {
+                    Text("취소")
+                }
+                .keyboardShortcut(.cancelAction)
+                BoundedClayAction(actionID: ActionID.confirm(current.id), style: ClayActionStyle(tone: .action),
+                                  isCurrent: { acceptsInput && confirmation?.id == current.id }) {
+                    guard acceptsInput, confirmation?.id == current.id else { return }
+                    dismissConfirmation()
+                    submit(status)
+                } label: {
+                    Text("충전")
+                }
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .onAppear { focus = .confirmation }
     }
 
     private var options: some View {
@@ -791,9 +873,12 @@ private struct EnergyPanel: View {
         case .ad: "선택 광고 시청"
         case .supply: "정기 보급"
         }
-        let waiting = store.pendingEnergyRefill == source
-        let busy = request != nil || store.pendingEnergyRefill != nil
-        let enabled = status.isAvailable && !busy
+        let pending = store.pendingEnergyRefill == source ? store.pendingRefillID : nil
+        let waiting = pending != nil
+        let enabled = status.isAvailable && request == nil && store.pendingEnergyRefill == nil
+        let actionID = pending.map(ActionID.cancelAd)
+            ?? .offer(source, cost: status.cost, usedToday: status.quote?.usedToday,
+                      reset: status.quote?.nextReset, remaining: status.remaining)
         let remaining = if source == .darkMatter {
             "오늘 \(status.quote?.usedToday ?? 0)회 구매 · 매일 05:00 초기화"
         } else {
@@ -801,16 +886,18 @@ private struct EnergyPanel: View {
         }
         let reason = waiting ? "보상 대기 중 · 취소" : status.block.map { message($0, source) }
         let subtitle = [remaining, reason].compactMap { $0 }.joined(separator: " · ")
-        return Button {
-            if waiting {
+        let style = ClayActionStyle(tone: .action, height: 60, radius: 15,
+                                    insets: EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12),
+                                    alignment: .leading, labelFont: .subheadline)
+        let button = BoundedClayAction(actionID: actionID, style: style, isCurrent: {
+            acceptsInput && confirmation == nil && optionIsCurrent(status, pending: pending)
+        }) {
+            if pending != nil {
                 cancel()
-            } else if !busy && !confirming && quote == nil {
-                if source == .darkMatter {
-                    quote = status
-                    confirming = true
-                } else {
-                    submit(status)
-                }
+            } else if source == .darkMatter {
+                confirmation = Confirmation(status: status)
+            } else {
+                submit(status)
             }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
@@ -825,27 +912,76 @@ private struct EnergyPanel: View {
                 Text(subtitle).font(.footnote).multilineTextAlignment(.leading)
             }
         }
-        .buttonStyle(ClayActionStyle(tone: .action, height: 60, radius: 15,
-                                     insets: EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12),
-                                     alignment: .leading, labelFont: .subheadline))
         .disabled(!enabled && !waiting)
         .accessibilityLabel("\(title), 에너지 +\(status.amount), \(subtitle)")
+        return Group {
+            if source == .darkMatter {
+                button.accessibilityFocused($focus, equals: .refill)
+            } else {
+                button
+            }
+        }
+    }
+
+    private func optionIsCurrent(_ status: EnergyRefillStatus, pending: UUID?) -> Bool {
+        if let pending {
+            return store.pendingEnergyRefill == status.source && store.pendingRefillID == pending
+        }
+        return request == nil && store.pendingEnergyRefill == nil
+            && status.isAvailable && store.energyRefillStatus(status.source) == status
+    }
+
+    private func matches(_ status: EnergyRefillStatus, _ latest: EnergyRefillStatus) -> Bool {
+        latest.isAvailable && latest.quote == status.quote && latest.remaining == status.remaining
+    }
+
+    private func showRefillBlock(_ latest: EnergyRefillStatus) {
+        rewarded = false
+        feedback = message(latest.block ?? .costChanged, latest.source)
+    }
+
+    private func dismissConfirmation() {
+        restoresRefillFocus = true
+        confirmation = nil
+    }
+
+    private func suspendInput() {
+        inputSuspended = true
+        inputRevision += 1
+        if confirmation != nil { dismissConfirmation() }
+    }
+
+    @discardableResult
+    private func escape() -> Bool {
+        guard acceptsInput else { return false }
+        if confirmation != nil {
+            dismissConfirmation()
+        } else {
+            close()
+        }
+        return true
     }
 
     private func submit(_ status: EnergyRefillStatus) {
-        guard request == nil, store.pendingEnergyRefill == nil, store.isEnergyPanelOpen else { return }
+        guard acceptsInput, request == nil, store.pendingEnergyRefill == nil else { return }
         let source = status.source
-        let latest = store.energyRefillStatus(source)
-        rewarded = false
-        feedback = nil
-        guard latest.isAvailable, latest.quote == status.quote else {
-            feedback = message(latest.block ?? .costChanged, source)
-            return
-        }
         let id = UUID()
         request = id
+        let revision = inputRevision
         Task { @MainActor in
             guard request == id else { return }
+            guard acceptsInput, inputRevision == revision, store.pendingEnergyRefill == nil else {
+                request = nil
+                return
+            }
+            let latest = store.energyRefillStatus(source)
+            guard matches(status, latest) else {
+                request = nil
+                showRefillBlock(latest)
+                return
+            }
+            rewarded = false
+            feedback = nil
             let result = await store.refillEnergy(source, quote: status.quote)
             guard request == id else { return }
             request = nil
@@ -865,7 +1001,8 @@ private struct EnergyPanel: View {
     }
 
     private func close() {
-        if request != nil { cancel() }
+        guard acceptsInput else { return }
+        if request != nil || store.pendingEnergyRefill != nil { cancel() }
         store.isEnergyPanelOpen = false
     }
 

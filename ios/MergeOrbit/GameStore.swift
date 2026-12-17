@@ -123,7 +123,7 @@ final class GameStore {
     private let supplyEligibility: any SupplyEligibilityProviding
     /** 광고 시청을 기다리는 충전 수단. 대기 중에는 같은 요청을 다시 받지 않는다 */
     private(set) var pendingEnergyRefill: EnergyRefillSource?
-    private var pendingRefillID: UUID?
+    private(set) var pendingRefillID: UUID?
 
     init(
         now: Date = .now,
