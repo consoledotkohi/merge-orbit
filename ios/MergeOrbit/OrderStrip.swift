@@ -31,7 +31,7 @@ private struct OrderCounterLayout {
     let width: CGFloat
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
-    var minimumTicketWidth = 2 * Self.touch + Self.itemGap
+    var minimumTicketWidth = Self.touch
 
     var portraitDiameter: CGFloat { min(68, portraitHeight, ticketWidth) }
     var ticketWidth: CGFloat { max(minimumTicketWidth, (width - 2 * Self.spacing) / 3) }
@@ -364,19 +364,26 @@ struct OrderStrip: View {
         let layout: OrderCounterLayout
         let count: Int
 
+        private var touchWidth: CGFloat { CGFloat(count) * OrderCounterLayout.touch }
+
         var direct: Bool {
-            count <= 3 && CGFloat(count) * (OrderCounterLayout.touch + OrderCounterLayout.itemGap)
-                - OrderCounterLayout.itemGap <= layout.ticketWidth
+            count <= 3 && touchWidth + CGFloat(count - 1) * 4 <= layout.ticketWidth
         }
 
         var artwork: CGFloat {
             min(direct ? OrderCounterLayout.roomyArtwork : OrderCounterLayout.compactArtwork, columnWidth)
         }
 
-        var gap: CGFloat { OrderCounterLayout.itemGap }
+        var gap: CGFloat {
+            guard direct, count > 1 else { return OrderCounterLayout.itemGap }
+            // Distribute the available gap while keeping both outer artwork margins equal.
+            return (layout.ticketWidth - touchWidth) / CGFloat(count - 1)
+        }
+
         var columnWidth: CGFloat {
-            direct ? OrderCounterLayout.touch
-                : (layout.ticketWidth - 4 - gap * CGFloat(count - 1)) / CGFloat(count)
+            if direct { return OrderCounterLayout.touch }
+            let inset: CGFloat = count <= 3 ? 6 : 2
+            return (layout.ticketWidth - 2 * inset - gap * CGFloat(count - 1)) / CGFloat(count)
         }
 
         func artworkCenter(index: Int, in frame: CGRect, portraitHeight: CGFloat) -> CGPoint {
@@ -462,7 +469,7 @@ struct OrderStrip: View {
                 .overlay(alignment: .topTrailing) { guestBadge(order) }
                 .overlay {
                     Circle()
-                        .strokeBorder(OrderPopupStyle.mint.opacity(ready ? 1 : 0), lineWidth: 2)
+                        .strokeBorder(OrderPopupStyle.mint.opacity(ready ? 1 : 0.55), lineWidth: ready ? 4 : 1)
                         .allowsHitTesting(false)
                 }
                 .rotationEffect(.degrees(responding ? 7 : 0))
@@ -903,7 +910,13 @@ private struct OrderProductArt: View {
     var body: some View {
         switch cell {
         case .item(let item): ItemArt(name: item.assetName)
-        case .processed(let item): ProcessedItemArt(item: item)
+        case .processed(.tomatoBerryJuice):
+            Image(systemName: "takeoutbag.and.cup.and.straw.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(ToyPlanetSurface.ink, ToyPlanetPanels.lavender)
+                .scaleEffect(0.82)
+                .accessibilityHidden(true)
         default: EmptyView()
         }
     }
