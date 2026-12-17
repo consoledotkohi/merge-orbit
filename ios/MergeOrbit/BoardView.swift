@@ -49,6 +49,33 @@ struct BoardGrid {
         let position = BoardPosition(column: column, row: row)
         return BoardLayout.contains(position) ? position : nil
     }
+
+    func dropPosition(at point: CGPoint, from source: BoardPosition, translation: CGSize,
+                      canMerge: (BoardPosition) -> Bool) -> BoardPosition? {
+        guard let direct = position(at: point) else { return nil }
+        let directCenter = center(of: direct)
+        if abs(point.x - directCenter.x) > artSide / 2 && abs(point.y - directCenter.y) > artSide / 2 {
+            return source
+        }
+        guard direct == source else { return direct }
+
+        // Only assist a near-miss on the source edge after a deliberate trip toward its neighbor.
+        let tolerance = min(4, artSide * 0.1)
+        let horizontal = abs(translation.width) > abs(translation.height)
+        let travel = horizontal ? translation.width : translation.height
+        guard abs(travel) >= stride / 2 - tolerance else { return direct }
+
+        let step = travel > 0 ? 1 : -1
+        let neighbor = BoardPosition(column: source.column + (horizontal ? step : 0),
+                                     row: source.row + (horizontal ? 0 : step))
+        guard BoardLayout.contains(neighbor) else { return direct }
+        let center = center(of: neighbor)
+        let across = horizontal ? abs(point.y - center.y) : abs(point.x - center.x)
+        let shortfall = (horizontal ? abs(point.x - center.x) : abs(point.y - center.y)) - artSide / 2
+        // Keep corners out of the assist region, even if only one neighbor can merge.
+        guard across <= artSide / 2 - tolerance, shortfall <= tolerance, canMerge(neighbor) else { return direct }
+        return neighbor
+    }
 }
 
 /** 보드 7×9 (화면 설계서 M7). 탭, 드래그(합치기/이동/자리 바꾸기)를 처리한다 */
@@ -68,16 +95,18 @@ struct BoardView: View {
     private struct DragState: Equatable {
         let from: BoardPosition
         var location: CGPoint
+        var target: BoardPosition?
         /** 손가락 가로 속도로 기울기 (도) */
         var tilt: Double = 0
     }
 
     @State private var dragState: DragState?
+    @GestureState private var isTouchActive = false
     @State private var boardOrigin: CGPoint = .zero
 
     var body: some View {
         let grid = BoardGrid(side: cellSide, displayScale: displayScale)
-        let hovered = dragState.flatMap { grid.position(at: $0.location) }
+        let hovered = dragState?.target
         let hintCell = dragState == nil ? selectedItemCell : nil
 
         ZStack(alignment: .topLeading) {
@@ -129,6 +158,9 @@ struct BoardView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("station")) } action: { boardFrame = $0 }
         .coordinateSpace(name: "board")
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { boardOrigin = $0 }
+        .onChange(of: isTouchActive) { _, active in
+            if !active { clearDrag() }
+        }
         .rattle(reduced ? 0 : store.boardShakeToken)
         .padding(BoardGrid.rim)
         .background { ClayBoardTray() }
@@ -139,7 +171,7 @@ struct BoardView: View {
     private func pieceView(_ piece: Piece, grid: BoardGrid, hovered: BoardPosition?) -> some View {
         let lifted = dragState?.from == piece.position
         let home = grid.center(of: piece.position)
-        let target: CGPoint = lifted ? (liftedPosition(hovered: hovered, grid: grid) ?? home) : home
+        let target = lifted ? (dragState?.location ?? home) : home
         let idle = dragState == nil
         return MovingPiece(
             piece: piece,
@@ -190,39 +222,51 @@ struct BoardView: View {
 
     private func dragGesture(from position: BoardPosition, grid: BoardGrid) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("board"))
+            .updating($isTouchActive) { _, active, _ in active = true }
             .onChanged { value in
                 guard store.game.board[position].isMovable else { return }
-                if dragState == nil {
+                guard dragState?.from == position ||
+                        (dragState == nil && hypot(value.translation.width, value.translation.height) >= 5)
+                else { return }
+                let previous = dragState
+                if previous == nil {
                     Haptics.prepare()
                     Haptics.pickup()
                 }
-                if let target = grid.position(at: value.location),
-                   target != dragState.flatMap({ grid.position(at: $0.location) }),
-                   dragState != nil,
-                   MergeGame.merge(store.game.board[position], store.game.board[target]) != nil,
-                   target != position {
+                let target = dropPosition(for: value, from: position, grid: grid)
+                if let target, target != previous?.target, canMerge(from: position, to: target) {
                     Haptics.hoverMergeTarget()
                 }
                 let tilt = max(-16, min(16, value.velocity.width / 70))
-                dragState = DragState(from: position, location: value.location, tilt: tilt)
+                dragState = DragState(from: position, location: value.location, target: target, tilt: tilt)
                 onDragMove(global(value.location))
             }
             .onEnded { value in
-                defer {
-                    dragState = nil
-                    onDragMove(nil)
-                }
-                if hypot(value.translation.width, value.translation.height) < 5 {
+                guard dragState == nil || dragState?.from == position else { return }
+                defer { clearDrag() }
+                if dragState == nil && hypot(value.translation.width, value.translation.height) < 5 {
                     store.tap(position)
                     return
                 }
-                guard dragState?.from == position else { return }
-                if let target = grid.position(at: value.location) {
+                guard store.game.board[position].isMovable else { return }
+                if let target = dropPosition(for: value, from: position, grid: grid) {
                     store.drag(from: position, to: target)
                 } else {
                     onDropOutside(position, global(value.location))
                 }
             }
+    }
+
+    private func dropPosition(for value: DragGesture.Value, from source: BoardPosition, grid: BoardGrid) -> BoardPosition? {
+        grid.dropPosition(at: value.location, from: source, translation: value.translation) {
+            canMerge(from: source, to: $0)
+        }
+    }
+
+    private func clearDrag() {
+        guard dragState != nil else { return }
+        dragState = nil
+        onDragMove(nil)
     }
 
     /** 선택한 아이템 (같은 아이템 힌트용) */
@@ -235,19 +279,9 @@ struct BoardView: View {
         }
     }
 
-    /** 들고 있는 말 위치: 합칠 수 있는 칸 위면 그 칸 쪽으로 자석처럼 끌린다 */
-    private func liftedPosition(hovered: BoardPosition?, grid: BoardGrid) -> CGPoint? {
-        guard let dragState else { return nil }
-        guard let hovered, isMergeTarget(hovered, hovered: hovered) else { return dragState.location }
-        let magnet = grid.center(of: hovered)
-        return CGPoint(x: dragState.location.x * 0.55 + magnet.x * 0.45,
-                       y: dragState.location.y * 0.55 + magnet.y * 0.45 - grid.artSide * 0.12)
-    }
-
     /** 놓은 뒤 제자리로: 통통 튀는 스프링. 정리 중에는 위에서부터 파도처럼 시차 */
     private func pieceAnimation(lifted: Bool, at position: BoardPosition) -> Animation? {
-        if reduced { return nil }
-        if lifted { return .interactiveSpring(duration: 0.12) }
+        if reduced || lifted { return nil }
         if store.isSorting {
             return .spring(duration: 0.45, bounce: 0.3).delay(Double(position.row * 2 + position.column) * 0.018)
         }
@@ -255,8 +289,12 @@ struct BoardView: View {
     }
 
     private func isMergeTarget(_ position: BoardPosition, hovered: BoardPosition?) -> Bool {
-        guard let dragState, position == hovered, position != dragState.from else { return false }
-        return MergeGame.merge(store.game.board[dragState.from], store.game.board[position]) != nil
+        guard let dragState, position == hovered else { return false }
+        return canMerge(from: dragState.from, to: position)
+    }
+
+    private func canMerge(from source: BoardPosition, to target: BoardPosition) -> Bool {
+        source != target && MergeGame.merge(store.game.board[source], store.game.board[target]) != nil
     }
 
     // MARK: 좌표 계산
