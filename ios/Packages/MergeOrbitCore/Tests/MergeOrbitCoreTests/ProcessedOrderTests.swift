@@ -131,6 +131,136 @@ struct ProcessedOrderTests {
         #expect(game.station.credits == paidGold)
     }
 
+    @Test func runningMixedOrderSurvivesDawnWithFullInventoriesAndPaysOnce() throws {
+        var game = try gameBeforeNextBatch(greenhouse: true, packed: true)
+        var rng = FixedRandom(value: .max)
+        let previousOrder = try #require(game.station.orders.first)
+        let previousDelivery = game.deliver(orderID: previousOrder.id, now: now, using: &rng)
+        try #require(previousDelivery?.completedOrderBatch?.number == 2)
+
+        let reset = game.station.nextReset
+        let calendar = Calendar.current
+        let resetTime = calendar.dateComponents([.hour, .minute, .second], from: reset)
+        #expect(resetTime.hour == 5 && resetTime.minute == 0 && resetTime.second == 0)
+        let nextReset = try #require(calendar.date(byAdding: .day, value: 1, to: reset))
+        let startedAt = reset - 15
+        let spareTomato = BoardPosition(column: 0, row: 8)
+        let spareBerry = BoardPosition(column: 1, row: 8)
+        var board = game.board
+        board[platePosition] = .item(plate)
+        board[spareTomato] = .item(output.ingredients[0])
+        board[spareBerry] = .item(output.ingredients[1])
+        let storage = Array(repeating: plate, count: game.storageCapacity)
+        let encodedBoard = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
+        let encodedStorage = try JSONSerialization.jsonObject(with: JSONEncoder().encode(storage))
+        game = try edited(game) { json, station in
+            json["board"] = encodedBoard
+            json["storage"] = encodedStorage
+            station["construction"] = ["stages": ["12": 3, "15": 2]]
+            station["dailyCompleted"] = 1
+        }
+        game.refreshDay(now: startedAt)
+
+        let started = game.startProcessing(tomatoPosition, berryPosition, now: startedAt)
+        try #require(started)
+        let stone = Item(chain: .miner, level: 1)
+        let firstDrop = game.tapGenerator(at: producerPosition, now: startedAt + 1, using: &rng)
+        let secondDrop = game.tapGenerator(at: producerPosition, now: startedAt + 1, using: &rng)
+        try #require(firstDrop == .produced(stone, at: berryPosition))
+        try #require(secondDrop == .produced(stone, at: tomatoPosition))
+        let packedBoard = game.board
+        try #require(packedBoard.emptyCount == 0 && game.storage.count == game.storageCapacity)
+        let mixed = try #require(game.station.orders.first { $0.processedItem == output })
+        let oldDaily = try #require(game.station.orders.first { $0.isDaily })
+        let oldStation = game.station
+        let saved = try JSONEncoder().encode(game)
+
+        func resumed(at time: Date) throws -> MergeGame {
+            var restored = try JSONDecoder().decode(MergeGame.self, from: saved)
+            restored.resume(now: time)
+            return restored
+        }
+
+        var before = try resumed(at: reset - 1)
+        #expect(before.processingPhase(now: reset - 1) == .running(remaining: 1))
+        #expect(before.claimProcessing(now: reset - 1) == .notReady)
+        #expect(before.station == oldStation)
+        #expect(before.station.dailyCompleted == 1)
+
+        var atReset = try resumed(at: reset)
+        #expect(atReset.processingPhase(now: reset) == .ready(output))
+        #expect(atReset.claimProcessing(now: reset) == .boardFull)
+        #expect(atReset.station.dailyCompleted == 0)
+        #expect(atReset.station.nextReset == nextReset)
+        #expect(atReset.station.orderBatch == oldStation.orderBatch)
+        let newDaily = try #require(atReset.station.orders.first { $0.isDaily })
+        #expect(newDaily.id != oldDaily.id)
+        #expect(atReset.station.displayOrders.filter(\.isDaily) == [newDaily])
+        #expect(atReset.station.displayOrders.filter { !$0.isDaily } == oldStation.displayOrders.filter { !$0.isDaily })
+
+        let afterReset = reset + 1
+        var resetThenReloaded = try reload(atReset)
+        resetThenReloaded.resume(now: afterReset)
+        #expect(resetThenReloaded.station == atReset.station)
+
+        game = try resumed(at: afterReset)
+        #expect(game.processingPhase(now: afterReset) == .ready(output))
+        #expect(game.claimProcessing(now: afterReset) == .boardFull)
+        #expect(game.station.dailyCompleted == 0)
+        #expect(game.station.nextReset == nextReset)
+        #expect(game.station.orderBatch == oldStation.orderBatch)
+        #expect(game.station.displayOrders.map(\.id) == atReset.station.displayOrders.map(\.id))
+        #expect(game.station.displayOrders.filter { !$0.isDaily } == atReset.station.displayOrders.filter { !$0.isDaily })
+        for restored in [before, atReset, game] {
+            #expect(restored.board == packedBoard)
+            #expect(restored.storage == storage)
+            #expect(restored.station.orders.first { $0.id == mixed.id } == mixed)
+        }
+
+        let afterResetStation = game.station
+        game = try reload(game)
+        game.resume(now: afterReset)
+        #expect(game.station == afterResetStation)
+        _ = game.drag(from: tomatoPosition, to: berryPosition)
+        let free = try #require(BoardLayout.allPositions.first { game.board[$0] == .empty })
+        #expect(game.claimProcessing(now: afterReset) == .claimed(at: free))
+        #expect(game.claimProcessing(now: afterReset) == .notReady)
+        game = try reload(game)
+        game.resume(now: afterReset)
+        #expect(game.claimProcessing(now: afterReset) == .notReady)
+        #expect(game.board.count(of: output) == 1)
+        #expect(game.station == afterResetStation)
+
+        let beforeDelivery = game.station
+        let points = game.seasonPass.points
+        let result = game.deliver(orderID: mixed.id, now: afterReset, using: &rng)
+        let delivery = try #require(result)
+        #expect(delivery.positions == [platePosition, free])
+        #expect(delivery.reward == OrderReward(credits: 126, experience: 42, darkMatter: 0))
+        #expect(game.station.credits == beforeDelivery.credits + 126)
+        #expect(game.station.experience == beforeDelivery.experience + 42)
+        #expect(game.station.darkMatter == beforeDelivery.darkMatter)
+        #expect(game.station.deliveries == beforeDelivery.deliveries + 1)
+        #expect(game.seasonPass.points == points + mixed.value)
+        #expect(game.board[platePosition] == .empty && game.board[free] == .empty)
+        #expect(game.board[spareTomato] == .item(output.ingredients[0]))
+        #expect(game.board[spareBerry] == .item(output.ingredients[1]))
+        #expect(game.storage == storage)
+
+        let deliveredStation = game.station
+        let deliveredBoard = game.board
+        let deliveredSeason = game.seasonPass
+        #expect(game.deliver(orderID: mixed.id, now: afterReset, using: &rng) == nil)
+        game = try reload(game)
+        game.resume(now: afterReset)
+        #expect(game.deliver(orderID: mixed.id, now: afterReset, using: &rng) == nil)
+        #expect(game.claimProcessing(now: afterReset) == .notReady)
+        #expect(game.station == deliveredStation)
+        #expect(game.board == deliveredBoard)
+        #expect(game.seasonPass == deliveredSeason)
+        #expect(game.storage == storage)
+    }
+
     @Test func onlyUnstartedLastMixedOrderIsReplacedForFree() throws {
         var game = try gameBeforeNextBatch(greenhouse: true)
         try completePreviousBatch(&game)
