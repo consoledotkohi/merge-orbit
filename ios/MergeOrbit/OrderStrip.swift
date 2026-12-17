@@ -597,11 +597,20 @@ private struct OrderGuestTouch: UIViewRepresentable {
         return view
     }
 
-    func makeCoordinator() -> OrderGuestRecognizer { OrderGuestRecognizer() }
+    func makeCoordinator() -> OrderGuestRecognizer {
+        let recognizer = OrderGuestRecognizer()
+        recognizer.observeDeactivation()
+        return recognizer
+    }
 
     func updateUIView(_ uiView: UIView, context: Context) {
         let recognizer = context.coordinator
         recognizer.configure(activation: activation, tap: tap, details: details)
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: OrderGuestRecognizer) {
+        coordinator.stopObservingDeactivation()
+        uiView.removeGestureRecognizer(coordinator)
     }
 }
 
@@ -619,15 +628,45 @@ private final class OrderGuestRecognizer: UIGestureRecognizer {
     private var hold: Task<Void, Never>?
     private var held = false
 
+    private var isInputActive: Bool {
+        guard UIApplication.shared.applicationState == .active,
+              let window = view?.window else { return false }
+        return window.windowScene.map { $0.activationState == .foregroundActive } ?? true
+    }
+
+    func observeDeactivation() {
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(appWillDeactivate(_:)),
+                           name: UIApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(sceneWillDeactivate(_:)),
+                           name: UIScene.willDeactivateNotification, object: nil)
+    }
+
+    func stopObservingDeactivation() {
+        NotificationCenter.default.removeObserver(self)
+        invalidateContact()
+    }
+
+    @objc private func appWillDeactivate(_ notification: Notification) {
+        invalidateContact()
+    }
+
+    @objc private func sceneWillDeactivate(_ notification: Notification) {
+        guard let scene = view?.window?.windowScene, notification.object as? UIScene === scene else { return }
+        invalidateContact()
+    }
+
     func configure(activation: OrderGuestActivation, tap: @escaping () -> Void, details: @escaping () -> Void) {
-        if self.activation != activation, touch != nil, state == .possible { state = .failed }
+        if self.activation != activation { invalidateContact() }
         self.activation = activation
         self.tap = tap
         self.details = details
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard activation?.enabled == true, touch == nil, touches.count == 1, let first = touches.first else {
+        guard isInputActive, activation?.enabled == true,
+              touch == nil, touches.count == 1, let first = touches.first else {
+            clearContact()
             state = .failed
             return
         }
@@ -643,26 +682,36 @@ private final class OrderGuestRecognizer: UIGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let touch, touches.contains(touch), !withinLimit(touch) { state = .failed }
+        if let touch, touches.contains(touch), !withinLimit(touch) { invalidateContact() }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch, touches.contains(touch), withinLimit(touch) else {
-            state = .failed
+        guard isInputActive, let touch, touches.contains(touch), withinLimit(touch) else {
+            invalidateContact()
             return
         }
         recognize(held: touch.timestamp - downAt >= Self.holdDuration)
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { invalidateContact() }
 
     override func reset() {
+        clearContact()
+        super.reset()
+    }
+
+    private func invalidateContact() {
+        let wasTracking = touch != nil
+        clearContact()
+        if wasTracking, state == .possible { state = .failed }
+    }
+
+    private func clearContact() {
         hold?.cancel()
         hold = nil
         touch = nil
         activationAtTouch = nil
         held = false
-        super.reset()
     }
 
     private func withinLimit(_ touch: UITouch) -> Bool {
@@ -671,15 +720,21 @@ private final class OrderGuestRecognizer: UIGestureRecognizer {
     }
 
     private func recognize(held: Bool) {
+        guard isInputActive else {
+            invalidateContact()
+            return
+        }
         guard state == .possible, let touch, withinLimit(touch) else { return }
         self.held = held
         state = .recognized
     }
 
     @objc func activate() {
-        guard state == .recognized, activationAtTouch == activation else { return }
-        if held { details?() }
-        else { tap?() }
+        guard isInputActive, state == .recognized, let activationAtTouch,
+              activationAtTouch == activation else { return }
+        let action = held ? details : tap
+        clearContact()
+        action?()
     }
 }
 
