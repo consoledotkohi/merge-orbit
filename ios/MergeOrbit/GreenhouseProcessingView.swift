@@ -316,7 +316,7 @@ struct KitchenMixerRecipeView: View {
     let openActiveRecipe: (Cell) -> Void
 
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var failure: ActionPhase?
+    @State private var failure: Failure?
 
     private var requirements: [(cell: Cell, quantity: Int)] { store.kitchenRequirements(for: item) }
 
@@ -344,8 +344,10 @@ struct KitchenMixerRecipeView: View {
                         .accessibilityAddTraits(.updatesFrequently)
                     controls(for: actionPhase)
                         .onChange(of: actionPhase) { _, _ in failure = nil }
-                    if failure == actionPhase {
-                        Text(actionPhase.failureText)
+                    if case .cancellation(let message) = failure, actionPhase == .running {
+                        Text(message)
+                    } else if case .ready = failure, actionPhase == .ready {
+                        Text("보드에 빈 칸을 만들면 받을 수 있어요.")
                             .accessibilityAddTraits(.updatesFrequently)
                     }
                 case .kitchen(let active, _):
@@ -358,8 +360,8 @@ struct KitchenMixerRecipeView: View {
                             .font(.footnote.monospacedDigit())
                         controls(for: .idle)
                             .onChange(of: job) { _, _ in failure = nil }
-                        if failure == .idle {
-                            Text(ActionPhase.idle.failureText)
+                        if case .idle = failure {
+                            Text("보드의 재료를 다시 확인해 주세요.")
                                 .accessibilityAddTraits(.updatesFrequently)
                         }
                     } else {
@@ -430,7 +432,12 @@ struct KitchenMixerRecipeView: View {
                 if store.cancelKitchenProcessing(item) {
                     failure = nil
                 } else if case .kitchen(let active, .running) = store.processingJob(for: .mixer, at: .now), active == item {
-                    failure = .running
+                    // KitchenInputs.restore reserves three board cells before it can return the ice.
+                    let message = store.game.board.emptyCount < 3
+                        ? "보드 빈 칸이 부족해요.\n사과·비트·당근을 돌려받으려면 보드에 총 3칸을 비워 주세요."
+                        : "얼음조각을 돌려놓을 자리가 없어요.\n보드나 창고에 한 칸을 더 비워 주세요."
+                    failure = .cancellation(message)
+                    AccessibilityNotification.Announcement(message).post()
                 } else {
                     failure = nil
                 }
@@ -445,16 +452,12 @@ struct KitchenMixerRecipeView: View {
         }
     }
 
+    private enum Failure {
+        case idle, cancellation(String), ready
+    }
+
     private enum ActionPhase: Hashable {
         case idle, running, ready
-
-        var failureText: String {
-            switch self {
-            case .idle: "보드의 재료를 다시 확인해 주세요."
-            case .running: "재료를 돌려받을 보드 빈 칸이나 창고 자리가 부족해요."
-            case .ready: "보드에 빈 칸을 만들면 받을 수 있어요."
-            }
-        }
 
         init(_ phase: Processing.KitchenPhase) {
             switch phase {
