@@ -480,8 +480,15 @@ final class GameStore {
     }
 
     /// 목록에 보일 ABC 조합. 진행 중이거나 완성된 작업은 재료가 사라져도 항상 보인다.
+    /// 믹서기가 해금된 상태에서 실제 활성 주문이 이 음료를 요구하면 재료 준비 전에도 제작법을 볼 수 있다.
+    /// 보기만 허용하며 가공 시작은 `isKitchenRecipeAvailable`이 계속 실제 재료를 검증한다.
     func isKitchenRecipeVisible(_ item: KitchenBoardItem) -> Bool {
-        game.kitchenProcessingOutputID() == item.id || isKitchenRecipeAvailable(item)
+        game.kitchenProcessingOutputID() == item.id || isKitchenRecipeAvailable(item) || isKitchenRecipeOrdered(item)
+    }
+
+    private func isKitchenRecipeOrdered(_ item: KitchenBoardItem) -> Bool {
+        game.isKitchenProcessingUnlocked(item.id)
+            && game.station.orders.contains { $0.kitchenOutputID == item.id }
     }
 
     var visibleKitchenRecipes: [KitchenBoardItem] { Self.kitchenRecipes.filter(isKitchenRecipeVisible) }
@@ -1009,13 +1016,14 @@ final class GameStore {
     private func produce(at position: BoardPosition) {
         let before = game.discovered
         let generatorID = pieceID(at: position)
-        switch game.tapGenerator(at: position, now: .now) {
-        case .produced(let item, let target):
+        switch game.tapGeneratorCell(at: position, now: .now) {
+        case .produced(let cell, let target):
             addPiece(at: target, entrance: .none, productionOrigin: position)
             if let generatorID { bump(&squishTokens, generatorID) }
             energyBumpToken += 1
             Haptics.produce()
-            if !before.contains(item) { showDiscovery(item) }
+            // 도감·발견 연출은 기존 Item만 대상이다. 신규 셀(채소·과일 등)은 건너뛴다.
+            if case .item(let item) = cell, !before.contains(item) { showDiscovery(item) }
             save()
         case .boardFull:
             if let generatorID { bump(&shakeTokens, generatorID) }
@@ -1276,6 +1284,18 @@ private struct StoredGame: Codable {
             try values.encode(chapter, forKey: .pendingChapterCutscene)
         case nil:
             break
+        }
+    }
+}
+
+extension Cell {
+    /// 같은 칸 둘을 합쳤을 때의 결과 이름. 합치기 가능 여부와 결과는 `MergeGame.merge` 하나만 기준으로 한다.
+    var selfMergeResultName: String? {
+        switch MergeGame.merge(self, self) {
+        case .item(let item): item.name
+        case .kitchen(let item): item.displayName
+        case .converted(let item): BoardIngredient.converted(item).displayName
+        default: nil
         }
     }
 }

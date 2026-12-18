@@ -258,21 +258,27 @@ struct BoardView: View {
         case .processed where !isSelected: "활성화해서 가공품을 선택해요"
         case .converted where !isSelected: "활성화해서 가공 재료를 선택해요"
         case .kitchen where !isSelected: "활성화해서 주방 재료를 선택해요"
-        case .kitchen(let item):
+        case .kitchen:
             if store.accessibilityDoubleTouchResult(at: position) != nil {
                 "동작 목록에서 가공 재료로 변환할 수 있어요"
             } else {
-                item.mergedCell == nil ? "" : item.mergedResult.map { "합치면 \($0.displayName)" } ?? ""
+                mergeHint(for: cell)
             }
-        case .converted(let item):
-            BoardIngredient.converted(item).mergedResult.map { "합치면 \($0.displayName)" } ?? ""
-        case .item where isSelected && store.accessibilityDoubleTouchResult(at: position) != nil:
-            "동작 목록에서 가공 재료로 변환할 수 있어요"
+        case .converted:
+            mergeHint(for: cell)
+        case .item where isSelected:
+            // 합치기 가능 여부와 결과는 MergeGame.merge 하나만 기준으로 한다.
+            [store.accessibilityDoubleTouchResult(at: position) != nil ? "동작 목록에서 가공 재료로 변환할 수 있어요" : "",
+             mergeHint(for: cell)].filter { !$0.isEmpty }.joined(separator: ". ")
         case .energyBox: "활성화하면 에너지 조각을 꺼내요"
         case .energyPiece:
             isSelected && store.isEnergyPieceArmed ? "활성화하면 에너지를 받아요" : "활성화해서 조각을 선택해요"
         default: ""
         }
+    }
+
+    private func mergeHint(for cell: Cell) -> String {
+        cell.selfMergeResultName.map { "합치면 \($0)" } ?? ""
     }
 
     private func dragGesture(from position: BoardPosition, grid: BoardGrid) -> some Gesture {
@@ -335,9 +341,10 @@ struct BoardView: View {
         guard let selected = store.selected else { return nil }
         let cell = store.game.board[selected]
         switch cell {
+        // 수경 농장은 합칠 수 없는 단계(막힌 단계·최고 단계)에서 같은 칸 힌트를 내지 않는다.
+        case .item(let item) where item.chain == .hydrofarm: return MergeGame.merge(cell, cell) == nil ? nil : cell
         case .item, .energyPiece: return cell
-        case .converted(let item) where item.merged != nil: return cell
-        case .kitchen(let item) where item.mergedCell != nil: return cell
+        case .converted, .kitchen: return MergeGame.merge(cell, cell) == nil ? nil : cell
         default: return nil
         }
     }

@@ -1117,6 +1117,16 @@ struct OrderRecipePopup: View {
         opensMachines = true
     }
 
+    /// 실제 제작법 화면이 있는 칸만 연다: 기존 아이템·가공품, 수경 채소·과일과 ABC 음료(.kitchen), 비트.
+    static func opensRecipe(_ cell: Cell) -> Bool {
+        switch cell {
+        case .item, .processed: true
+        case .kitchen(let item): HydroFarmStages.entry(of: cell) != nil || item.recipe != nil
+        case .converted(let ingredient): ingredient == .beet
+        default: false
+        }
+    }
+
     struct Choice: Identifiable {
         let cell: Cell
         let detail: String
@@ -1171,7 +1181,11 @@ struct OrderRecipePopup: View {
             switch recipe(item) {
             case .catalog:
                 source(for: item.chain)
-                stages(for: item)
+                if item.chain == .hydrofarm {
+                    HydroFarmLegacyRecipeView(item: item)
+                } else {
+                    stages(for: item)
+                }
             case .processing(_, let inputs, let duration):
                 recipePanel(result: item) {
                     Text("가공 시간 \(duration.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))")
@@ -1193,7 +1207,7 @@ struct OrderRecipePopup: View {
             }
         case .kitchen(let item):
             if let entry = HydroFarmStages.entry(of: product) {
-                HydroFarmIngredientRecipeView(entry: entry)
+                HydroFarmLegacyRecipeView(entry: entry)
             } else if let store {
                 KitchenMixerRecipeView(
                     store: store, item: item,

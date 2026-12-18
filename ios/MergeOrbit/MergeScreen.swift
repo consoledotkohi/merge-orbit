@@ -672,10 +672,9 @@ private struct BottomBar: View {
         InfoBar(store: store, compact: layout.compact, cooldownFocus: cooldownFocus,
                 openCooldownConfirmation: openCooldownConfirmation) {
             let cell = store.selected.map { store.game.board[$0] }
-            switch cell {
-            case .item, .processed:
-                if let cell { recipe = .product(cell) }
-            default:
+            if let cell, OrderRecipePopup.opensRecipe(cell) {
+                recipe = .product(cell)
+            } else {
                 page = .catalog
             }
         }
@@ -723,12 +722,12 @@ private struct InfoBar: View {
     private func content(_ selection: Cell?, opensEnergy: Bool) -> some View {
         let summary = switch selection {
         case .item(let item):
-            ("\(item.name) \(item.level)단계", item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")
+            ("\(item.name) \(item.level)단계", itemMergeDetail(item))
         case .processed(let item):
             (item.displayName, "온실 믹서기")
         case .converted(let item):
             (BoardIngredient.converted(item).displayName,
-             BoardIngredient.converted(item).mergedResult.map { "합치면 \($0.displayName)" } ?? "가공 재료")
+             selection?.selfMergeResultName.map { "합치면 \($0)" } ?? "가공 재료")
         case .kitchen(let item):
             (item.displayName, kitchenDetail(item))
         case .generator(let generator):
@@ -772,8 +771,14 @@ private struct InfoBar: View {
     /** 합치기가 가능할 때만 결과를 보여 준다. 가공 결과와 마지막 단계는 보유 수만 알린다 */
     private func kitchenDetail(_ item: KitchenBoardItem) -> String {
         let owned = "보드에 \(store.game.board.count(of: item))개"
-        guard item.mergedCell != nil, let result = item.mergedResult else { return owned }
-        return "\(owned) · 합치면 \(result.displayName)"
+        guard let result = Cell.kitchen(item).selfMergeResultName else { return owned }
+        return "\(owned) · 합치면 \(result)"
+    }
+
+    /// 합치기 결과는 `MergeGame.merge`만 기준으로 한다. 수경 농장의 막힌 단계는 "더 합칠 수 없어요"로 알린다.
+    private func itemMergeDetail(_ item: Item) -> String {
+        if let result = Cell.item(item).selfMergeResultName { return "합치면 \(result)" }
+        return item.chain == .hydrofarm && item.merged != nil ? "지금은 더 합칠 수 없어요" : "최고 단계"
     }
 
     private func energyPieceDetail(amount: Int) -> String {
