@@ -513,7 +513,7 @@ struct EnergyBoxArt: View {
 /// 생성기와 더블터치 재료 5종에만 쓰는 공통 번개 배지. 장식이라 AX·입력은 무시한다.
 private struct BoardEnergyBadge: View {
     /// 우유, 새싹, 소고기, 황금 옥수수, 사과. comet-tank-3(물)·hydrofarm-5(베리)는 해당 없음.
-    static let targets: Set<String> = ["drink-3", "hydrofarm-2", "vegetable-2", "meat-3", "vegetable-5", "fruit-3"]
+    static let targets = IngredientConversion.badgeAssetNames
     let side: CGFloat
 
     var body: some View {
