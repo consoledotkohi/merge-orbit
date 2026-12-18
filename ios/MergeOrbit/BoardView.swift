@@ -110,6 +110,7 @@ struct BoardView: View {
         let grid = BoardGrid(side: cellSide, displayScale: displayScale)
         let hovered = dragState?.target
         let hintCell = dragState == nil ? selectedItemCell : nil
+        let connected = Set(ConvertedIngredient.allCases.filter(store.isDoubleTouchConnected))
 
         ZStack(alignment: .topLeading) {
             ForEach(BoardLayout.allPositions, id: \.self) { position in
@@ -139,9 +140,9 @@ struct BoardView: View {
                         }
                     }
                     if let source = store.selected, source != position,
-                       case .processed = store.game.board[source],
+                       let labels = Self.moveLabels(store.game.board[source]),
                        cell == .empty || cell.isMovable {
-                        Button(cell == .empty ? "가공품을 이 칸으로 이동" : "가공품과 자리 바꾸기") {
+                        Button(cell == .empty ? labels.move : labels.swap) {
                             store.drag(from: source, to: position)
                         }
                     }
@@ -171,6 +172,7 @@ struct BoardView: View {
             }
         }
         .frame(width: grid.size.width, height: grid.size.height)
+        .environment(\.connectedConversions, connected)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("station")) } action: { boardFrame = $0 }
         .coordinateSpace(name: "board")
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { boardOrigin = $0 }
@@ -226,6 +228,15 @@ struct BoardView: View {
 
     // MARK: 드래그
 
+    /** VoiceOver 이동 액션을 여는 칸 종류. 일반 아이템은 기존 입력을 그대로 둔다 */
+    private static func moveLabels(_ cell: Cell) -> (move: String, swap: String)? {
+        switch cell {
+        case .processed: ("가공품을 이 칸으로 이동", "가공품과 자리 바꾸기")
+        case .kitchen: ("주방 재료를 이 칸으로 이동", "주방 재료와 자리 바꾸기")
+        default: nil
+        }
+    }
+
     private func cellDescription(_ cell: Cell) -> String {
         switch cell {
         case .empty: "빈 칸"
@@ -233,6 +244,7 @@ struct BoardView: View {
         case .item(let item): "\(item.name), \(item.level)단계"
         case .processed(let item): "\(item.displayName), 가공품"
         case .converted(let item): "\(BoardIngredient.converted(item).displayName), 가공 재료"
+        case .kitchen(let item): "\(item.displayName), 주방 재료, 보드에 \(store.game.board.count(of: item))개"
         case .generator(let generator): "\(generator.name), \(generator.level)단계, 생성기"
         case .special(let source) where source.kind == .starlightLens: source.name
         case .special(let source): "\(source.name), 남은 횟수 \(source.remaining(at: store.now))"
@@ -245,6 +257,13 @@ struct BoardView: View {
         switch cell {
         case .processed where !isSelected: "활성화해서 가공품을 선택해요"
         case .converted where !isSelected: "활성화해서 가공 재료를 선택해요"
+        case .kitchen where !isSelected: "활성화해서 주방 재료를 선택해요"
+        case .kitchen(let item):
+            if store.accessibilityDoubleTouchResult(at: position) != nil {
+                "동작 목록에서 가공 재료로 변환할 수 있어요"
+            } else {
+                item.mergedCell == nil ? "" : item.mergedResult.map { "합치면 \($0.displayName)" } ?? ""
+            }
         case .converted(let item):
             BoardIngredient.converted(item).mergedResult.map { "합치면 \($0.displayName)" } ?? ""
         case .item where isSelected && store.accessibilityDoubleTouchResult(at: position) != nil:
@@ -318,6 +337,7 @@ struct BoardView: View {
         switch cell {
         case .item, .energyPiece: return cell
         case .converted(let item) where item.merged != nil: return cell
+        case .kitchen(let item) where item.mergedCell != nil: return cell
         default: return nil
         }
     }
@@ -448,6 +468,12 @@ private struct CellView: View {
 /** 칸 안에 그려지는 내용 (드래그 중 손가락을 따라다니는 것도 이것) */
 struct CellContent: View {
     let cell: Cell
+    @Environment(\.connectedConversions) private var connectedConversions
+
+    /** 변환 결과가 지금 플레이 가능한 소비처로 이어질 때만 번개를 보인다 */
+    private var hasConnectedConversion: Bool {
+        cell.doubleTouchResult.map(connectedConversions.contains) ?? false
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -461,7 +487,7 @@ struct CellContent: View {
                 case .item(let item):
                     ItemArt(name: item.assetName)
                         .overlay(alignment: .bottomTrailing) {
-                            if BoardEnergyBadge.targets.contains(item.assetName) {
+                            if hasConnectedConversion {
                                 BoardEnergyBadge(side: side)
                             }
                         }
@@ -469,6 +495,13 @@ struct CellContent: View {
                     ProcessedItemArt(item: item)
                 case .converted(let item):
                     ItemArt(name: BoardIngredient.converted(item).artKey)
+                case .kitchen(let item):
+                    ItemArt(name: item.artKey)
+                        .overlay(alignment: .bottomTrailing) {
+                            if hasConnectedConversion {
+                                BoardEnergyBadge(side: side)
+                            }
+                        }
                 case .generator(let generator):
                     GeneratorView(generator: generator, side: side)
                 case .energyBox(let box):
@@ -536,10 +569,20 @@ struct EnergyBoxArt: View {
     }
 }
 
-/// 생성기와 더블터치 재료 5종에만 쓰는 공통 번개 배지. 장식이라 AX·입력은 무시한다.
+private struct ConnectedConversionsKey: EnvironmentKey {
+    static let defaultValue: Set<ConvertedIngredient> = []
+}
+
+extension EnvironmentValues {
+    /** 활성 주문 등 실제 소비처가 있는 변환 결과 목록. 보드가 채우고 칸 내용이 번개 표시에 쓴다 */
+    var connectedConversions: Set<ConvertedIngredient> {
+        get { self[ConnectedConversionsKey.self] }
+        set { self[ConnectedConversionsKey.self] = newValue }
+    }
+}
+
+/// 생성기와 연결된 더블터치 재료에 쓰는 공통 번개 배지. 장식이라 AX·입력은 무시한다.
 private struct BoardEnergyBadge: View {
-    /// 우유, 새싹, 소고기, 황금 옥수수, 사과. comet-tank-3(물)·hydrofarm-5(베리)는 해당 없음.
-    static let targets = IngredientConversion.badgeAssetNames
     let side: CGFloat
 
     var body: some View {

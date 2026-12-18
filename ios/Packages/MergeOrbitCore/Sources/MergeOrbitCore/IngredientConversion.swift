@@ -99,11 +99,17 @@ public enum IngredientConversion {
 extension Cell {
     /// 이 칸이 더블터치로 바뀔 가공 재료. 대상이 아니거나 이미 가공된 칸이면 nil.
     public var doubleTouchResult: ConvertedIngredient? {
-        guard case .item(let item) = self,
-              let id = ProductionCatalog.id(forLegacy: item),
-              case .converted(let result)? = BoardIngredient(key: id)?.doubleTouchResult
-        else { return nil }
-        return result
+        switch self {
+        case .item(let item):
+            guard let id = ProductionCatalog.id(forLegacy: item),
+                  case .converted(let result)? = BoardIngredient(key: id)?.doubleTouchResult
+            else { return nil }
+            return result
+        case .kitchen(let item):
+            return item.doubleTouchResult
+        case .empty, .scrap, .processed, .generator, .special, .energyBox, .energyPiece, .converted:
+            return nil
+        }
     }
 }
 

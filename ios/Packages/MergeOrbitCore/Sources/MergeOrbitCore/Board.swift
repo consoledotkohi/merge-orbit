@@ -11,11 +11,13 @@ public enum Cell: Hashable, Codable, Sendable {
     case energyPiece(EnergyPiece)
     /** 더블 터치·같은 재료 합치기로 얻는 가공 재료 */
     case converted(ConvertedIngredient)
+    /** 12단계 개편의 신규 생산품·조합 결과. 기존 셀과 같은 품목을 중복 표현하지 않는다 */
+    case kitchen(KitchenBoardItem)
 
     /** 드래그로 옮길 수 있는 칸인지 */
     public var isMovable: Bool {
         switch self {
-        case .item, .processed, .generator, .special, .energyBox, .energyPiece, .converted: true
+        case .item, .processed, .generator, .special, .energyBox, .energyPiece, .converted, .kitchen: true
         case .empty, .scrap: false
         }
     }
@@ -97,6 +99,10 @@ public struct Board: Hashable, Codable, Sendable {
 
     public func count(of item: ConvertedIngredient) -> Int {
         cells.filter { $0 == .converted(item) }.count
+    }
+
+    public func count(of item: KitchenBoardItem) -> Int {
+        cells.filter { $0 == .kitchen(item) }.count
     }
 
     private static func index(of position: BoardPosition) -> Int {

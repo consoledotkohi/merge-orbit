@@ -182,6 +182,7 @@ struct OrderStrip: View {
         case .item(let item): store.game.board.count(of: item)
         case .processed(let item): store.game.board.count(of: item)
         case .converted(let item): store.game.board.count(of: item)
+        case .kitchen(let item): store.game.board.count(of: item)
         default: 0
         }
     }
@@ -1281,6 +1282,7 @@ private extension Cell {
         case .item(let item): item.name
         case .processed(let item): item.displayName
         case .converted(let item): BoardIngredient.converted(item).displayName
+        case .kitchen(let item): item.displayName
         default: ""
         }
     }
@@ -1294,6 +1296,7 @@ private struct OrderProductArt: View {
         case .item(let item): ItemArt(name: item.assetName)
         case .processed(let item): ProcessedItemArt(item: item)
         case .converted(let item): ItemArt(name: BoardIngredient.converted(item).artKey)
+        case .kitchen(let item): ItemArt(name: item.artKey)
         default: EmptyView()
         }
     }

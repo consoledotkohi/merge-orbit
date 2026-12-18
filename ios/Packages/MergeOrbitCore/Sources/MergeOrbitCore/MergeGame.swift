@@ -116,7 +116,7 @@ public struct MergeGame: Codable, Sendable {
             board[to] = source
             board[from] = .empty
             return .moved
-        case .item, .processed, .generator, .special, .energyBox, .energyPiece, .converted:
+        case .item, .processed, .generator, .special, .energyBox, .energyPiece, .converted, .kitchen:
             board[to] = source
             board[from] = target
             return .swapped
@@ -152,6 +152,8 @@ public struct MergeGame: Codable, Sendable {
             x.merged.map(Cell.item)
         case (.converted(let x), .converted(let y)):
             IngredientConversion.merge(x, y).map(Cell.converted)
+        case (.kitchen(let x), .kitchen(let y)) where x == y:
+            x.mergedCell
         case (.special(let x), .special(let y)):
             x.merged(with: y).map(Cell.special)
         case (.generator(let x), .generator(let y)) where x == y:
@@ -558,7 +560,7 @@ public struct MergeGame: Codable, Sendable {
     public mutating func sortBoard() {
         let freePositions = BoardLayout.allPositions.filter {
             switch board[$0] {
-            case .empty, .item, .processed, .energyBox, .energyPiece, .converted: true
+            case .empty, .item, .processed, .energyBox, .energyPiece, .converted, .kitchen: true
             case .scrap, .generator, .special: false
             }
         }
@@ -575,7 +577,7 @@ public struct MergeGame: Codable, Sendable {
             }
         let otherCells = freePositions.map { board[$0] }.filter {
             switch $0 {
-            case .processed, .energyBox, .energyPiece, .converted: true
+            case .processed, .energyBox, .energyPiece, .converted, .kitchen: true
             default: false
             }
         }

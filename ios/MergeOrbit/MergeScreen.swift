@@ -713,6 +713,8 @@ private struct InfoBar: View {
         case .converted(let item):
             (BoardIngredient.converted(item).displayName,
              BoardIngredient.converted(item).mergedResult.map { "합치면 \($0.displayName)" } ?? "가공 재료")
+        case .kitchen(let item):
+            (item.displayName, kitchenDetail(item))
         case .generator(let generator):
             ("\(generator.name) \(generator.level)단계", generatorDetail)
         case .special(let source):
@@ -751,6 +753,13 @@ private struct InfoBar: View {
         .contentShape(Rectangle())
     }
 
+    /** 합치기가 가능할 때만 결과를 보여 준다. 가공 결과와 마지막 단계는 보유 수만 알린다 */
+    private func kitchenDetail(_ item: KitchenBoardItem) -> String {
+        let owned = "보드에 \(store.game.board.count(of: item))개"
+        guard item.mergedCell != nil, let result = item.mergedResult else { return owned }
+        return "\(owned) · 합치면 \(result.displayName)"
+    }
+
     private func energyPieceDetail(amount: Int) -> String {
         let claim = store.isEnergyPieceArmed ? "다시 탭해서 받기" : "두 번 탭해서 받기"
         return amount == 100 ? claim : "\(claim) · 같은 조각 합치기"
@@ -776,7 +785,7 @@ private struct InfoBar: View {
         let game = store.game
         guard game.board.emptyCount > 0, game.energy.current < game.multiplier.energyCost else { return false }
         switch selection {
-        case .item, .processed, .converted, .special, .energyBox, .energyPiece:
+        case .item, .processed, .converted, .kitchen, .special, .energyBox, .energyPiece:
             return false
         case .generator:
             return true

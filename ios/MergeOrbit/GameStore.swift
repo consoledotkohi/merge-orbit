@@ -217,7 +217,7 @@ final class GameStore {
         let cell = game.board[position]
         let isIngredient: Bool
         switch cell {
-        case .item, .processed, .converted: isIngredient = true
+        case .item, .processed, .converted, .kitchen: isIngredient = true
         default: isIngredient = false
         }
         if doubleTouch && isIngredient {
@@ -248,7 +248,7 @@ final class GameStore {
         case .generator:
             selected = position
             produce(at: position)
-        case .item, .processed, .converted:
+        case .item, .processed, .converted, .kitchen:
             selected = selected == position ? nil : position
             if let id = pieceID(at: position) { bump(&squishTokens, id) }
         case .empty, .scrap:
@@ -340,6 +340,8 @@ final class GameStore {
                 showToast("가공품은 보드에서 납품할 수 있어요")
             } else if case .converted = game.board[position] {
                 showToast("가공 재료는 창고에 넣을 수 없어요")
+            } else if case .kitchen = game.board[position] {
+                showToast("주방 재료는 창고에 넣을 수 없어요")
             } else {
                 showToast("생성기는 창고에 넣을 수 없어요")
             }
@@ -947,7 +949,7 @@ final class GameStore {
         // 생성기 레벨업은 고단계 아이템만큼 화려하게
         case .generator(let generator): (generator.chain, min(generator.chain.maximumLevel, generator.level + 4))
         case .special(let source): (.relic, source.level + 3)
-        case .empty, .scrap, .processed, .converted, .energyBox, .energyPiece: (.miner, 1)
+        case .empty, .scrap, .processed, .converted, .kitchen, .energyBox, .energyPiece: (.miner, 1)
         }
     }
 
