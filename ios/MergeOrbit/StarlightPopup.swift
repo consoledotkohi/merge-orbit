@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import MergeOrbitCore
 
 struct StarlightLensPopup: View {
@@ -6,25 +7,47 @@ struct StarlightLensPopup: View {
     let lens: BoardPosition
     let close: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
+    @AccessibilityFocusState private var titleFocused: Bool
+    @AccessibilityFocusState private var slotFocus: Int?
+    @State private var inputSuspended = false
     @State private var choosingSlot: Int?
     @State private var first: BoardPosition?
-    @State private var confirmationSlot: Int?
     @State private var quote: StarlightFusionQuote?
+    @State private var startConfirmation: ClayConfirmation<StartOffer>?
+    @State private var acceleration: ClayConfirmation<Acceleration>?
+    @State private var restoresSlot: Int?
     @State private var message: String?
-    @State private var acceleration: Acceleration?
 
-    private struct Acceleration {
+    private struct StartOffer {
+        let slot: Int
+        let quote: StarlightFusionQuote
+    }
+
+    private struct Acceleration: Equatable {
         let slot: Int
         let fusion: StarlightFusion
         let cost: Int
+        let balance: Int
+    }
+
+    private var acceptsInput: Bool {
+        !inputSuspended && store.starlightLensPosition == lens && scenePhase == .active
+            && UIApplication.shared.applicationState == .active
     }
 
     var body: some View {
-        StarlightPanel(title: panelTitle, close: dismiss) { width in
-            if choosingSlot != nil {
+        StarlightPanel(title: panelTitle, close: dismiss, showsClose: acceleration == nil,
+                       titleFocus: $titleFocused) { width in
+            if let acceleration {
+                TimelineView(.periodic(from: .now, by: 1)) { clock in
+                    accelerationContent(acceleration, at: clock.date)
+                }
+            } else if let startConfirmation {
+                confirmation(startConfirmation, width: width)
+                    .onAppear { titleFocused = true }
+            } else if choosingSlot != nil {
                 materials
-            } else if let quote {
-                confirmation(quote, width: width)
             } else {
                 lensSummary
                 TimelineView(.periodic(from: .now, by: 1)) { clock in
@@ -32,6 +55,9 @@ struct StarlightLensPopup: View {
                         ForEach(store.game.starlightSlots.indices, id: \.self) { index in
                             slot(index, at: clock.date)
                         }
+                    }
+                    .onAppear {
+                        if let restoresSlot { slotFocus = restoresSlot }
                     }
                 }
             }
@@ -42,31 +68,71 @@ struct StarlightLensPopup: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .alert("융합을 가속할까요?", isPresented: Binding(
-            get: { acceleration != nil },
-            set: { if !$0 { acceleration = nil } }
-        ), presenting: acceleration) { offer in
-            Button("다이아 \(offer.cost)개 사용") { accelerate(offer) }
-            Button("취소", role: .cancel) {}
-        } message: { offer in
-            Text("\(offer.fusion.output.name)을 바로 수령할 수 있어요.")
+        .onKeyPress(.escape) {
+            guard acceptsInput else { return .ignored }
+            dismiss()
+            return .handled
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            suspendInput()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
+            suspendInput()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            inputSuspended = scenePhase != .active
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                inputSuspended = false
+            } else {
+                suspendInput()
+            }
+        }
+        .onChange(of: startConfirmation.map { isCurrent($0.value) }) { _, current in
+            guard current == false, let startConfirmation else { return }
+            returnToSlots(startConfirmation.value.slot)
+            message = "재료나 슬롯이 달라졌어요. 다시 골라 주세요."
         }
     }
 
     private var panelTitle: String {
+        if acceleration != nil { return "융합을 가속할까요?" }
         if choosingSlot != nil { return "재료 선택" }
-        return quote == nil ? "별빛 렌즈" : "별빛 융합"
+        return startConfirmation == nil ? "별빛 렌즈" : "별빛 융합"
     }
 
     private func dismiss() {
-        if choosingSlot != nil || quote != nil {
-            choosingSlot = nil
-            confirmationSlot = nil
-            first = nil
-            quote = nil
+        guard acceptsInput else { return }
+        if let acceleration {
+            returnToSlots(acceleration.value.slot)
+        } else if let startConfirmation {
+            returnToSlots(startConfirmation.value.slot)
+        } else if let choosingSlot {
+            returnToSlots(choosingSlot)
         } else {
             close()
         }
+    }
+
+    private func suspendInput() {
+        inputSuspended = true
+        if let acceleration {
+            returnToSlots(acceleration.value.slot)
+        } else if let startConfirmation {
+            returnToSlots(startConfirmation.value.slot)
+        } else if let choosingSlot {
+            returnToSlots(choosingSlot)
+        }
+    }
+
+    private func returnToSlots(_ index: Int) {
+        restoresSlot = index
+        choosingSlot = nil
+        first = nil
+        quote = nil
+        startConfirmation = nil
+        acceleration = nil
     }
 
     private var lensSummary: some View {
@@ -107,8 +173,12 @@ struct StarlightLensPopup: View {
                 Color.clear.frame(height: 4).accessibilityHidden(true)
             }
             BoundedClayAction(
-                actionID: SlotAction(readyAt: fusion?.readyAt, ready: ready),
-                style: ClayActionStyle(tone: .action, height: 44, surfaceTone: fusion == nil ? .cream : .mint)
+                actionID: SlotAction(output: fusion?.output, readyAt: fusion?.readyAt, ready: ready),
+                style: ClayActionStyle(tone: .action, height: 44, surfaceTone: fusion == nil ? .cream : .mint),
+                isCurrent: {
+                    acceptsInput && store.game.starlightSlots[index] == fusion
+                        && (fusion.map { $0.remaining(at: .now) <= 0 } ?? false) == ready
+                }
             ) {
                 message = nil
                 if let fusion {
@@ -119,8 +189,8 @@ struct StarlightLensPopup: View {
                         case .board: message = "\(fusion.output.name) 수령 완료"
                         case .waiting, .unavailable: break
                         }
-                    } else if let cost = fusion.skipCost(at: .now) {
-                        acceleration = Acceleration(slot: index, fusion: fusion, cost: cost)
+                    } else if let offer = accelerationOffer(slot: index, fusion: fusion, at: .now) {
+                        acceleration = ClayConfirmation(value: offer)
                     }
                 } else {
                     first = nil
@@ -131,6 +201,7 @@ struct StarlightLensPopup: View {
                 Text(title)
             }
             .accessibilityIdentifier("starlight-slot-\(index)")
+            .accessibilityFocused($slotFocus, equals: index)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 10)
@@ -139,6 +210,7 @@ struct StarlightLensPopup: View {
     }
 
     private struct SlotAction: Hashable {
+        let output: Item?
         let readyAt: Date?
         let ready: Bool
     }
@@ -207,17 +279,35 @@ struct StarlightLensPopup: View {
                 }
             }
             HStack(spacing: 8) {
-                StarlightAction(title: "다시 선택", icon: "arrow.uturn.backward", tone: .grey) {
+                let selectedQuote = quote
+                let slot = choosingSlot
+                BoundedClayAction(actionID: SelectionAction.reset(slot), style: .init(tone: .grey, height: 52),
+                                  isCurrent: { acceptsInput && choosingSlot == slot }) {
                     first = nil
                     quote = nil
+                } label: {
+                    StarlightActionLabel(title: "다시 선택", icon: "arrow.uturn.backward")
                 }
-                StarlightAction(title: "융합 확인", icon: "sparkles", tone: .gold) {
-                    confirmationSlot = choosingSlot
+                let reviewID = SelectionAction.review(slot, first, selectedQuote?.second, selectedQuote?.inputs ?? [])
+                BoundedClayAction(actionID: reviewID, style: .init(tone: .gold, height: 52), isCurrent: {
+                    guard let slot, let selectedQuote else { return false }
+                    return acceptsInput && choosingSlot == slot && quote == selectedQuote
+                        && isCurrent(StartOffer(slot: slot, quote: selectedQuote))
+                }) {
+                    guard let slot, let selectedQuote else { return }
+                    startConfirmation = ClayConfirmation(value: StartOffer(slot: slot, quote: selectedQuote))
                     choosingSlot = nil
+                } label: {
+                    StarlightActionLabel(title: "융합 확인", icon: "sparkles")
                 }
-                .disabled(quote == nil)
+                .disabled(selectedQuote == nil)
             }
         }
+    }
+
+    private enum SelectionAction: Hashable {
+        case reset(Int?)
+        case review(Int?, BoardPosition?, BoardPosition?, [Item])
     }
 
     private func materialWell(_ item: Item?, empty: String, tone: ClaySurface.Tone,
@@ -235,7 +325,9 @@ struct StarlightLensPopup: View {
         .background { ClaySurface(radius: 14, tone: tone, elevation: .low) }
     }
 
-    private func confirmation(_ quote: StarlightFusionQuote, width: CGFloat) -> some View {
+    private func confirmation(_ current: ClayConfirmation<StartOffer>, width: CGFloat) -> some View {
+        let offer = current.value
+        let quote = offer.quote
         let size = min(105, (width - 68) / 3)
         return VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 4) {
@@ -247,22 +339,27 @@ struct StarlightLensPopup: View {
             }
             Text("\(Int(quote.duration / 60))분 · 시작하면 재료 2개가 소모돼요.")
                 .font(.footnote)
-            HStack(spacing: 8) {
-                StarlightAction(title: "다시 선택", tone: .grey) {
+            ClayConfirmationActions(
+                id: current.id, spacing: 8,
+                cancelStyle: .init(tone: .grey, height: 52),
+                confirmStyle: .init(tone: .gold, height: 52),
+                isCurrent: { acceptsInput && startConfirmation?.id == current.id && isCurrent(offer) },
+                cancel: {
                     first = nil
                     self.quote = nil
-                    choosingSlot = confirmationSlot
+                    choosingSlot = offer.slot
+                    startConfirmation = nil
+                },
+                confirm: {
+                    guard acceptsInput, startConfirmation?.id == current.id, isCurrent(offer) else { return }
+                    let started = store.startStarlightFusion(quote, slot: offer.slot)
+                    returnToSlots(offer.slot)
+                    message = started ? nil : "재료나 슬롯이 달라졌어요. 다시 골라 주세요."
                 }
-                StarlightAction(title: "융합 시작", icon: "sparkles", tone: .gold) {
-                    if let confirmationSlot, store.startStarlightFusion(quote, slot: confirmationSlot) {
-                        message = nil
-                    } else {
-                        message = "재료나 슬롯이 달라졌어요. 다시 골라 주세요."
-                    }
-                    first = nil
-                    self.quote = nil
-                    confirmationSlot = nil
-                }
+            ) {
+                StarlightActionLabel(title: "다시 선택")
+            } confirmLabel: {
+                StarlightActionLabel(title: "융합 시작", icon: "sparkles")
             }
         }
     }
@@ -274,11 +371,76 @@ struct StarlightLensPopup: View {
             .accessibilityHidden(true)
     }
 
-    private func accelerate(_ offer: Acceleration) {
-        guard store.game.starlightSlots[offer.slot] == offer.fusion else { return }
-        if !store.skipStarlightFusion(slot: offer.slot, lens: lens, maxCost: offer.cost) {
-            message = store.game.station.darkMatter < offer.cost ? "다이아가 부족해요" : "융합 상태가 바뀌었어요"
+    private func isCurrent(_ offer: StartOffer) -> Bool {
+        let game = store.game
+        return game.starlightSlots[offer.slot] == nil
+            && game.starlightFusionQuote(lens: lens, first: offer.quote.first, second: offer.quote.second) == offer.quote
+    }
+
+    private func accelerationOffer(slot: Int, fusion: StarlightFusion, at now: Date) -> Acceleration? {
+        let game = store.game
+        guard case .special(let source) = game.board[lens], source.kind == .starlightLens,
+              game.starlightSlots[slot] == fusion, let cost = fusion.skipCost(at: now) else { return nil }
+        return Acceleration(slot: slot, fusion: fusion, cost: cost, balance: game.station.darkMatter)
+    }
+
+    private func accelerationContent(_ current: ClayConfirmation<Acceleration>, at now: Date) -> some View {
+        let offer = current.value
+        let latest = accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: now)
+        return VStack(spacing: 9) {
+            Text("\(offer.fusion.output.name)을 바로 수령할 수 있어요.")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+            ClayConfirmationActions(
+                id: current.id, spacing: 8,
+                isCurrent: {
+                    acceptsInput && acceleration?.id == current.id
+                        && accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: .now) == offer
+                },
+                cancel: { returnToSlots(offer.slot) },
+                confirm: { accelerate(current) }
+            ) {
+                Text("취소").font(.jua(16))
+            } confirmLabel: {
+                Text("다이아 \(offer.cost)개 사용")
+                    .font(.jua(16))
+                    .monospacedDigit()
+            }
         }
+        .onAppear { titleFocused = true }
+        .onChange(of: latest, initial: true) { _, latest in
+            guard acceleration?.id == current.id else { return }
+            refreshAcceleration(offer, latest: latest)
+        }
+    }
+
+    private func refreshAcceleration(_ offer: Acceleration, latest: Acceleration?) {
+        guard let latest else {
+            returnToSlots(offer.slot)
+            return
+        }
+        guard latest.balance >= latest.cost else {
+            returnToSlots(offer.slot)
+            message = "다이아가 부족해요"
+            return
+        }
+        if latest != offer {
+            acceleration = ClayConfirmation(value: latest)
+        }
+    }
+
+    private func accelerate(_ current: ClayConfirmation<Acceleration>) {
+        let offer = current.value
+        guard acceptsInput, acceleration?.id == current.id else { return }
+        let timestamp = Date.now
+        let latest = accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: timestamp)
+        guard latest == offer, offer.balance >= offer.cost else {
+            refreshAcceleration(offer, latest: latest)
+            return
+        }
+        let skipped = store.skipStarlightFusion(slot: offer.slot, lens: lens, quotedCost: offer.cost, at: timestamp)
+        returnToSlots(offer.slot)
+        if !skipped { message = "융합 상태가 바뀌었어요" }
     }
 
     private func artwork(_ asset: String, side: CGFloat) -> some View {
@@ -371,6 +533,8 @@ private struct StarlightPanel<Content: View>: View {
     let close: () -> Void
     var showsBoard = true
     var closeLabel = "닫기"
+    var showsClose = true
+    var titleFocus: AccessibilityFocusState<Bool>.Binding?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ViewBuilder let content: (CGFloat) -> Content
 
@@ -379,10 +543,14 @@ private struct StarlightPanel<Content: View>: View {
             let panelWidth = min(430, max(0, proxy.size.width - 28))
             let contentWidth = max(0, panelWidth - 26)
             VStack(spacing: 0) {
-                ClayTitle(title: title, font: .jua(27))
+                heading
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.horizontal, 44)
-                    .overlay(alignment: .trailing) { CloseButton(label: closeLabel, action: close) }
+                    .padding(.horizontal, showsClose ? 44 : 0)
+                    .overlay(alignment: .trailing) {
+                        if showsClose {
+                            CloseButton(label: closeLabel, boundsPointerInput: titleFocus != nil, action: close)
+                        }
+                    }
                     .padding([.horizontal, .top], 13)
                     .padding(.bottom, 10)
                 ViewThatFits(in: .vertical) {
@@ -416,6 +584,16 @@ private struct StarlightPanel<Content: View>: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
+    }
+
+    @ViewBuilder
+    private var heading: some View {
+        let title = ClayTitle(title: title, font: .jua(27))
+        if let titleFocus {
+            title.accessibilityAddTraits(.isHeader).accessibilityFocused(titleFocus)
+        } else {
+            title
+        }
     }
 
     private func bodyContent(width: CGFloat) -> some View {
@@ -515,12 +693,21 @@ struct StarlightAction: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 2) {
-                if let icon { Image(systemName: icon).accessibilityHidden(true) }
-                Text(title).font(.jua(16))
-            }
-            .frame(maxWidth: .infinity)
+            StarlightActionLabel(title: title, icon: icon)
         }
         .buttonStyle(ClayActionStyle(tone: tone, height: 52))
+    }
+}
+
+private struct StarlightActionLabel: View {
+    let title: String
+    var icon: String? = nil
+
+    var body: some View {
+        VStack(spacing: 2) {
+            if let icon { Image(systemName: icon).accessibilityHidden(true) }
+            Text(title).font(.jua(16))
+        }
+        .frame(maxWidth: .infinity)
     }
 }

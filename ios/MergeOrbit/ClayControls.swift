@@ -233,6 +233,39 @@ protocol PointerButtonStyle: ButtonStyle {
 
 typealias BoundedClayAction<Label: View> = BoundedButton<ClayActionStyle, Label>
 
+struct ClayConfirmation<Value> {
+    let id = UUID()
+    let value: Value
+}
+
+struct ClayConfirmationActions<CancelLabel: View, ConfirmLabel: View>: View {
+    let id: UUID
+    var spacing: CGFloat = 9
+    var cancelStyle = ClayActionStyle(tone: .grey)
+    var confirmStyle = ClayActionStyle(tone: .action)
+    let isCurrent: () -> Bool
+    let cancel: () -> Void
+    let confirm: () -> Void
+    @ViewBuilder let cancelLabel: () -> CancelLabel
+    @ViewBuilder let confirmLabel: () -> ConfirmLabel
+
+    private enum ActionID: Hashable {
+        case cancel(UUID)
+        case confirm(UUID)
+    }
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            BoundedClayAction(actionID: ActionID.cancel(id), style: cancelStyle,
+                              isCurrent: isCurrent, action: cancel, label: cancelLabel)
+                .keyboardShortcut(.cancelAction)
+            BoundedClayAction(actionID: ActionID.confirm(id), style: confirmStyle,
+                              isCurrent: isCurrent, action: confirm, label: confirmLabel)
+        }
+    }
+}
+
+
 /// Keeps the native Button for focus and activation while UIKit tracks pointer
 /// contacts against the unshifted layout bounds.
 struct BoundedButton<Style: PointerButtonStyle, Label: View>: View {

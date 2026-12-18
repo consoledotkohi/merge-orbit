@@ -768,16 +768,15 @@ final class GameStore {
     }
 
     @discardableResult
-    func skipStarlightFusion(slot: Int, lens: BoardPosition, maxCost: Int) -> Bool {
-        let timestamp = Date.now
+    func skipStarlightFusion(slot: Int, lens: BoardPosition, quotedCost: Int, at timestamp: Date) -> Bool {
         guard game.starlightSlots.indices.contains(slot),
               let cost = game.starlightSlots[slot]?.skipCost(at: timestamp),
-              cost <= maxCost else { return false }
+              cost == quotedCost else { return false }
         guard game.station.darkMatter >= cost else {
             showToast("다이아가 부족해요")
             return false
         }
-        guard game.skipStarlightFusion(slot: slot, lens: lens, now: timestamp, maxCost: maxCost) else { return false }
+        guard game.skipStarlightFusion(slot: slot, lens: lens, now: timestamp, maxCost: quotedCost) else { return false }
         save()
         return true
     }

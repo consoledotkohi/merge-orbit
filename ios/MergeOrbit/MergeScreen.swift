@@ -682,7 +682,7 @@ private struct EnergyPanel: View {
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var focus: Focus?
     let store: GameStore
-    @State private var confirmation: Confirmation?
+    @State private var confirmation: ClayConfirmation<EnergyRefillStatus>?
     @State private var inputSuspended = false
     @State private var inputRevision = 0
     @State private var restoresRefillFocus = false
@@ -695,13 +695,6 @@ private struct EnergyPanel: View {
     private enum ActionID: Hashable {
         case offer(EnergyRefillSource, cost: Int, usedToday: Int?, reset: Date?, remaining: Int)
         case cancelAd(UUID)
-        case confirm(UUID)
-        case dismiss(UUID)
-    }
-
-    private struct Confirmation {
-        let id = UUID()
-        let status: EnergyRefillStatus
     }
 
     private var acceptsInput: Bool {
@@ -747,7 +740,7 @@ private struct EnergyPanel: View {
             }
         }
         .onChange(of: store.energyRefillStatus(.darkMatter)) { _, latest in
-            guard let confirmation, !matches(confirmation.status, latest) else { return }
+            guard let confirmation, !matches(confirmation.value, latest) else { return }
             dismissConfirmation()
             showRefillBlock(latest)
         }
@@ -784,8 +777,8 @@ private struct EnergyPanel: View {
         }
     }
 
-    private func confirmationContent(_ current: Confirmation) -> some View {
-        let status = current.status
+    private func confirmationContent(_ current: ClayConfirmation<EnergyRefillStatus>) -> some View {
+        let status = current.value
         return VStack(spacing: 9) {
             Text("\(Text("에너지").font(.jua(.title2))) +\(status.amount)")
                 .font(.title2.bold())
@@ -795,22 +788,18 @@ private struct EnergyPanel: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 9) {
-                BoundedClayAction(actionID: ActionID.dismiss(current.id), style: ClayActionStyle(tone: .grey),
-                                  isCurrent: { acceptsInput && confirmation?.id == current.id }) {
-                    dismissConfirmation()
-                } label: {
-                    Text("취소")
-                }
-                .keyboardShortcut(.cancelAction)
-                BoundedClayAction(actionID: ActionID.confirm(current.id), style: ClayActionStyle(tone: .action),
-                                  isCurrent: { acceptsInput && confirmation?.id == current.id }) {
-                    guard acceptsInput, confirmation?.id == current.id else { return }
+            ClayConfirmationActions(
+                id: current.id,
+                isCurrent: { acceptsInput && confirmation?.id == current.id },
+                cancel: dismissConfirmation,
+                confirm: {
                     dismissConfirmation()
                     submit(status)
-                } label: {
-                    Text("충전")
                 }
+            ) {
+                Text("취소")
+            } confirmLabel: {
+                Text("충전")
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
@@ -895,7 +884,7 @@ private struct EnergyPanel: View {
             if pending != nil {
                 cancel()
             } else if source == .darkMatter {
-                confirmation = Confirmation(status: status)
+                confirmation = ClayConfirmation(value: status)
             } else {
                 submit(status)
             }
