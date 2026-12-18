@@ -498,14 +498,9 @@ struct KitchenMixerRecipeView: View {
 struct HydroFarmIngredientRecipeView: View {
     let entry: ProductionEntry
 
-    @Environment(\.dynamicTypeSize) private var textSize
-
     private var stages: [ProductionEntry] {
         HydroFarmStages.entries(line: entry.line, availableArtKeys: HydroFarmStages.bundledArtKeys)
     }
-
-    private var columnCount: Int { textSize.isAccessibilitySize ? 2 : 4 }
-    private var tile: CGFloat { 64 }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -515,22 +510,35 @@ struct HydroFarmIngredientRecipeView: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: columnCount)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(stages, id: \.id) { stage in
-                    let current = stage == entry
-                    Color.clear.aspectRatio(1, contentMode: .fit)
-                        .overlay { ItemArt(name: stage.artKey).frame(width: 44, height: 44) }
-                        .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
-                                  borderWidth: current ? 3 : 0)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(stage.line.lineName) \(stage.level)단계 \(stage.name)")
-                        .accessibilityValue(current ? "현재 단계" : "")
-                        .accessibilityAddTraits(current ? .isSelected : [])
-                }
-            }
-            .frame(maxWidth: CGFloat(columnCount) * tile + CGFloat(columnCount - 1) * 8)
+            ProductionStageGrid(stages: stages, currentEntry: entry)
         }
+    }
+}
+
+struct ProductionStageGrid: View {
+    let stages: [ProductionEntry]
+    let currentEntry: ProductionEntry
+
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        let columnCount = textSize.isAccessibilitySize ? 2 : 4
+        let spacing: CGFloat = 8
+        let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: columnCount)
+        LazyVGrid(columns: columns, spacing: spacing) {
+            ForEach(stages, id: \.id) { stage in
+                let current = stage.id == currentEntry.id
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .overlay { ItemArt(name: stage.artKey).frame(width: 44, height: 44) }
+                    .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
+                              borderWidth: current ? 3 : 0)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(stage.line.lineName) \(stage.level)단계 \(stage.name)")
+                    .accessibilityValue(current ? "현재 단계" : "")
+                    .accessibilityAddTraits(current ? .isSelected : [])
+            }
+        }
+        .frame(maxWidth: CGFloat(columnCount) * 64 + CGFloat(columnCount - 1) * spacing)
     }
 }
 

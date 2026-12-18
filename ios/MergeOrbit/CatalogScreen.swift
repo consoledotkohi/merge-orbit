@@ -333,9 +333,11 @@ struct CatalogScreen: View {
         case last
     }
 
-    /// 수경은 실제 합치기 결과를 따른다(토마토→황금 옥수수, 파인애플→황금 배). 다른 계열은 기존 규칙 그대로.
+    /// 수경과 음료는 실제 보드 합치기 결과로 도감 밖 단계까지 안내한다.
     private func nextStep(of item: Item) -> NextStep {
-        guard item.chain == .hydrofarm else { return item.merged.map(NextStep.item) ?? .last }
+        guard item.chain == .hydrofarm || item.chain == .cometTank else {
+            return item.merged.map(NextStep.item) ?? .last
+        }
         switch MergeGame.merge(.item(item), .item(item)) {
         case .item(let next)?: return .item(next)
         case .kitchen(let next)?: return .kitchen(next)
@@ -384,7 +386,11 @@ struct CatalogScreen: View {
             }
             return "\(from.name) 2개를 합쳐요."
         }
-        return "\(Item(chain: item.chain, level: item.level - 1).name) 2개를 합쳐요."
+        let previous = Item(chain: item.chain, level: item.level - 1)
+        if item.chain == .cometTank, !store.game.discovered.contains(previous) {
+            return "이전 단계 아이템 2개를 합쳐요."
+        }
+        return "\(previous.name) 2개를 합쳐요."
     }
 
     private func sectionName(_ chain: ItemChain) -> String {

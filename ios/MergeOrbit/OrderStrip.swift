@@ -1117,11 +1117,11 @@ struct OrderRecipePopup: View {
         opensMachines = true
     }
 
-    /// 실제 제작법 화면이 있는 칸만 연다: 기존 아이템·가공품, 수경 채소·과일과 ABC 음료(.kitchen), 비트.
     static func opensRecipe(_ cell: Cell) -> Bool {
         switch cell {
         case .item, .processed: true
-        case .kitchen(let item): HydroFarmStages.entry(of: cell) != nil || item.recipe != nil
+        case .kitchen(let item):
+            item.production?.line == .drink || HydroFarmStages.entry(of: cell) != nil || item.recipe != nil
         case .converted(let ingredient): ingredient == .beet
         default: false
         }
@@ -1183,6 +1183,9 @@ struct OrderRecipePopup: View {
                 source(for: item.chain)
                 if item.chain == .hydrofarm, let entry = HydroFarmStages.entry(of: product) {
                     HydroFarmIngredientRecipeView(entry: entry)
+                } else if item.chain == .cometTank, let id = ProductionCatalog.id(forLegacy: item),
+                          let entry = ProductionCatalog.entry(id: id) {
+                    drinkStages(currentEntry: entry)
                 } else {
                     stages(for: item)
                 }
@@ -1206,7 +1209,10 @@ struct OrderRecipePopup: View {
                 .id(item)
             }
         case .kitchen(let item):
-            if let entry = HydroFarmStages.entry(of: product) {
+            if let entry = item.production, entry.line == .drink {
+                source(for: .cometTank)
+                drinkStages(currentEntry: entry)
+            } else if let entry = HydroFarmStages.entry(of: product) {
                 HydroFarmIngredientRecipeView(entry: entry)
             } else if let store {
                 KitchenMixerRecipeView(
@@ -1283,6 +1289,11 @@ struct OrderRecipePopup: View {
         return Text("생산원 · \(name)\(availability)")
             .font(.subheadline)
             .multilineTextAlignment(.center)
+    }
+
+    private func drinkStages(currentEntry: ProductionEntry) -> some View {
+        ProductionStageGrid(stages: ProductionCatalog.entries.filter { $0.line == .drink },
+                            currentEntry: currentEntry)
     }
 
     private func stages(for item: Item) -> some View {
