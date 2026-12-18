@@ -266,7 +266,7 @@ struct OrderTests {
         for i in 0..<90 {
             let orders = game.station.orders
             #expect(orders.count == 5)
-            #expect(Set(orders.map(\.item)).count == 5)
+            #expect(Set(orders.map(\.items)).count == 5)
             #expect(orders.contains { $0.item.level == 2 })
             #expect(orders.allSatisfy { (2...4).contains($0.item.level) && $0.item.chain.unlockChapter == 1 })
             let order = orders[i % 3]
@@ -546,31 +546,33 @@ struct ChapterFlowTests {
         var game = MergeGame.newGame(now: start)
         var rng = FixedRandom(value: .max)
         for order in game.station.orders {
-            let generator = try #require(BoardLayout.allPositions.first {
-                game.board[$0] == .generator(Generator(chain: order.item.chain))
-            })
-            for _ in 0..<(1 << (order.item.level - 1)) {
-                let produced = game.tapGenerator(at: generator, now: start, using: &rng)
-                guard case .produced = produced else {
-                    Issue.record("생산 실패")
-                    return
+            for item in order.items {
+                let generator = try #require(BoardLayout.allPositions.first {
+                    game.board[$0] == .generator(Generator(chain: item.chain))
+                })
+                for _ in 0..<(1 << (item.level - 1)) {
+                    let produced = game.tapGenerator(at: generator, now: start, using: &rng)
+                    guard case .produced = produced else {
+                        Issue.record("생산 실패")
+                        return
+                    }
+                }
+                for level in 1..<item.level {
+                    let cell = Cell.item(Item(chain: item.chain, level: level))
+                    let matches = BoardLayout.allPositions.filter { game.board[$0] == cell }
+                    try #require(matches.count.isMultiple(of: 2))
+                    for i in stride(from: 0, to: matches.count, by: 2) {
+                        game.drag(from: matches[i], to: matches[i + 1])
+                    }
                 }
             }
-            for level in 1..<order.item.level {
-                let cell = Cell.item(Item(chain: order.item.chain, level: level))
-                let matches = BoardLayout.allPositions.filter { game.board[$0] == cell }
-                try #require(matches.count.isMultiple(of: 2))
-                for i in stride(from: 0, to: matches.count, by: 2) {
-                    game.drag(from: matches[i], to: matches[i + 1])
-                }
-            }
-            #expect(game.deliver(orderID: order.id, now: start) != nil)
+            #expect(game.deliver(orderID: order.id, now: start, using: &rng) != nil)
         }
         #expect(game.energy.current == 74)
-        #expect(game.station.credits == 85)
+        #expect(game.station.credits == 105)
         let gate = game.buildings[0]
         #expect(game.build(gate, now: start) == true)
-        #expect(game.station.credits == 67)
+        #expect(game.station.credits == 87)
         let saved = try JSONEncoder().encode(game)
         let restored = try JSONDecoder().decode(MergeGame.self, from: saved)
         #expect(restored.buildings[0].stage == 1)

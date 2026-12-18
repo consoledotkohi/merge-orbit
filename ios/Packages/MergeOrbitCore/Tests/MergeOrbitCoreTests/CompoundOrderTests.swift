@@ -88,7 +88,7 @@ struct CompoundOrderTests {
     }
 
     @Test func chapterRulesAndEasySlot() {
-        let limits = [1...1, 1...2, 2...2, 2...2, 2...2, 2...2, 2...2]
+        let limits = [1...2, 1...2, 2...2, 2...2, 2...2, 2...2, 2...2]
         let totals = [5, 6, 6, 7, 7, 8, 8]
         for chapter in 1...7 {
             let game = MergeGame(energy: Energy(now: now), chapter: chapter)
@@ -97,8 +97,96 @@ struct CompoundOrderTests {
             #expect(orders.count == totals[chapter - 1])
             #expect(orders.allSatisfy { range.contains($0.requiredCells.count) })
             #expect(orders[0].items.count == range.lowerBound)
-            if chapter > 1 { #expect(orders.contains { $0.isMixed }) }
+            #expect(orders.contains { $0.isMixed })
         }
+    }
+
+    private func finishBatch(_ station: inout StationProgress, board: inout Board, chapter: Int) throws {
+        for order in station.orders {
+            let empty = BoardLayout.allPositions.filter { board[$0] == .empty }
+            try #require(empty.count >= order.items.count)
+            for (position, item) in zip(empty, order.items) { board[position] = .item(item) }
+            try #require(station.fulfill(id: order.id, board: &board, chapter: chapter, now: now) != nil)
+        }
+    }
+
+    @Test func laterChapterOneBatchesHaveOneShortPair() throws {
+        var board = Board.chapterOneStart()
+        var station = StationProgress(board: board, chapter: 1, now: now)
+        var combinations: Set<Set<Item>> = []
+        for _ in 2...6 {
+            try finishBatch(&station, board: &board, chapter: 1)
+            let orders = station.orders
+            let pair = orders[3].items
+            #expect(orders.enumerated().filter { $0.element.items.count == 2 }.map(\.offset) == [3])
+            #expect(Set(pair.map(\.chain)) == [.miner, .hydrofarm])
+            #expect(pair.map(\.level).sorted() == [2, 2] || pair.map(\.level).sorted() == [2, 3])
+            #expect(orders.allSatisfy { $0.value <= 8 })
+            #expect(Set(orders.map(\.items)).count == orders.count)
+            combinations.insert(Set(pair))
+        }
+        #expect(combinations.count > 1)
+    }
+
+    @Test(arguments: [2, 3, 4, 5, 6])
+    func newBatchesPairNewestInstalledGeneratorWithAnOlderOne(chapter: Int) throws {
+        let chains = ItemChain.allCases.filter { $0.unlockChapter <= chapter }
+        let latest = try #require(chains.last)
+        var board = Board()
+        for (position, chain) in zip(BoardLayout.allPositions, chains) {
+            board[position] = .generator(Generator(chain: chain))
+        }
+        var station = StationProgress(board: board, chapter: chapter, now: now)
+        var partners: Set<ItemChain> = []
+        for _ in 1...chains.count {
+            let pair = station.orders[4].items
+            #expect(pair.count == 2 && pair[0].chain == latest)
+            let partner = try #require(pair.last?.chain)
+            #expect(partner != latest && board.generatorChains.contains(partner))
+            partners.insert(partner)
+            #expect(station.orders.flatMap(\.items).allSatisfy { board.generatorChains.contains($0.chain) })
+            if chapter <= 3 {
+                #expect(station.orders.allSatisfy { $0.value <= 12 })
+                #expect(station.orders.flatMap(\.items).allSatisfy { $0.level < 5 })
+            }
+            try finishBatch(&station, board: &board, chapter: chapter)
+        }
+        #expect(partners.count > 1)
+    }
+
+    @Test func shortOrdersReserveStockedLevelFiveForOneOrder() {
+        var board = Board()
+        let chains: [ItemChain] = [.miner, .hydrofarm, .cometTank]
+        for (position, chain) in zip(BoardLayout.allPositions, chains) {
+            board[position] = .generator(Generator(chain: chain))
+        }
+        let stock = Item(chain: .cometTank, level: 5)
+        board[BoardLayout.allPositions[chains.count]] = .item(stock)
+        let station = StationProgress(board: board, chapter: 2, now: now)
+        #expect(station.orders.flatMap(\.items).filter { $0.level == 5 } == [stock])
+        var committed: [Item] = []
+        for order in station.orders {
+            let inventory = OrderCandidateInventory(board: board, committed: committed)
+            #expect(inventory.cost(of: order.items).production <= 12)
+            committed += order.items
+        }
+    }
+
+    @Test func featuredPairWaitsForTheNewGeneratorToBeInstalled() throws {
+        var board = Board()
+        let chains: [ItemChain] = [.miner, .hydrofarm, .cometTank, .sporeFarm, .cargoDock, .plasma]
+        for (position, chain) in zip(BoardLayout.allPositions, chains) {
+            board[position] = .generator(Generator(chain: chain))
+        }
+        var station = StationProgress(board: board, chapter: 6, now: now)
+        #expect(station.orders[4].item.chain == .plasma)
+        #expect(station.orders.flatMap(\.items).allSatisfy { $0.chain != .relic })
+
+        board[BoardLayout.allPositions[chains.count]] = .generator(Generator(chain: .relic))
+        try finishBatch(&station, board: &board, chapter: 6)
+        let pair = station.orders[4].items
+        #expect(pair.first?.chain == .relic)
+        #expect(pair.last.map { chains.contains($0.chain) } == true)
     }
 
     @Test func chapterSevenIssuesMultipleShortMixedOrders() {

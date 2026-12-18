@@ -261,13 +261,16 @@ public struct StationProgress: Codable, Equatable, Sendable {
         var earnedCredits = 0
     }
 
-    private static let openingItems: [Item] = [
-        Item(chain: .miner, level: 2), Item(chain: .miner, level: 3),
-        Item(chain: .hydrofarm, level: 3), Item(chain: .hydrofarm, level: 4),
-        Item(chain: .miner, level: 4)
+    private static let openingRequirements: [[Item]] = [
+        [Item(chain: .miner, level: 2)],
+        [Item(chain: .miner, level: 3)],
+        [Item(chain: .hydrofarm, level: 2), Item(chain: .miner, level: 2)],
+        [Item(chain: .hydrofarm, level: 4)],
+        [Item(chain: .miner, level: 3), Item(chain: .hydrofarm, level: 3)]
     ]
 
     private var recentOrdinaryItems: [ItemChain: [Item]]?
+    private var issuedChapterOneProcessedOrder: Bool?
     private var batch: Batch?
     public private(set) var lastCompletedOrderBatch: OrderBatchCompletion?
     public var orderBatch: OrderBatchProgress {
@@ -353,6 +356,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         if profilePortrait == .yuri { profilePortraitID = nil }
         displaySlots = try values.decodeIfPresent([Int].self, forKey: .displaySlots)
         recentOrdinaryItems = try values.decodeIfPresent([ItemChain: [Item]].self, forKey: .recentOrdinaryItems)
+        issuedChapterOneProcessedOrder = try values.decodeIfPresent(Bool.self, forKey: .issuedChapterOneProcessedOrder)
         batch = try values.decodeIfPresent(Batch.self, forKey: .batch)
         lastCompletedOrderBatch = try values.decodeIfPresent(OrderBatchCompletion.self, forKey: .lastCompletedOrderBatch)
         paidEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .paidEnergyRefills)
@@ -471,7 +475,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let story = slot == 2 && projects.completed(Building.library) && producers.contains(.relic)
         let ordinary = !isDaily && !express && !bulk && !story && visitor == nil && !isStuck
         if opening {
-            requested = [Self.openingItems[slot]]
+            requested = Self.openingRequirements[slot]
         } else if adaptive && ordinary {
             // The introductory batches have extra short slots. Later batches keep
             // the chapter's longer requirements alongside the two adaptive slots.
@@ -480,6 +484,29 @@ public struct StationProgress: Codable, Equatable, Sendable {
                 requested = adaptiveRequirements(slot: slot, board: board, chapter: chapter,
                                                  chains: Array(producers.prefix(3)), easy: easy,
                                                  levels: min(easyLevel, lowest)...orderLevels.upperBound) ?? requested
+            }
+        }
+        if ordinary && (chapter == 1 && adaptive || (2...6).contains(chapter)) {
+            let committed = orders.indices.filter { $0 != index }.flatMap { orders[$0].items }
+            if chapter == 1 && adaptive {
+                if slot == 3 {
+                    let openingChains = chains.filter { $0.unlockChapter == 1 }
+                    requested = introductoryPair(chains: openingChains, board: board, committed: committed,
+                                                 previous: requested) ?? requested
+                } else if slot == 4 && committed.contains(requested[0]),
+                          let distinct = (available + fallback).first(where: { !committed.contains($0) }) {
+                    requested = [distinct]
+                }
+            } else {
+                // 슬롯 4는 일일·급행·스토리·대량 주문과 쉬운 슬롯을 건드리지 않는다.
+                let unlocked = chains.filter { $0.unlockChapter <= chapter }
+                let featured = index == nil && slot == 4 && unlocked.count >= 2
+                if featured || (chapter <= 3 && requested.count == 2) {
+                    requested = ordinaryPair(board: board, committed: committed,
+                                             chains: unlocked.isEmpty ? producers : unlocked,
+                                             chapter: chapter, easy: easy, featured: featured,
+                                             replacing: index) ?? requested
+                }
             }
         }
         if isStuck {
@@ -517,6 +544,69 @@ public struct StationProgress: Codable, Equatable, Sendable {
             orders.append(order)
             batch?.slots.append(slot)
         }
+    }
+
+    private func introductoryPair(chains: [ItemChain], board: Board, committed: [Item],
+                                  previous: [Item]) -> [Item]? {
+        guard chains.count == 2 else { return nil }
+        let inventory = OrderCandidateInventory(board: board, committed: committed)
+        let budget = inventory.cost(of: previous).production
+        let pairs = [(2, 2), (2, 3), (3, 2)]
+        let rotation = orderBatch.number - 2
+        let ordered = (0..<pairs.count).map { pairs[($0 + rotation) % pairs.count] }
+        return ordered.map { first, second in
+            [Item(chain: chains[0], level: first), Item(chain: chains[1], level: second)]
+        }.min { lhs, rhs in
+            func rank(_ items: [Item]) -> (Int, Int, Int) {
+                let cost = inventory.cost(of: items).production
+                let reservedStock = items.filter { committed.contains($0) && board.count(of: $0) > 0 }.count
+                return (max(0, cost - budget), reservedStock, cost == 0 ? 0 : 1)
+            }
+            return rank(lhs) < rank(rhs)
+        }
+    }
+
+    private func ordinaryPair(board: Board, committed: [Item], chains: [ItemChain],
+                              chapter: Int, easy: Bool, featured: Bool, replacing index: Int?) -> [Item]? {
+        let inventory = OrderCandidateInventory(board: board, committed: committed)
+        let low = orderLevels(chapter: chapter).lowerBound
+        let levels = easy ? low...low : low...(chapter <= 3 ? 5 : low + 1)
+        let leads = featured ? Array(chains.suffix(1)) : chains
+        let partners = featured ? Array(chains.dropLast()) : chains
+        let rotation = featured ? (orderBatch.number - 1) % partners.count : nextID % partners.count
+        let rotatedPartners = Array(partners[rotation...]) + Array(partners[..<rotation])
+        let existingPairs = orders.filter { $0.items.count == 2 }.map { Set($0.items) }
+        let otherPrimaries = Set(orders.indices.filter { $0 != index }.map { orders[$0].item })
+        let levelPairs = levels.flatMap { first in levels.map { (first, $0) } }
+        var best: [Item]?
+        var bestRank: (Int, Int, Int, Int, Int, Int)?
+        for (partnerIndex, partner) in rotatedPartners.enumerated() {
+            for lead in leads where lead != partner || chains.count == 1 {
+                for (firstLevel, secondLevel) in levelPairs {
+                    let first = Item(chain: lead, level: firstLevel)
+                    let second = Item(chain: partner, level: secondLevel)
+                    let items = [first, second]
+                    let cost = inventory.cost(of: items)
+                    if chapter <= 3 {
+                        let high = items.filter { $0.level == 5 }
+                        // 5단계는 앞 주문이 쓰고 남은 완제품만 사용한다.
+                        guard cost.production <= 12, high.count <= 1,
+                              SupplyOrder.value(of: items.filter { $0.level < 5 }) <= 12,
+                              inventory.cost(of: high) == .init() else { continue }
+                    }
+                    let duplicate = existingPairs.contains(Set(items))
+                    let primaryConflict = index != nil && otherPrimaries.contains(first)
+                    let overlap = items.filter { committed.contains($0) }.count
+                    let rank = (primaryConflict ? 1 : 0, duplicate ? 1 : 0, cost.production, cost.merges,
+                                featured ? partnerIndex : overlap, featured ? overlap : partnerIndex)
+                    if bestRank.map({ rank < $0 }) ?? true {
+                        best = items
+                        bestRank = rank
+                    }
+                }
+            }
+        }
+        return best
     }
 
     private func adaptiveRequirements(slot: Int, board: Board, chapter: Int,
@@ -634,17 +724,47 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
         while orders.count < count {
             let slot = orders.count
-            if adaptive && chapter == 1 && orderBatch.number >= 3 && slot == count - 1 && projects.completed(12) {
-                nextID += 1
-                orders.append(SupplyOrder(id: nextID, item: Item(chain: .miner, level: 3),
-                                          isDaily: false, freeReplacementAt: now, processedItem: .tomatoBerryJuice))
-                batch?.slots.append(slot)
+            // 마지막 슬롯은 특수 주문과 2~6장의 최신 생산기 슬롯(4) 뒤에 있다.
+            if adaptive && (1...6).contains(chapter) && orderBatch.number > 3 && slot == count - 1,
+               issueProcessedOrder(slot: slot, board: board, chapter: chapter, now: now) {
                 continue
             }
             issue(slot: slot, board: board, chapter: chapter, now: now,
                   isDaily: slot == 2 && dailyCompleted < dailyLimit,
                   adaptive: adaptive, opening: opening)
         }
+    }
+
+    private mutating func issueProcessedOrder(slot: Int, board: Board, chapter: Int, now: Date) -> Bool {
+        guard !board.isStuck else { return false }
+        let chains = board.generatorChains
+        let introductory = chapter == 1 && issuedChapterOneProcessedOrder != true
+        let recipes = introductory ? [.sproutSmoothie] : ProcessedItem.allCases
+        let companions = chapter == 1 ? [.miner] : ItemChain.allCases
+        let inventory = OrderCandidateInventory(board: board, committed: orders.flatMap(\.items))
+        let budget = chapter == 1 ? 8 : 12
+        let start = (orderBatch.number - 4) % recipes.count
+        for offset in recipes.indices {
+            let output = recipes[(start + offset) % recipes.count]
+            guard output.requiredBuildingIDs.allSatisfy({ projects.completed($0) }),
+                  output.ingredients.allSatisfy({ chains.contains($0.chain) }) else { continue }
+            for chain in companions where chains.contains(chain) && chain.unlockChapter <= chapter {
+                let item = Item(chain: chain, level: orderLevels(chapter: chapter).lowerBound)
+                let requirements = output.ingredients + [item]
+                if chapter <= 3 && SupplyOrder.value(of: requirements) > budget {
+                    let stock = board.count(of: output) > 0 ? [item] : requirements
+                    guard inventory.cost(of: stock).production == 0 else { continue }
+                }
+                nextID += 1
+                displaySlots?.append(orders.count)
+                orders.append(SupplyOrder(id: nextID, item: item, isDaily: false, freeReplacementAt: now,
+                                          processedItem: output))
+                batch?.slots.append(slot)
+                if chapter == 1 { issuedChapterOneProcessedOrder = true }
+                return true
+            }
+        }
+        return false
     }
 
     private var dailyOrderIndex: Int? {
