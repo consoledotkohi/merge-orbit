@@ -254,11 +254,11 @@ struct KitchenBoardCellTests {
 
     // MARK: 조작
 
-    @Test(arguments: 1...12)
-    func restoredIceCreamPairsMergeByDragThroughLevelTwelve(_ level: Int) throws {
+    @Test(arguments: [ProductionLine.iceCream, .dumpling], 1...12)
+    func restoredKitchenPairsMergeByDragThroughLevelTwelve(line: ProductionLine, level: Int) throws {
         let source = pos(3, 4)
         let target = pos(4, 4)
-        let id = "icecream-\(level)"
+        let id = "\(line.rawValue)-\(level)"
         let cell = Cell.kitchen(try kitchen(id))
         let saved = game([(source, cell), (target, cell)])
         var restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(saved))
@@ -269,26 +269,28 @@ struct KitchenBoardCellTests {
             #expect(result == .swapped)
             #expect(restored.board == saved.board)
         } else {
-            let next = Cell.kitchen(try kitchen("icecream-\(level + 1)"))
+            let next = Cell.kitchen(try kitchen("\(line.rawValue)-\(level + 1)"))
             #expect(result == .merged(into: next, at: target, clearedScrap: []), "\(id)")
             #expect(restored.board[source] == .empty, "\(id)")
             #expect(restored.board[target] == next, "\(id)")
         }
     }
 
-    @Test func iceCreamSwapsWithSameLevelDrinksInBothDirections() throws {
+    @Test func differentProductionLinesSwapAtTheSameLevelInBothDirections() throws {
         let source = pos(3, 4)
         let target = pos(4, 4)
         let pairs: [(Cell, Cell)] = [
             (.kitchen(try kitchen("icecream-8")), .item(Item(chain: .cometTank, level: 8))),
             (.kitchen(try kitchen("icecream-9")), .kitchen(try kitchen("drink-9"))),
+            (.kitchen(try kitchen("dumpling-8")), .item(Item(chain: .sporeFarm, level: 8))),
+            (.kitchen(try kitchen("dumpling-9")), .kitchen(try kitchen("mushroom-9"))),
         ]
-        for (iceCream, drink) in pairs {
-            var g = game([(source, iceCream), (target, drink)])
+        for (first, second) in pairs {
+            var g = game([(source, first), (target, second)])
             let before = g.board
             #expect(g.drag(from: source, to: target) == .swapped)
-            #expect(g.board[source] == drink)
-            #expect(g.board[target] == iceCream)
+            #expect(g.board[source] == second)
+            #expect(g.board[target] == first)
             #expect(g.drag(from: source, to: target) == .swapped)
             #expect(g.board == before)
         }
