@@ -100,7 +100,7 @@ public struct ProductionEntry: Hashable, Sendable {
 }
 
 public enum ProductionCatalog {
-    /** 기존 아이템 → 새 품목 ID 명시 대응표. 숫자 일치가 아니라 이름이 같은 품목만 적는다. */
+    /** 기존 아이템 → 새 품목 ID 명시 대응표. 음료는 저장된 단계를 기준으로 대응한다. */
     public static let legacyItems: [Item: String] = [
         Item(chain: .hydrofarm, level: 1): "vegetable-1",
         Item(chain: .hydrofarm, level: 2): "vegetable-2",
@@ -111,9 +111,13 @@ public enum ProductionCatalog {
         Item(chain: .hydrofarm, level: 7): "fruit-7",
         Item(chain: .hydrofarm, level: 8): "fruit-8",
         Item(chain: .cometTank, level: 1): "drink-1",
-        Item(chain: .cometTank, level: 3): "drink-2",
+        Item(chain: .cometTank, level: 2): "drink-2",
+        Item(chain: .cometTank, level: 3): "drink-3",
         Item(chain: .cometTank, level: 4): "drink-4",
         Item(chain: .cometTank, level: 5): "drink-5",
+        Item(chain: .cometTank, level: 6): "drink-6",
+        Item(chain: .cometTank, level: 7): "drink-7",
+        Item(chain: .cometTank, level: 8): "drink-8",
         Item(chain: .sporeFarm, level: 1): "mushroom-1",
         Item(chain: .sporeFarm, level: 2): "mushroom-2",
         Item(chain: .sporeFarm, level: 3): "mushroom-3",

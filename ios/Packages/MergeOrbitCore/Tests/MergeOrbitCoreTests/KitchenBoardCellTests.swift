@@ -80,11 +80,14 @@ struct KitchenBoardCellTests {
     }
 
     @Test func unknownIDIsRejectedOnDecode() throws {
-        for id in ["dish-mixer-999", "tomato-berry-juice", "cheese", "vegetable-1", "mushroom-6", ""] {
+        for id in ["dish-mixer-999", "tomato-berry-juice", "cheese", "vegetable-1", "mushroom-6", "drink-2", ""] {
             let data = Data(#"{"kitchen":{"_0":"\#(id)"}}"#.utf8)
             #expect(throws: DecodingError.self) { try JSONDecoder().decode(Cell.self, from: data) }
         }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(KitchenBoardItem.self, from: Data("7".utf8)) }
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(KitchenBoardItem.self, from: Data(#""drink-3""#.utf8))
+        }
 
         var board = Board()
         board[pos(1, 1)] = .kitchen(try kitchen("dish-mixer-005"))
@@ -290,7 +293,7 @@ struct KitchenBoardCellTests {
             ("vegetable-5", .cornKernels), ("fruit-3", .appleSlices),
         ]
         for (id, result) in expected {
-            let cell = Cell.kitchen(try kitchen(id))
+            let cell = try #require(Cell(ingredientID: id))
             #expect(cell.doubleTouchResult == result, id)
             var g = game(energy: 10, [(pos(3, 4), cell)])
             #expect(g.doubleTouch(at: pos(3, 4), expected: cell, now: now)
@@ -323,7 +326,7 @@ struct KitchenBoardCellTests {
     @Test func legacyDoubleTouchStillWorks() {
         let sprout = Cell.item(Item(chain: .hydrofarm, level: 2))
         #expect(sprout.doubleTouchResult == .beetSprout)
-        // 구 물병(comet-tank-3 = drink-2)은 여전히 변환되지 않는다.
-        #expect(Cell.item(Item(chain: .cometTank, level: 3)).doubleTouchResult == nil)
+        #expect(Cell.item(Item(chain: .cometTank, level: 2)).doubleTouchResult == nil)
+        #expect(Cell.item(Item(chain: .cometTank, level: 3)).doubleTouchResult == .whippedCream)
     }
 }

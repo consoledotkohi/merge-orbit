@@ -86,9 +86,9 @@ struct DoubleTouchConversionTests {
     }
 
     @Test func nonTargetsAreRejected() throws {
-        let oldBottle = Cell.item(Item(chain: .cometTank, level: 3)) // 구 물병 = drink-2, 우유가 아니다
+        let bottle = Cell.item(Item(chain: .cometTank, level: 2))
         let nonTargets: [Cell] = [
-            oldBottle, .item(Item(chain: .cometTank, level: 2)), .item(Item(chain: .hydrofarm, level: 1)),
+            bottle, .item(Item(chain: .cometTank, level: 8)), .item(Item(chain: .hydrofarm, level: 1)),
             .item(Item(chain: .hydrofarm, level: 5)), .item(Item(chain: .miner, level: 2)),
             .scrap, .empty, .generator(Generator(chain: .hydrofarm)), .converted(.cheese),
         ]
@@ -101,11 +101,11 @@ struct DoubleTouchConversionTests {
         }
     }
 
-    @Test func onlyLegacySproutMapsToAConversion() {
+    @Test func onlySproutAndMilkMapToConversions() {
         let converting = ItemChain.catalogChains.flatMap { chain in
             (1...chain.maximumLevel).map { Item(chain: chain, level: $0) }
         }.filter { Cell.item($0).doubleTouchResult != nil }
-        #expect(converting == [Item(chain: .hydrofarm, level: 2)])
+        #expect(converting == [Item(chain: .hydrofarm, level: 2), Item(chain: .cometTank, level: 3)])
     }
 
     @Test func worksOnAFullBoard() throws {

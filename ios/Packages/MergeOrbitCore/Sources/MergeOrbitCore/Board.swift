@@ -16,6 +16,45 @@ public enum Cell: Hashable, Codable, Sendable {
     /** 12단계 개편의 신규 생산품·조합 결과. 기존 셀과 같은 품목을 중복 표현하지 않는다 */
     case kitchen(KitchenBoardItem)
 
+    private enum SavedCase: String, CodingKey {
+        case empty, scrap, item, processed, generator, ranch, special, energyBox, energyPiece, converted, kitchen
+    }
+
+    private enum SavedPayload: String, CodingKey { case _0 }
+
+    /// 기존 enum 저장 형식을 읽고, 예전에 주방 칸으로 저장된 음료는 같은 단계의 아이템으로 복원한다.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: SavedCase.self)
+        guard values.allKeys.count == 1, let savedCase = values.allKeys.first else {
+            throw DecodingError.dataCorrupted(
+                .init(codingPath: decoder.codingPath, debugDescription: "올바르지 않은 보드 칸"))
+        }
+        let payload = try values.nestedContainer(keyedBy: SavedPayload.self, forKey: savedCase)
+        switch savedCase {
+        case .empty: self = .empty
+        case .scrap: self = .scrap
+        case .item: self = .item(try payload.decode(Item.self, forKey: ._0))
+        case .processed: self = .processed(try payload.decode(ProcessedItem.self, forKey: ._0))
+        case .generator: self = .generator(try payload.decode(Generator.self, forKey: ._0))
+        case .ranch: self = .ranch
+        case .special: self = .special(try payload.decode(SpecialGenerator.self, forKey: ._0))
+        case .energyBox: self = .energyBox(try payload.decode(EnergyBox.self, forKey: ._0))
+        case .energyPiece: self = .energyPiece(try payload.decode(EnergyPiece.self, forKey: ._0))
+        case .converted: self = .converted(try payload.decode(ConvertedIngredient.self, forKey: ._0))
+        case .kitchen:
+            let id = try payload.decode(String.self, forKey: ._0)
+            switch id {
+            case "drink-3", "drink-6", "drink-7", "drink-8":
+                if let item = ProductionCatalog.legacyItem(forID: id) {
+                    self = .item(item)
+                    return
+                }
+            default: break
+            }
+            self = .kitchen(try payload.decode(KitchenBoardItem.self, forKey: ._0))
+        }
+    }
+
     /** 드래그로 옮길 수 있는 칸인지 */
     public var isMovable: Bool {
         switch self {

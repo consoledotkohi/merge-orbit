@@ -6,8 +6,8 @@ struct DairyConversionFlowTests {
     @Test func eightMilksBecomeOneButterAcrossSaveAndRestore() throws {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let startingEnergy = 50
-        let milk = Cell.kitchen(try #require(KitchenBoardItem(id: "drink-3")))
-        let waterBottle = Cell.item(Item(chain: .cometTank, level: 3))
+        let milk = Cell.item(Item(chain: .cometTank, level: 3))
+        let waterBottle = Cell.item(Item(chain: .cometTank, level: 2))
         let bottlePosition = BoardPosition(column: 0, row: 2)
         let milkPositions = (0..<8).map { BoardPosition(column: $0 % 4, row: $0 / 4) }
 
@@ -51,7 +51,7 @@ struct DairyConversionFlowTests {
         #expect(game.board == expectedBoard)
         #expect(game.energy.current == startingEnergy - 8)
 
-        // 구 저장의 comet-tank 3단계는 우유와 다른 물병이다.
+        // 물병은 더블 터치 입력을 만들거나 에너지를 쓰지 않는다.
         #expect(input.tap(at: bottlePosition, cell: game.board[bottlePosition], wasSelected: false, time: 10) == nil)
         #expect(input.tap(at: bottlePosition, cell: game.board[bottlePosition], wasSelected: true, time: 10.2) == nil)
         #expect(game.doubleTouch(at: bottlePosition, expected: waterBottle, now: now) == .notConvertible)

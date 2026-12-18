@@ -23,7 +23,7 @@ extension ItemChain {
         switch self {
         case .miner: ["돌조각", "철광석", "금속판", "볼트", "톱니바퀴", "부품 상자", "엔진", "워프 엔진"]
         case .hydrofarm: ["씨앗", "새싹", "우주 상추", "별 토마토", "달빛 베리", "망고", "고리별 멜론", "별빛 파인애플"]
-        case .cometTank: ["얼음조각", "물방울", "물병", "혜성 주스", "오로라 소다", "연료 캡슐", "냉각 코어", "혜성의 심장"]
+        case .cometTank: Array(ProductionLine.drink.itemNames.prefix(8))
         case .sporeFarm: ["포자", "꼬마 버섯", "점박이 버섯", "빛버섯", "버섯 묶음", "버섯 수프", "포자 랜턴", "거대 버섯 나무"]
         case .cargoDock: ["포장지", "작은 상자", "보급품", "공구함", "우주복", "탐사 배낭", "탐사 장비 세트", "미니 셔틀"]
         case .plasma: ["스파크", "전선", "배터리", "전지 팩", "플라즈마 구슬", "발전 코일", "플라즈마 코어", "별 동력로"]
@@ -40,6 +40,13 @@ extension Item {
     public var assetName: String {
         // 수경 6~8단계는 과일 6~8 원화를 쓴다. `ProductionCatalog`를 다시 부르면 순환하므로 여기서 직접 정한다.
         if chain == .hydrofarm, level >= 6 { return "fruit-\(level)" }
+        if chain == .cometTank {
+            switch level {
+            case 2: return "comet-tank-3"
+            case 3, 6...8: return "drink-\(level)"
+            default: break
+            }
+        }
         return "\(chain.rawValue)-\(level)"
     }
 }

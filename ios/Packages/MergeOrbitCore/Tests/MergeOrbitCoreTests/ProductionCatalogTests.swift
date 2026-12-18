@@ -48,27 +48,40 @@ struct ProductionCatalogTests {
     }
 
     @Test func explicitLegacyMappingsAvoidNumericOverwrite() {
-        #expect(ProductionCatalog.id(forLegacy: Item(chain: .cometTank, level: 3)) == "drink-2")
         #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 5)) == "fruit-5")
-        #expect(ProductionCatalog.id(forLegacy: Item(chain: .cometTank, level: 1)) == "drink-1")
         #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 4)) == "vegetable-4")
         #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 6)) == "fruit-6")
         #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 7)) == "fruit-7")
         #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 8)) == "fruit-8")
         #expect(ProductionCatalog.legacyItem(forID: "fruit-9") == nil)
-        #expect(ProductionCatalog.legacyItem(forID: "drink-3") == nil)
         #expect(ProductionCatalog.legacyItem(forID: "vegetable-5") == nil)
     }
 
     @Test func unmatchedLegacyItemsReturnNil() {
-        let unmatched: [Item] = [
-            Item(chain: .cometTank, level: 2), Item(chain: .cometTank, level: 6),
-            Item(chain: .cometTank, level: 7), Item(chain: .cometTank, level: 8),
-        ] + (1...8).map { Item(chain: .miner, level: $0) }
-          + (1...5).map { Item(chain: .starlight, level: $0) }
+        let unmatched = (1...8).map { Item(chain: .miner, level: $0) }
+            + (1...5).map { Item(chain: .starlight, level: $0) }
         for item in unmatched {
             #expect(ProductionCatalog.id(forLegacy: item) == nil)
         }
+    }
+
+    @Test func cometDrinksUseOneItemPerSavedLevelThroughEight() {
+        let names = ["얼음조각", "물병", "우유", "혜성 주스", "오로라 소다", "무지개 에이드", "성운 펀치", "은하수 칵테일"]
+        let art = ["comet-tank-1", "comet-tank-3", "drink-3", "comet-tank-4", "comet-tank-5",
+                   "drink-6", "drink-7", "drink-8"]
+        for level in 1...8 {
+            let item = Item(chain: .cometTank, level: level)
+            let id = "drink-\(level)"
+            let cell = Cell.item(item)
+            #expect(ProductionCatalog.id(forLegacy: item) == id)
+            #expect(ProductionCatalog.legacyItem(forID: id) == item)
+            #expect(item.name == names[level - 1])
+            #expect(item.assetName == art[level - 1])
+            #expect(Cell(ingredientID: id) == cell)
+            #expect(KitchenBoardItem(id: id) == nil)
+            #expect(MergeGame.merge(cell, cell) == (level == 8 ? nil : Cell(ingredientID: "drink-\(level + 1)")))
+        }
+        #expect(ProductionCatalog.legacyItem(forID: "drink-9") == nil)
     }
 
     @Test func legacyMappingIsInjectiveAndKeepsNames() {
@@ -77,7 +90,7 @@ struct ProductionCatalogTests {
             #expect(ProductionCatalog.namesByID[id] == item.name, "\(item.assetName) -> \(id)")
             #expect(ProductionCatalog.legacyItem(forID: id) == item)
         }
-        #expect(ProductionCatalog.legacyItems.count == 44)
+        #expect(ProductionCatalog.legacyItems.count == 48)
     }
 
     @Test func artKeyReusesExistingAssetsOnlyForMappedItems() {

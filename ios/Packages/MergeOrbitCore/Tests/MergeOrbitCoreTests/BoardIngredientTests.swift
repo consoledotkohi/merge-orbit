@@ -36,8 +36,8 @@ struct BoardIngredientTests {
             #expect(BoardIngredient(key: legacy.assetName)?.id == mappedID, "\(mappedID)")
             count += 1
         }
-        // 기존 24키 + 수경 6~8이 fruit-6~8로 같아진 3키.
-        #expect(count == 27)
+        // 기존 24키 + 수경 6~8의 3키 + 음료 3·6~8의 4키.
+        #expect(count == 31)
         for level in 6...8 {
             let item = Item(chain: .hydrofarm, level: level)
             #expect(item.assetName == "fruit-\(level)", "\(level)")
@@ -67,9 +67,9 @@ struct BoardIngredientTests {
         }
     }
 
-    @Test func legacyBottleIsExplicitMappingNotMilk() throws {
+    @Test func bottleAndMilkUseDistinctIDs() throws {
         #expect(BoardIngredient(key: "comet-tank-3") == nil)
-        #expect(ProductionCatalog.id(forLegacy: Item(chain: .cometTank, level: 3)) == "drink-2")
+        #expect(ProductionCatalog.id(forLegacy: Item(chain: .cometTank, level: 2)) == "drink-2")
         let bottle = try #require(BoardIngredient(key: "drink-2"))
         let milk = try #require(BoardIngredient(key: "drink-3"))
         #expect(bottle.displayName == "물병")

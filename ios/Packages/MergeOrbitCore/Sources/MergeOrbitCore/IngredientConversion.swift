@@ -95,7 +95,7 @@ public enum IngredientConversion {
 }
 
 /// 보드 칸의 더블터치 판정. 기존 `Item`은 `ProductionCatalog.legacyItems` 대응표로만 새 품목에 연결한다.
-/// 에셋 이름이나 숫자 단계로 추측하지 않으므로 구 물병(`comet-tank-3` = `drink-2`) 같은 칸은 변환되지 않는다.
+/// 물병의 원화는 `comet-tank-3`을 재사용하며 변환 여부는 품목 ID `drink-2`로 판정한다.
 extension Cell {
     /// 이 칸이 더블터치로 바뀔 가공 재료. 대상이 아니거나 이미 가공된 칸이면 nil.
     public var doubleTouchResult: ConvertedIngredient? {

@@ -69,14 +69,21 @@ public enum ProcessedItem: String, CaseIterable, Codable, Hashable, Sendable {
         case .sproutSmoothie: [Item(chain: .hydrofarm, level: 2), Item(chain: .hydrofarm, level: 3)]
         case .roastedTomato: [Item(chain: .hydrofarm, level: 3), Item(chain: .hydrofarm, level: 4)]
         case .mushroomGratin: [Item(chain: .sporeFarm, level: 3), Item(chain: .hydrofarm, level: 3)]
-        case .cometSorbet: [Item(chain: .cometTank, level: 3), Item(chain: .hydrofarm, level: 4)]
+        case .cometSorbet: [Item(chain: .cometTank, level: 2), Item(chain: .hydrofarm, level: 4)]
         case .sproutPop: [Item(chain: .cometTank, level: 1), Item(chain: .hydrofarm, level: 2)]
         case .mushroomSaute: [Item(chain: .sporeFarm, level: 2), Item(chain: .hydrofarm, level: 3)]
         case .tomatoStirFry: [Item(chain: .sporeFarm, level: 2), Item(chain: .hydrofarm, level: 4)]
         }
     }
 
-    public var value: Int { SupplyOrder.value(of: ingredients) }
+    fileprivate static let legacyCometSorbetIngredients = [
+        Item(chain: .cometTank, level: 3), Item(chain: .hydrofarm, level: 4)
+    ]
+
+    public var value: Int {
+        // 혜성 셔벗이 포함된 저장 주문의 보상은 기존 재료 가치로 계산한다.
+        SupplyOrder.value(of: self == .cometSorbet ? Self.legacyCometSorbetIngredients : ingredients)
+    }
 
     var requiredBuildingIDs: [Int] {
         if self == .mushroomGratin {
@@ -113,6 +120,8 @@ public struct Processing: Codable, Equatable, Sendable {
         var output: ProcessedItem? // Legacy jobs without an output or kitchen inputs are tomato berry juice.
         /// 12단계 믹서 신규 조합(ABC)이 소비한 입력. 있으면 `output`은 항상 nil이다.
         var kitchen: KitchenInputs?
+        /// 이 키가 없는 구 혜성 셔벗 작업은 3단계 재료를 소비했다.
+        var usesLevelTwoBottle: Bool?
         var remaining: TimeInterval
         var observedAt: Date
 
@@ -120,18 +129,20 @@ public struct Processing: Codable, Equatable, Sendable {
         var item: ProcessedItem? { kitchen == nil ? (output ?? .tomatoBerryJuice) : nil }
 
         private enum CodingKeys: String, CodingKey {
-            case output, kitchen, remaining, observedAt
+            case output, kitchen, usesLevelTwoBottle, remaining, observedAt
         }
 
         init(kitchen: KitchenInputs, remaining: TimeInterval, observedAt: Date) {
             self.output = nil
             self.kitchen = kitchen
+            self.usesLevelTwoBottle = nil
             self.remaining = remaining
             self.observedAt = observedAt
         }
 
         init(output: ProcessedItem, remaining: TimeInterval, observedAt: Date) {
             self.output = output == .tomatoBerryJuice ? nil : output
+            self.usesLevelTwoBottle = output == .cometSorbet ? true : nil
             self.remaining = remaining
             self.observedAt = observedAt
         }
@@ -146,6 +157,11 @@ public struct Processing: Codable, Equatable, Sendable {
             if kitchen != nil, values.contains(.output) {
                 throw DecodingError.dataCorruptedError(
                     forKey: .kitchen, in: values, debugDescription: "Kitchen job cannot have a legacy output")
+            }
+            usesLevelTwoBottle = try values.decodeIfPresent(Bool.self, forKey: .usesLevelTwoBottle)
+            if let usesLevelTwoBottle, output != .cometSorbet || !usesLevelTwoBottle {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .usesLevelTwoBottle, in: values, debugDescription: "Invalid comet sorbet input marker")
             }
             remaining = try values.decode(TimeInterval.self, forKey: .remaining)
             observedAt = try values.decode(Date.self, forKey: .observedAt)
@@ -264,7 +280,8 @@ public struct Processing: Codable, Equatable, Sendable {
             return true
         }
         guard let item = job.item else { return false }
-        let ingredients = item.ingredients
+        let ingredients = item == .cometSorbet && job.usesLevelTwoBottle == nil
+            ? ProcessedItem.legacyCometSorbetIngredients : item.ingredients
         let destinations = BoardLayout.allPositions.filter { board[$0] == .empty }.prefix(ingredients.count)
         guard max(0, freeStorageSlots) >= ingredients.count - destinations.count else { return false }
 
