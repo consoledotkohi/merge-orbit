@@ -48,8 +48,13 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
     }
 
     public func skipCost(at now: Date) -> Int? {
-        guard kind != .starlightLens, let until = cooldownUntil, until > now else { return nil }
+        guard let until = activeCooldownEnd(at: now) else { return nil }
         return min(15, max(5, Int(ceil(until.timeIntervalSince(now) / 120))))
+    }
+
+    func activeCooldownEnd(at now: Date) -> Date? {
+        guard kind != .starlightLens, let until = cooldownUntil, until > now else { return nil }
+        return until
     }
 
     mutating func skip() { cooldownUntil = nil }
