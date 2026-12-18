@@ -695,6 +695,9 @@ private struct InfoBar: View {
             ("\(item.name) \(item.level)단계", item.merged.map { "합치면 \($0.name)" } ?? "최고 단계")
         case .processed(let item):
             (item.displayName, "온실 믹서기")
+        case .converted(let item):
+            (BoardIngredient.converted(item).displayName,
+             BoardIngredient.converted(item).mergedResult.map { "합치면 \($0.displayName)" } ?? "가공 재료")
         case .generator(let generator):
             ("\(generator.name) \(generator.level)단계", generatorDetail)
         case .special(let source):
@@ -758,7 +761,7 @@ private struct InfoBar: View {
         let game = store.game
         guard game.board.emptyCount > 0, game.energy.current < game.multiplier.energyCost else { return false }
         switch selection {
-        case .item, .processed, .special, .energyBox, .energyPiece:
+        case .item, .processed, .converted, .special, .energyBox, .energyPiece:
             return false
         case .generator:
             return true

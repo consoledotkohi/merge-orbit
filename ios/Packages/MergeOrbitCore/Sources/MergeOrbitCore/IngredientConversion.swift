@@ -38,7 +38,7 @@ public enum DoubleTouchIngredient: String, CaseIterable, Sendable {
 }
 
 /// 더블터치나 합치기로 얻는 가공 재료. rawValue가 안정적 키다.
-public enum ConvertedIngredient: String, CaseIterable, Sendable {
+public enum ConvertedIngredient: String, CaseIterable, Codable, Sendable {
     case whippedCream = "whipped-cream"
     case beetSprout = "beet-sprout"
     case groundBeef = "ground-beef"

@@ -9,11 +9,13 @@ public enum Cell: Hashable, Codable, Sendable {
     case special(SpecialGenerator)
     case energyBox(EnergyBox)
     case energyPiece(EnergyPiece)
+    /** 더블 터치·같은 재료 합치기로 얻는 가공 재료 */
+    case converted(ConvertedIngredient)
 
     /** 드래그로 옮길 수 있는 칸인지 */
     public var isMovable: Bool {
         switch self {
-        case .item, .processed, .generator, .special, .energyBox, .energyPiece: true
+        case .item, .processed, .generator, .special, .energyBox, .energyPiece, .converted: true
         case .empty, .scrap: false
         }
     }
@@ -91,6 +93,10 @@ public struct Board: Hashable, Codable, Sendable {
 
     public func count(of item: ProcessedItem) -> Int {
         cells.filter { $0 == .processed(item) }.count
+    }
+
+    public func count(of item: ConvertedIngredient) -> Int {
+        cells.filter { $0 == .converted(item) }.count
     }
 
     private static func index(of position: BoardPosition) -> Int {

@@ -218,6 +218,7 @@ struct BoardView: View {
         case .scrap: "고철"
         case .item(let item): "\(item.name), \(item.level)단계"
         case .processed(let item): "\(item.displayName), 가공품"
+        case .converted(let item): "\(BoardIngredient.converted(item).displayName), 가공 재료"
         case .generator(let generator): "\(generator.name), \(generator.level)단계, 생성기"
         case .special(let source) where source.kind == .starlightLens: source.name
         case .special(let source): "\(source.name), 남은 횟수 \(source.remaining(at: store.now))"
@@ -229,6 +230,9 @@ struct BoardView: View {
     private func energyHint(for cell: Cell, isSelected: Bool) -> String {
         switch cell {
         case .processed where !isSelected: "활성화해서 가공품을 선택해요"
+        case .converted where !isSelected: "활성화해서 가공 재료를 선택해요"
+        case .converted(let item):
+            BoardIngredient.converted(item).mergedResult.map { "합치면 \($0.displayName)" } ?? ""
         case .energyBox: "활성화하면 에너지 조각을 꺼내요"
         case .energyPiece:
             isSelected && store.isEnergyPieceArmed ? "활성화하면 에너지를 받아요" : "활성화해서 조각을 선택해요"
@@ -294,6 +298,7 @@ struct BoardView: View {
         let cell = store.game.board[selected]
         switch cell {
         case .item, .energyPiece: return cell
+        case .converted(let item) where item.merged != nil: return cell
         default: return nil
         }
     }
@@ -443,6 +448,8 @@ struct CellContent: View {
                         }
                 case .processed(let item):
                     ProcessedItemArt(item: item)
+                case .converted(let item):
+                    ItemArt(name: BoardIngredient.converted(item).artKey)
                 case .generator(let generator):
                     GeneratorView(generator: generator, side: side)
                 case .energyBox(let box):
