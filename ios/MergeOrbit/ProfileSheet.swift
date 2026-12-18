@@ -246,16 +246,21 @@ private let affinityLockedMessage = "손님 라운지를 고치면 호감도가 
 private struct AffinityCountdown: View {
     let remaining: Int
 
+    static func message(remaining: Int) -> String {
+        "다음 하트까지 주문 완료 \(remaining)번"
+    }
+
     var body: some View {
+        let message = Self.message(remaining: remaining)
         ViewThatFits(in: .horizontal) {
-            Text("다음 하트까지 주문 완료 \(remaining)번").fixedSize()
+            Text(message).fixedSize()
             VStack(alignment: .leading, spacing: 2) {
                 Text("다음 하트까지")
                 Text("주문 완료 \(remaining)번")
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("다음 하트까지 주문 완료 \(remaining)번")
+        .accessibilityLabel(message)
     }
 }
 
@@ -263,6 +268,8 @@ private struct GuestList: View {
     let store: GameStore
     @Binding var selected: Guest?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isPresented) private var isPresented
+    @Environment(\.scenePhase) private var scenePhase
     /** 사연을 닫으면 눌렀던 카드로 VoiceOver 초점을 돌려준다 */
     @AccessibilityFocusState private var focused: String?
 
@@ -312,7 +319,7 @@ private struct GuestList: View {
         if station.isResident(guest.species) { return ("입주", true, nil) }
         if let progress = station.affinity.progress(guest.species) {
             let remaining = progress.needed - progress.current
-            return ("다음 하트까지 \(remaining)번", false, remaining)
+            return (AffinityCountdown.message(remaining: remaining), false, remaining)
         }
         return (station.residencyUnlocked ? "입주 준비 완료" : "숙소를 고치면 입주", false, nil)
     }
@@ -322,12 +329,13 @@ private struct GuestList: View {
         if met {
             let hearts = store.game.station.affinity.hearts(guest.species)
             let chip = status(guest)
-            Button {
+            BoundedButton(actionID: guest.id, style: ClayPressStyle(depth: 0), isCurrent: {
+                isPresented && scenePhase == .active && selected == nil && guest.chapter <= store.game.chapter
+            }) {
                 selected = guest
             } label: {
                 cardLabel(guest, story: (hearts, chip.text, chip.resident, chip.remaining))
             }
-            .buttonStyle(ClayPressStyle(depth: 0))
             .accessibilityLabel("\(guest.name), 하트 \(Affinity.maxHearts)개 중 \(hearts)개")
             .accessibilityValue("\(chip.text), 열린 사연 \(hearts)개")
             .accessibilityHint("사연 보기")
@@ -439,6 +447,7 @@ private struct GuestVisitors: View {
 /** 손님 칸을 누르면: 하트, 다음 하트까지, 열린 사연 목록 */
 private struct GuestStorySheet: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @AccessibilityFocusState private var headingFocused: Bool
     let guest: Guest
     let station: StationProgress
     let close: () -> Void
@@ -449,7 +458,7 @@ private struct GuestStorySheet: View {
         ZStack {
             ModalBackdrop(dismiss: close)
             VStack(spacing: 8) {
-                CloseButton(action: close)
+                CloseButton(label: "손님 사연 닫기", action: close)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 ViewThatFits(in: .vertical) {
                     stories(affinity, hearts: hearts).fixedSize(horizontal: false, vertical: true)
@@ -461,6 +470,7 @@ private struct GuestStorySheet: View {
             .background { ClayPopupSurface() }
             .padding(12)
             .accessibilityAction(.escape) { close() }
+            .onAppear { headingFocused = true }
         }
     }
 
@@ -469,7 +479,10 @@ private struct GuestStorySheet: View {
             HStack(alignment: .top, spacing: 10) {
                 GuestFullBody(guest: guest).frame(width: 72, height: 92)
                     .accessibilityHidden(true)
-                Text(guest.name).font(.jua(.headline)).accessibilityAddTraits(.isHeader)
+                Text(guest.name)
+                    .font(.jua(.headline))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($headingFocused)
             }
             Hearts(stage: hearts, size: 16)
             status(affinity)
