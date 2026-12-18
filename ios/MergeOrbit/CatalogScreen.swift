@@ -377,7 +377,13 @@ struct CatalogScreen: View {
             return "렌즈 공방에서 서로 다른 계열의 Lv. \(item.level + 2) 아이템 2개를 융합해요."
         }
         if item.level == 1 { return "\(item.chain.generatorName)에서 얻어요." }
-        if item.chain == .hydrofarm, let from = Self.hydroSources[item] { return "\(from.name) 2개를 합쳐요." }
+        if item.chain == .hydrofarm, let from = Self.hydroSources[item] {
+            // 도감에 있는 미발견 아이템의 이름은 숨기고, 도감 밖 공개 단계(포도 등)는 이름을 보여준다.
+            if let legacy = from.legacyItem, !store.game.discovered.contains(legacy) {
+                return "이전 단계 아이템 2개를 합쳐요."
+            }
+            return "\(from.name) 2개를 합쳐요."
+        }
         return "\(Item(chain: item.chain, level: item.level - 1).name) 2개를 합쳐요."
     }
 
