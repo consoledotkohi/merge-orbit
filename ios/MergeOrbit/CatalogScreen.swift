@@ -296,21 +296,16 @@ struct CatalogScreen: View {
                 Text(source(item)).font(.system(size: 14, weight: .medium))
                 Divider().padding(.vertical, 5)
                 Text("다음 단계").font(.jua(18)).accessibilityAddTraits(.isHeader)
-                if let next = item.merged {
+                switch nextStep(of: item) {
+                case .item(let next):
                     let known = store.game.discovered.contains(next)
-                    HStack(spacing: 8) {
-                        Group {
-                            if known { ItemArt(name: next.assetName) }
-                            else { Image(systemName: "lock.fill") }
-                        }
-                        .frame(width: 44, height: 44)
-                        .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Lv. \(next.level) · \(known ? next.name : "미발견")").font(.jua(16))
-                            Text(source(next)).font(.system(size: 13, weight: .medium))
-                        }
-                    }
-                } else {
+                    nextRow(level: next.level, name: known ? next.name : "미발견",
+                            art: known ? next.assetName : nil, source: source(next))
+                case .kitchen(let next):
+                    // 도감에 없는 신규 단계는 공개된 제작법 원화와 이름을 그대로 보여준다.
+                    nextRow(level: next.production?.level ?? item.level + 1, name: next.displayName,
+                            art: next.artKey, source: "\(item.name) 2개를 합쳐요.")
+                case .last:
                     Text("이 계열의 마지막 단계예요.").font(.system(size: 14, weight: .medium))
                 }
             }
@@ -332,11 +327,57 @@ struct CatalogScreen: View {
         if target == nil { dismiss() } else { detail = nil }
     }
 
+    private enum NextStep {
+        case item(Item)
+        case kitchen(KitchenBoardItem)
+        case last
+    }
+
+    /// 수경은 실제 합치기 결과를 따른다(토마토→황금 옥수수, 파인애플→황금 배). 다른 계열은 기존 규칙 그대로.
+    private func nextStep(of item: Item) -> NextStep {
+        guard item.chain == .hydrofarm else { return item.merged.map(NextStep.item) ?? .last }
+        switch MergeGame.merge(.item(item), .item(item)) {
+        case .item(let next)?: return .item(next)
+        case .kitchen(let next)?: return .kitchen(next)
+        default: return .last
+        }
+    }
+
+    private func nextRow(level: Int, name: String, art: String?, source: String) -> some View {
+        HStack(spacing: 8) {
+            Group {
+                if let art { ItemArt(name: art) } else { Image(systemName: "lock.fill") }
+            }
+            .frame(width: 44, height: 44)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Lv. \(level) · \(name)").font(.jua(16))
+                Text(source).font(.system(size: 13, weight: .medium))
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// 수경 획득처: 열린 채소·과일 단계 중 같은 둘을 합쳐 이 아이템이 되는 단계(실제 합치기 역방향 조회).
+    private static let hydroSources: [Item: ProductionEntry] = {
+        var result: [Item: ProductionEntry] = [:]
+        for line in HydroFarmStages.lines {
+            for entry in HydroFarmStages.entries(line: line, availableArtKeys: HydroFarmStages.bundledArtKeys) {
+                guard let cell = Cell(ingredientID: entry.id),
+                      case .item(let merged)? = MergeGame.merge(cell, cell),
+                      result[merged] == nil else { continue }
+                result[merged] = entry
+            }
+        }
+        return result
+    }()
+
     private func source(_ item: Item) -> String {
         if item.chain == .starlight {
             return "렌즈 공방에서 서로 다른 계열의 Lv. \(item.level + 2) 아이템 2개를 융합해요."
         }
         if item.level == 1 { return "\(item.chain.generatorName)에서 얻어요." }
+        if item.chain == .hydrofarm, let from = Self.hydroSources[item] { return "\(from.name) 2개를 합쳐요." }
         return "\(Item(chain: item.chain, level: item.level - 1).name) 2개를 합쳐요."
     }
 
