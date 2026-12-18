@@ -142,6 +142,63 @@ struct KitchenBoardCellTests {
         #expect(MergeGame.merge(.kitchen(top), .kitchen(top)) == nil)
     }
 
+    @Test func drinksMergeAcrossTheLegacyBoundaryAndSurviveSaving() throws {
+        try #require(ItemChain.cometTank.maximumLevel == 8)
+        for level in 1..<8 {
+            let cell = Cell.item(Item(chain: .cometTank, level: level))
+            #expect(MergeGame.merge(cell, cell) == .item(Item(chain: .cometTank, level: level + 1)))
+        }
+
+        let source = pos(3, 4)
+        let target = pos(4, 4)
+        let stored = pos(5, 4)
+        let legacy = Item(chain: .cometTank, level: 8)
+        var input = Cell.item(legacy)
+        for level in 9...12 {
+            let output = Cell.kitchen(try kitchen("drink-\(level)"))
+            var g = game([(source, input), (target, input), (stored, .item(legacy))])
+            #expect(g.store(from: stored) == .success)
+            g = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(g))
+            #expect(g.drag(from: source, to: target) == .merged(into: output, at: target, clearedScrap: []))
+            #expect(g.board[source] == .empty)
+            #expect(g.board[target] == output)
+            #expect(g.discovered.isEmpty)
+
+            let restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(g))
+            #expect(restored.board == g.board)
+            #expect(restored.storage == [legacy])
+            try #require(restored.board[target] == output)
+            input = restored.board[target]
+        }
+
+        #expect(MergeGame.merge(input, input) == nil)
+        var terminal = game([(source, input), (target, input)])
+        let before = terminal.board
+        #expect(terminal.drag(from: source, to: target) == .swapped)
+        #expect(terminal.board == before)
+    }
+
+    @Test func fullBoardRecognizesOnlyMergeableDrinkPairs() throws {
+        var board = Board()
+        for position in BoardLayout.allPositions { board[position] = .scrap }
+        let source = pos(0, 0)
+        let target = pos(1, 0)
+        let legacy = Cell.item(Item(chain: .cometTank, level: 8))
+        let next = Cell.kitchen(try kitchen("drink-9"))
+        let terminal = Cell.kitchen(try kitchen("drink-12"))
+        board[source] = legacy
+        board[target] = next
+        #expect(board.isStuck)
+        board[target] = legacy
+        #expect(!board.isStuck)
+        board[source] = next
+        board[target] = next
+        #expect(!board.isStuck)
+        board[source] = terminal
+        board[target] = terminal
+        #expect(board.isStuck)
+    }
+
     @Test func resolverGivesExactlyOneCellPerRecipeIngredient() throws {
         let apple = try kitchen("fruit-3")
         let carrot = try kitchen("vegetable-7")

@@ -167,6 +167,11 @@ public struct MergeGame: Codable, Sendable {
         return switch (a, b) {
         case (.energyPiece(let x), .energyPiece(let y)) where x == y:
             x.merged.map(Cell.energyPiece)
+        case (.item(let x), .item(let y)) where x == y && x.chain == .cometTank && x.isMaxLevel:
+            // 기존 음료의 마지막 Item에서 카탈로그의 다음 생산품으로 이어진다.
+            ProductionCatalog.id(forLegacy: x)
+                .flatMap { BoardIngredient(key: $0)?.mergedResult }
+                .flatMap(Cell.init(ingredient:))
         case (.item(let x), .item(let y)) where x == y:
             x.merged.map(Cell.item)
         case (.converted(let x), .converted(let y)):
