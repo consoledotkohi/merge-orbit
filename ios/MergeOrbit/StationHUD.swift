@@ -12,6 +12,7 @@ struct StationHUD: View {
     var onProfile: (() -> Void)?
     var onEnergy: (() -> Void)?
     var onMatter: (() -> Void)?
+    var isNavigationCurrent: () -> Bool = { false }
     var closeLabel = "닫기"
     var onClose: (() -> Void)?
     var creditsOverride: Int? = nil
@@ -19,7 +20,7 @@ struct StationHUD: View {
 
     private var hasMultiplier: Bool { showsMultiplier && store.game.availableMultipliers.count > 1 }
 
-    private var acceptsEnergyInput: Bool {
+    private var acceptsHUDInput: Bool {
         scenePhase == .active && UIApplication.shared.applicationState == .active
             && !store.isEnergyPanelOpen && !store.isStorageOpen
             && store.starlightLensPosition == nil && store.cutscene == nil
@@ -33,7 +34,7 @@ struct StationHUD: View {
         let layout = HUDChipLayout(availableWidth: chipSpace)
         let credits = creditsOverride ?? store.game.station.credits
         HStack(spacing: spacing) {
-            control(onProfile) {
+            navigationChip(.profile(width: layout.counterWidth), hint: "프로필 열기", action: onProfile) {
                 Chip(icon: .level, value: store.game.station.level,
                      width: layout.counterWidth, iconSlot: layout.iconSlot,
                      portrait: store.game.station.profilePortrait,
@@ -64,7 +65,7 @@ struct StationHUD: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("금화 \(credits)")
-            control(onMatter) {
+            navigationChip(.diamonds(width: layout.balanceWidth), hint: "상점 다이아 탭 열기", action: onMatter) {
                 Chip(icon: .diamonds, value: store.game.station.darkMatter,
                      width: layout.balanceWidth, iconSlot: layout.iconSlot)
             }
@@ -73,7 +74,6 @@ struct StationHUD: View {
                 CloseButton(label: closeLabel, size: .compact, action: onClose)
             }
         }
-        .buttonStyle(ClayPressStyle(depth: 0))
     }
 
     private enum EnergyAction: Hashable {
@@ -105,7 +105,7 @@ struct StationHUD: View {
                 if let onEnergy {
                     BoundedButton(actionID: EnergyAction.panel(width: energyWidth, hasMultiplier: showsToggle),
                                   style: ClayPressStyle(depth: 0),
-                                  isCurrent: { acceptsEnergyInput && hasMultiplier == showsToggle },
+                                  isCurrent: { acceptsHUDInput && hasMultiplier == showsToggle },
                                   action: onEnergy) {
                         chip
                     }
@@ -120,7 +120,7 @@ struct StationHUD: View {
                 BoundedButton(actionID: EnergyAction.multiplier(width: energyWidth, options: options, value: value),
                               style: ClayPressStyle(depth: 0),
                               isCurrent: {
-                                  acceptsEnergyInput && hasMultiplier
+                                  acceptsHUDInput && hasMultiplier
                                       && store.game.availableMultipliers == options && store.game.multiplier == value
                               },
                               action: { store.cycleMultiplier() }) {
@@ -141,10 +141,21 @@ struct StationHUD: View {
         }
     }
 
+    private enum NavigationAction: Hashable {
+        case profile(width: CGFloat)
+        case diamonds(width: CGFloat)
+    }
+
     @ViewBuilder
-    private func control<Label: View>(_ action: (() -> Void)?, @ViewBuilder label: () -> Label) -> some View {
+    private func navigationChip<Label: View>(
+        _ actionID: NavigationAction, hint: String, action: (() -> Void)?,
+        @ViewBuilder label: @escaping () -> Label
+    ) -> some View {
         if let action {
-            Button(action: action, label: label)
+            BoundedButton(actionID: actionID, style: ClayPressStyle(depth: 0),
+                          isCurrent: { acceptsHUDInput && isNavigationCurrent() },
+                          action: action, label: label)
+                .accessibilityHint(hint)
         } else {
             label().accessibilityElement(children: .ignore)
         }

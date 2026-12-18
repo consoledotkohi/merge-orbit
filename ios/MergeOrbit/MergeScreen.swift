@@ -87,6 +87,9 @@ struct MergeScreen: View {
                        onProfile: { page = .profile },
                        onEnergy: { store.isEnergyPanelOpen.toggle() },
                        onMatter: { page = .matter },
+                       isNavigationCurrent: {
+                           page == nil && store.cooldownPosition == nil && cooldownConfirmation == nil
+                       },
                        creditsOverride: displayedCredits,
                        onCreditsCenterChange: { creditsCenter = $0 })
                 .frame(width: layout.width, height: StationLayout.minimumTouch)
