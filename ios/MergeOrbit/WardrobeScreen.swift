@@ -4,6 +4,8 @@ import MergeOrbitCore
 struct WardrobeScreen: View {
     let store: GameStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isPresented = false
     @State private var kind: CosmeticKind = .outfit
     @State private var pending: CosmeticItem?
     @State private var shopItem: CosmeticItem?
@@ -25,6 +27,48 @@ struct WardrobeScreen: View {
     private var canApply: Bool {
         guard let item else { return false }
         return item.kind.isEquippable && wardrobe.owns(item.id) && !wardrobe.isEquipped(item.id)
+    }
+
+    private var acceptsInput: Bool {
+        isPresented && scenePhase == .active && shopItem == nil
+    }
+
+    private struct TileTarget: Hashable {
+        let kind: CosmeticKind
+        let id: String
+        let owned: Bool
+        let equipped: Bool
+    }
+
+    private func tileTarget(_ entry: CosmeticItem) -> TileTarget {
+        TileTarget(kind: entry.kind, id: entry.id,
+                   owned: wardrobe.owns(entry.id), equipped: wardrobe.isEquipped(entry.id))
+    }
+
+    private struct TilePress: Hashable {
+        let target: TileTarget
+        let previewID: String?
+    }
+
+    private struct FooterTarget: Hashable {
+        enum Action: Hashable { case cancel, apply, shop }
+
+        let action: Action
+        let kind: CosmeticKind
+        let selection: TileTarget?
+    }
+
+    private func footerTarget(_ action: FooterTarget.Action) -> FooterTarget {
+        FooterTarget(action: action, kind: kind, selection: item.map(tileTarget))
+    }
+
+    private func isCurrent(_ target: FooterTarget) -> Bool {
+        acceptsInput && target == footerTarget(target.action)
+    }
+
+    private func closeWardrobe() {
+        isPresented = false
+        dismiss()
     }
 
     var body: some View {
@@ -70,6 +114,8 @@ struct WardrobeScreen: View {
         .foregroundStyle(Self.ink)
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         .preferredColorScheme(.light)
+        .onAppear { isPresented = true }
+        .onDisappear { isPresented = false }
         .fullScreenCover(item: $shopItem) { item in
             ShopScreen(store: store, tab: .cosmetic, cosmeticID: item.id)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
@@ -91,7 +137,10 @@ struct WardrobeScreen: View {
             .frame(maxWidth: .infinity)
             .frame(height: 52)
             .overlay(alignment: .trailing) {
-                CloseButton(label: "옷장 닫기") { dismiss() }
+                CloseButton(label: "옷장 닫기", boundsPointerInput: true) {
+                    guard acceptsInput else { return }
+                    closeWardrobe()
+                }
             }
     }
 
@@ -169,24 +218,40 @@ struct WardrobeScreen: View {
             .frame(width: width, height: height, alignment: .bottom)
     }
 
+    private struct ShelfTile<Content: View>: Identifiable {
+        let id: String
+        let content: Content
+    }
+
     private func collection(expansion: CGFloat, compact: Bool) -> some View {
-        let items = CosmeticCatalog.all.filter { $0.kind == kind }
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 6) {
-            ForEach(items) { entry in tile(entry, expansion: expansion, compact: compact) }
+        let tiles = CosmeticCatalog.all.filter { $0.kind == kind }.map { entry in
+            ShelfTile(id: entry.id, content: tile(entry, expansion: expansion, compact: compact))
         }
-        .padding(6)
-        .padding(.bottom, 4)
-        .background { ClaySurface(radius: 20) }
+        return Self.shelf(tiles)
+            .padding(6)
+            .padding(.bottom, 4)
+            .background { ClaySurface(radius: 20) }
+    }
+
+    // Read the live wardrobe when creating the cards, before SwiftUI lays out the grid.
+    nonisolated private static func shelf<Content: View>(_ tiles: [ShelfTile<Content>]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 6) {
+            ForEach(tiles) { $0.content }
+        }
     }
 
     private func tile(_ entry: CosmeticItem, expansion: CGFloat, compact: Bool) -> some View {
-        let current = wardrobe.isEquipped(entry.id)
-        let owned = wardrobe.owns(entry.id)
-        let selected = item?.id == entry.id
+        let target = tileTarget(entry)
+        let current = target.equipped
+        let owned = target.owned
+        let press = TilePress(target: target, previewID: item?.id)
+        let selected = press.previewID == entry.id
         let locked = !owned && entry.season != nil
         let status = current ? "착용 중" : owned ? "보유" : locked ? "시즌 잠금" : "미보유"
         let artReduction: CGFloat = compact ? 16 : 0
-        return Button {
+        return BoundedButton(actionID: press, style: ClayPressStyle(depth: 0), isCurrent: {
+            acceptsInput && kind == target.kind && item?.id == press.previewID && tileTarget(entry) == target
+        }) {
             pending = entry
         } label: {
             VStack(spacing: 3) {
@@ -194,7 +259,7 @@ struct WardrobeScreen: View {
                     ClayArtShadow(width: 44)
                     icon(entry)
                         .frame(height: 80 + expansion * 43 - artReduction)
-                        .padding(.bottom, 3)
+                        .padding(.bottom, 2)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 80 + expansion * 66 - artReduction, alignment: .bottom)
@@ -203,9 +268,10 @@ struct WardrobeScreen: View {
                     .font(.jua(13))
                     .lineLimit(entry.kind == .decor ? 2 : 1, reservesSpace: entry.kind == .decor)
                     .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.83)
+                    .minimumScaleFactor(12.0 / 13.0)
                 Text(status)
-                    .font(.jua(11))
+                    .font(.jua(12))
+                    .lineLimit(1)
                     .foregroundStyle(current || owned ? Self.mintInk : Self.muted)
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(current || owned ? Color(red: 0.85, green: 0.94, blue: 0.85) : .white.opacity(0.75),
@@ -234,7 +300,6 @@ struct WardrobeScreen: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: 16))
         }
-        .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel("\(entry.name), \(status)")
         .accessibilityHint(entry.isSeasonReward && !owned ? "시즌 패스로 획득할 수 있어요." : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -301,23 +366,33 @@ struct WardrobeScreen: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
-            Button("취소") { dismiss() }
-                .buttonStyle(footerStyle(.cream))
+        let cancel = footerTarget(.cancel)
+        return HStack(spacing: 10) {
+            BoundedClayAction(actionID: cancel, style: footerStyle(.cream), isCurrent: {
+                isCurrent(cancel)
+            }, action: closeWardrobe) {
+                Text("취소")
+            }
             if let item, !wardrobe.owns(item.id), item.price != nil {
-                Button {
+                let shop = footerTarget(.shop)
+                BoundedClayAction(actionID: shop, style: footerStyle(.selected), isCurrent: {
+                    isCurrent(shop) && !wardrobe.owns(item.id) && item.price != nil
+                }) {
                     shopItem = item
                 } label: {
                     Label("상점에서 보기", systemImage: "bag")
                 }
-                .buttonStyle(footerStyle(.selected))
             } else {
-                Button("적용") {
-                    guard let item, canApply else { return }
+                let apply = footerTarget(.apply)
+                BoundedClayAction(actionID: apply, style: footerStyle(.mint), isCurrent: {
+                    isCurrent(apply) && canApply
+                }) {
+                    guard let item else { return }
                     store.equipCosmetic(item.id)
-                    dismiss()
+                    closeWardrobe()
+                } label: {
+                    Text("적용")
                 }
-                .buttonStyle(footerStyle(.mint))
                 .disabled(!canApply)
             }
         }
