@@ -1121,9 +1121,18 @@ struct OrderRecipePopup: View {
         switch cell {
         case .item, .processed: true
         case .kitchen(let item):
-            item.production?.line == .drink || HydroFarmStages.entry(of: cell) != nil || item.recipe != nil
+            item.production.flatMap { stageGridSource(for: $0.line) } != nil
+                || HydroFarmStages.entry(of: cell) != nil || item.recipe != nil
         case .converted(let ingredient): ingredient == .beet
         default: false
+        }
+    }
+
+    private static func stageGridSource(for line: ProductionLine) -> ItemChain? {
+        switch line {
+        case .drink: .cometTank
+        case .mushroom: .sporeFarm
+        default: nil
         }
     }
 
@@ -1183,9 +1192,10 @@ struct OrderRecipePopup: View {
                 source(for: item.chain)
                 if item.chain == .hydrofarm, let entry = HydroFarmStages.entry(of: product) {
                     HydroFarmIngredientRecipeView(entry: entry)
-                } else if item.chain == .cometTank, let id = ProductionCatalog.id(forLegacy: item),
-                          let entry = ProductionCatalog.entry(id: id) {
-                    drinkStages(currentEntry: entry)
+                } else if let id = ProductionCatalog.id(forLegacy: item),
+                          let entry = ProductionCatalog.entry(id: id),
+                          Self.stageGridSource(for: entry.line) != nil {
+                    productionStages(currentEntry: entry)
                 } else {
                     stages(for: item)
                 }
@@ -1209,9 +1219,9 @@ struct OrderRecipePopup: View {
                 .id(item)
             }
         case .kitchen(let item):
-            if let entry = item.production, entry.line == .drink {
-                source(for: .cometTank)
-                drinkStages(currentEntry: entry)
+            if let entry = item.production, let chain = Self.stageGridSource(for: entry.line) {
+                source(for: chain)
+                productionStages(currentEntry: entry)
             } else if let entry = HydroFarmStages.entry(of: product) {
                 HydroFarmIngredientRecipeView(entry: entry)
             } else if let store {
@@ -1286,13 +1296,14 @@ struct OrderRecipePopup: View {
         } else {
             availability = ""
         }
-        return Text("생산원 · \(name)\(availability)")
+        let line = chain == .sporeFarm ? " · \(ProductionLine.mushroom.lineName) 계열" : ""
+        return Text("생산원 · \(name)\(line)\(availability)")
             .font(.subheadline)
             .multilineTextAlignment(.center)
     }
 
-    private func drinkStages(currentEntry: ProductionEntry) -> some View {
-        ProductionStageGrid(stages: ProductionCatalog.entries.filter { $0.line == .drink },
+    private func productionStages(currentEntry: ProductionEntry) -> some View {
+        ProductionStageGrid(stages: ProductionCatalog.entries.filter { $0.line == currentEntry.line },
                             currentEntry: currentEntry)
     }
 
