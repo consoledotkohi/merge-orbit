@@ -753,14 +753,62 @@ public struct StationProgress: Codable, Equatable, Sendable {
         while orders.count < count {
             let slot = orders.count
             // 마지막 슬롯은 특수 주문과 2~6장의 최신 생산기 슬롯(4) 뒤에 있다.
-            if adaptive && (1...6).contains(chapter) && orderBatch.number > 3 && slot == count - 1,
-               issueProcessedOrder(slot: slot, board: board, chapter: chapter, now: now) {
-                continue
+            if adaptive && (1...6).contains(chapter) && orderBatch.number > 3 && slot == count - 1 {
+                if let drink = Self.kitchenDrink(forBatch: orderBatch.number, chapter: chapter),
+                   issueKitchenOrder(drink, slot: slot, board: board, chapter: chapter, now: now) {
+                    continue
+                }
+                if issueProcessedOrder(slot: slot, board: board, chapter: chapter, now: now) { continue }
             }
             issue(slot: slot, board: board, chapter: chapter, now: now,
                   isDaily: slot == 2 && dailyCompleted < dailyLimit,
                   adaptive: adaptive, opening: opening)
         }
+    }
+
+    /// 4~6장의 가공 슬롯 순환은 기존 8종 뒤에 ABC 주스, ABC 스무디를 덧붙인 10칸이다.
+    /// 1~3장과 7장 이후는 기존 순환만 쓴다. 기존 8종 구간(묶음 4~11)의 순서는 그대로다.
+    private static let kitchenDrinkCycle = ["dish-mixer-021", "dish-mixer-022"]
+
+    private static func kitchenDrink(forBatch number: Int, chapter: Int) -> String? {
+        guard (4...6).contains(chapter) else { return nil }
+        let position = (number - 4) % (ProcessedItem.allCases.count + kitchenDrinkCycle.count)
+        let index = position - ProcessedItem.allCases.count
+        return kitchenDrinkCycle.indices.contains(index) ? kitchenDrinkCycle[index] : nil
+    }
+
+    /// 실제로 만들 수 있을 때만 true: 수경 농장 설치, 믹서 해금, 번들 원화 기준 사과(과일 3)·당근(채소 7) 도달.
+    /// 스무디는 혜성 탱크 설치도 필요하다. 하나라도 모자라면 호출자가 기존 가공 주문으로 대체한다.
+    private func canIssueKitchenDrink(_ outputID: String, board: Board) -> Bool {
+        let chains = board.generatorChains
+        let keys = HydroFarmStages.bundledArtKeys
+        guard KitchenInputs.supportedOutputIDs.contains(outputID),
+              chains.contains(.hydrofarm),
+              projects.completed(ProcessingMachine.mixer.unlockBuildingID),
+              HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) >= 3,
+              HydroFarmStages.openCount(line: .vegetable, availableArtKeys: keys) >= 7 else { return false }
+        return outputID == "dish-mixer-021" || chains.contains(.cometTank)
+    }
+
+    /// ABC 음료 주문은 기존 가공 슬롯 한 칸만 쓴다. 한 묶음에는 가공성 주문이 이미 있으면 더하지 않는다.
+    private mutating func issueKitchenOrder(_ outputID: String, slot: Int, board: Board,
+                                            chapter: Int, now: Date) -> Bool {
+        guard !board.isStuck, canIssueKitchenDrink(outputID, board: board),
+              !orders.contains(where: { $0.processedItem != nil || $0.kitchenOutputID != nil }) else { return false }
+        let chains = board.generatorChains
+        let level = orderLevels(chapter: chapter).lowerBound
+        let committed = orders.flatMap(\.items)
+        let items = ItemChain.allCases.filter { chains.contains($0) && $0.unlockChapter <= chapter }
+            .map { Item(chain: $0, level: level) }
+        guard let item = items.first(where: { !committed.contains($0) }) ?? items.first else { return false }
+        nextID += 1
+        let order = SupplyOrder(id: nextID, item: item, isDaily: false, freeReplacementAt: now,
+                                kitchenOutputID: outputID)
+        guard order.kitchenOutputID == outputID else { nextID -= 1; return false }
+        displaySlots?.append(orders.count)
+        orders.append(order)
+        batch?.slots.append(slot)
+        return true
     }
 
     private mutating func issueProcessedOrder(slot: Int, board: Board, chapter: Int, now: Date) -> Bool {
@@ -771,7 +819,9 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let companions = chapter == 1 ? [.miner] : ItemChain.allCases
         let inventory = OrderCandidateInventory(board: board, committed: orders.flatMap(\.items))
         let budget = chapter == 1 ? 8 : 12
-        let start = (orderBatch.number - 4) % recipes.count
+        // 4~6장은 10칸 순환(기존 8종 + ABC 2종)의 앞 8칸을 쓴다. ABC 차례에 못 만들면 기존 방식으로 대체한다.
+        let cycle = (orderBatch.number - 4) % (recipes.count + Self.kitchenDrinkCycle.count)
+        let start = (4...6).contains(chapter) && cycle < recipes.count ? cycle : (orderBatch.number - 4) % recipes.count
         for offset in recipes.indices {
             let output = recipes[(start + offset) % recipes.count]
             guard output.requiredBuildingIDs.allSatisfy({ projects.completed($0) }),
