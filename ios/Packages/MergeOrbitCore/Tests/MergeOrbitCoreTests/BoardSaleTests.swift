@@ -58,6 +58,50 @@ struct BoardSaleTests {
         }
     }
 
+    @Test(arguments: [("icecream-2", 2), ("dumpling-3", 3)])
+    func saleAndDeliveryCannotBothConsumeTheLastOrderedStock(id: String, saleCredits: Int) throws {
+        let stock = try #require(Cell(ingredientID: id))
+        var board = Board()
+        board[target] = stock
+        var issued = MergeGame(board: board, energy: Energy(now: now), chapter: 3)
+        issued.refreshDay(now: now)
+        let order = try #require(issued.station.orders.first { $0.requiredCells == [stock] })
+        try #require(order.isReady(on: issued.board))
+        let orderCredits = issued.station.reward(for: order, at: now).credits
+        let initialCredits = issued.station.credits
+        board[target] = .empty
+        var rng = FixedRandom(value: .max)
+
+        var sold = issued
+        try #require(sold.sell(at: target, expected: stock))
+        sold = try reload(sold)
+        #expect(sold.board == board)
+        #expect(sold.station.credits == initialCredits + saleCredits)
+        let restoredOrder = try #require(sold.station.orders.first { $0.id == order.id })
+        #expect(restoredOrder == order)
+        #expect(!restoredOrder.isReady(on: sold.board))
+        let soldStation = sold.station
+        #expect(sold.deliver(orderID: order.id, now: now, using: &rng) == nil)
+        #expect(sold.station == soldStation)
+        #expect(!sold.sell(at: target, expected: stock))
+        try #require(sold.replaceOrder(id: order.id, now: restoredOrder.freeReplacementAt, maxCost: 0))
+        #expect(sold.station.orders.count == issued.station.orders.count)
+        #expect(!sold.station.orders.contains { $0.id == order.id || $0.requiredCells.contains(stock) })
+        #expect(sold.station.credits == initialCredits + saleCredits)
+        #expect(sold.board == board)
+
+        var delivered = issued
+        let receipt = try #require(delivered.deliver(orderID: order.id, now: now, using: &rng))
+        #expect(receipt.positions == [target])
+        #expect(receipt.credits == orderCredits)
+        #expect(delivered.station.credits == initialCredits + orderCredits)
+        let deliveredStation = delivered.station
+        #expect(!delivered.sell(at: target, expected: stock))
+        #expect(delivered.deliver(orderID: order.id, now: now, using: &rng) == nil)
+        #expect(delivered.station == deliveredStation)
+        #expect(delivered.board == board)
+    }
+
     @Test func salePriceFollowsProductionLevelAcrossLegacyMergeBoundary() throws {
         let levelEight = Cell.item(Item(chain: .cometTank, level: 8))
         let levelNine = Cell.kitchen(try #require(KitchenBoardItem(id: "drink-9")))
