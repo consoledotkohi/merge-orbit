@@ -6,6 +6,8 @@ public enum Cell: Hashable, Codable, Sendable {
     case item(Item)
     case processed(ProcessedItem)
     case generator(Generator)
+    /** 상단 캠프 완공 보상인 별빛 목장 생산기 */
+    case ranch
     case special(SpecialGenerator)
     case energyBox(EnergyBox)
     case energyPiece(EnergyPiece)
@@ -17,7 +19,7 @@ public enum Cell: Hashable, Codable, Sendable {
     /** 드래그로 옮길 수 있는 칸인지 */
     public var isMovable: Bool {
         switch self {
-        case .item, .processed, .generator, .special, .energyBox, .energyPiece, .converted, .kitchen: true
+        case .item, .processed, .generator, .ranch, .special, .energyBox, .energyPiece, .converted, .kitchen: true
         case .empty, .scrap: false
         }
     }

@@ -114,6 +114,7 @@ public struct MergeGame: Codable, Sendable {
             board[from] = .empty
             board[to] = merged
             if case .item(let item) = merged { discovered.insert(item) }
+            defer { placePendingRanch() }
             if case .energyPiece = merged { return .merged(into: merged, at: to, clearedScrap: []) }
             let cleared = Board.neighbors(of: to).filter { board[$0] == .scrap }
             for position in cleared { board[position] = .empty }
@@ -125,7 +126,7 @@ public struct MergeGame: Codable, Sendable {
             board[to] = source
             board[from] = .empty
             return .moved
-        case .item, .processed, .generator, .special, .energyBox, .energyPiece, .converted, .kitchen:
+        case .item, .processed, .generator, .ranch, .special, .energyBox, .energyPiece, .converted, .kitchen:
             board[to] = source
             board[from] = target
             return .swapped
@@ -254,9 +255,9 @@ public struct MergeGame: Codable, Sendable {
         now: Date,
         using rng: inout R
     ) -> ProduceResult {
-        switch produce(at: position, now: now, usesHydroFarmLines: false, using: &rng) {
+        switch produce(at: position, now: now, usesNewProductionLines: false, using: &rng) {
         case .produced(.item(let item), let target): .produced(item, at: target)
-        // 수경 농장 계열 선택을 끈 경로는 항상 `.item`만 만든다.
+        // 기존 API는 Item 생산만 지원한다.
         case .produced: .notAGenerator
         case .notEnoughEnergy: .notEnoughEnergy
         case .boardFull: .boardFull
@@ -265,16 +266,15 @@ public struct MergeGame: Codable, Sendable {
     }
 
     /**
-     셀 반환 생산 API(앱 후속 연동용). 수경 농장은 첫 주문 묶음 이후부터 `HydroFarmProduction`으로
-     채소·과일 계열을 고르고, 그 밖의 생성기와 첫 묶음은 `tapGenerator`와 같은 결과·난수를 쓴다.
-     실패하면 보드·에너지·난수를 건드리지 않는다.
+     수경 농장은 첫 주문 묶음 이후부터 채소·과일을, 별빛 목장은 매번 조류·육류를 고른다.
+     보드가 가득 찼거나 에너지가 부족하면 생산 비용이나 난수를 소비하지 않는다.
      */
     public mutating func tapGeneratorCell<R: RandomNumberGenerator>(
         at position: BoardPosition,
         now: Date,
         using rng: inout R
     ) -> CellProduceResult {
-        produce(at: position, now: now, usesHydroFarmLines: true, using: &rng)
+        produce(at: position, now: now, usesNewProductionLines: true, using: &rng)
     }
 
     public mutating func tapGeneratorCell(at position: BoardPosition, now: Date) -> CellProduceResult {
@@ -287,31 +287,59 @@ public struct MergeGame: Codable, Sendable {
         chapter == 1 && station.orderBatch.number == 1
     }
 
-    /// 공통 생산 경로. 난수 순서: (튜토리얼이 아니면) 추가 단계 판정 → (수경 농장 첫 묶음 이후) 계열 선택.
+    /// 추가 단계 판정 뒤, 여러 계열을 생산하는 경우에만 계열을 고른다.
     private mutating func produce<R: RandomNumberGenerator>(
         at position: BoardPosition,
         now: Date,
-        usesHydroFarmLines: Bool,
+        usesNewProductionLines: Bool,
         using rng: inout R
     ) -> CellProduceResult {
-        guard case .generator(let generator) = board[position] else { return .notAGenerator }
+        guard BoardLayout.contains(position) else { return .notAGenerator }
+        let generator: Generator?
+        switch board[position] {
+        case .generator(let source):
+            generator = source
+        case .ranch where usesNewProductionLines:
+            generator = nil
+        default:
+            return .notAGenerator
+        }
         guard let fallback = board.nearestEmpty(to: position) else { return .boardFull }
-        guard energy.spend(multiplier.energyCost, now: now) else { return .notEnoughEnergy }
+        var updatedEnergy = energy
+        guard updatedEnergy.spend(multiplier.energyCost, now: now) else {
+            // 기존 생성기는 에너지 부족 판정 때 자연 회복을 반영한다.
+            if generator != nil { energy = updatedEnergy }
+            return .notEnoughEnergy
+        }
 
         var level = multiplier.baseLevel
-        let chance = multiplier == .x1 ? Double(generator.level + 1) / 20 : multiplier.bonusChance
-        if let remaining = tutorialDropsRemaining, remaining > 0 {
-            tutorialDropsRemaining = remaining - 1
-        } else if Double.random(in: 0..<1, using: &rng) < chance {
+        let generatorLevel = generator?.level ?? 1
+        let chance = multiplier == .x1 ? Double(generatorLevel + 1) / 20 : multiplier.bonusChance
+        let tutorialRemaining = tutorialDropsRemaining ?? 0
+        if tutorialRemaining <= 0, Double.random(in: 0..<1, using: &rng) < chance {
             level += 1
         }
-        let item = Item(chain: generator.chain, level: min(level, generator.chain.maximumLevel))
-        var cell = Cell.item(item)
-        if usesHydroFarmLines, generator.chain == .hydrofarm, !isFirstOrderBatch,
-           let result = HydroFarmProduction.produce(
-               stage: min(level, ProductionLine.maximumLevel), isFirstBatch: false, using: &rng) {
-            cell = result.cell
+
+        let cell: Cell
+        if let generator {
+            let item = Item(chain: generator.chain, level: min(level, generator.chain.maximumLevel))
+            if usesNewProductionLines, generator.chain == .hydrofarm, !isFirstOrderBatch,
+               let result = HydroFarmProduction.produce(
+                   stage: min(level, ProductionLine.maximumLevel), isFirstBatch: false, using: &rng) {
+                cell = result.cell
+            } else {
+                cell = .item(item)
+            }
+        } else {
+            let line: ProductionLine = (rng.next() & 1) == 0 ? .poultry : .meat
+            let stage = min(level, ProductionLine.maximumLevel)
+            guard let output = Cell(ingredientID: "\(line.rawValue)-\(stage)") else {
+                return .notAGenerator
+            }
+            cell = output
         }
+        energy = updatedEnergy
+        if tutorialRemaining > 0 { tutorialDropsRemaining = tutorialRemaining - 1 }
         let target = board.nearestEmpty(adjacentTo: cell, toward: position) ?? fallback
         board[target] = cell
         // 도감은 기존 Item만 기록한다. 신규 생산품은 도감에 넣지 않는다.
@@ -474,6 +502,7 @@ public struct MergeGame: Codable, Sendable {
         guard updated.grantExactly(piece.amount, now: now) else { return .capacityExceeded }
         energy = updated
         board[position] = .empty
+        placePendingRanch()
         return .collected(piece.amount)
     }
 
@@ -569,6 +598,7 @@ public struct MergeGame: Codable, Sendable {
         guard storage.count < storageCapacity else { return .storageFull }
         storage.append(item)
         board[position] = .empty
+        placePendingRanch()
         return .success
     }
 
@@ -638,6 +668,7 @@ public struct MergeGame: Codable, Sendable {
         guard slot.start(output, first, second, board: &board, at: now) else { return false }
         self[processing: output.machine] = slot
         station.markProcessingStarted(for: output)
+        placePendingRanch()
         return true
     }
 
@@ -679,6 +710,7 @@ public struct MergeGame: Codable, Sendable {
         guard slot.startKitchen(outputID, at: positions, board: &board, at: now) else { return false }
         self[processing: machine] = slot
         station.markProcessingStarted(forKitchen: outputID)
+        placePendingRanch()
         return true
     }
 
@@ -719,7 +751,7 @@ public struct MergeGame: Codable, Sendable {
         let freePositions = BoardLayout.allPositions.filter {
             switch board[$0] {
             case .empty, .item, .processed, .energyBox, .energyPiece, .converted, .kitchen: true
-            case .scrap, .generator, .special: false
+            case .scrap, .generator, .ranch, .special: false
             }
         }
         let items = freePositions
@@ -824,9 +856,25 @@ extension MergeGame {
             grantCrate(level: level)
         }
         if station.projects.completed(Building.lensWorkshop) { grantStarlightLens() }
+        placePendingRanch()
     }
 
     public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
+
+    /// 별빛 목장은 보드 안에서만 이동하므로 저장된 칸으로 지급 여부를 확인한다.
+    public var ranchPosition: BoardPosition? {
+        BoardLayout.allPositions.first { board[$0] == .ranch }
+    }
+
+    public var isRanchPending: Bool {
+        station.projects.completed(Building.caravanCamp) && ranchPosition == nil
+    }
+
+    private mutating func placePendingRanch() {
+        guard isRanchPending, let spot = board.nearestEmpty(to: BoardPosition(column: 3, row: 7)) else { return }
+        board[spot] = .ranch
+    }
+
     public var finaleDelivered: Bool { station.finaleDelivered }
     public var isLighthouseLit: Bool { station.projects.completed(Building.lighthouseTop) }
     public var hasLighthouseEmber: Bool {
@@ -882,6 +930,7 @@ extension MergeGame {
             grant(SpecialGenerator(kind: .capsule, level: 3))
             if chapter < 7 { chapter += 1 }
         }
+        placePendingRanch()
         placePendingSpecials()
         refreshDay(now: now)
         return true
@@ -902,6 +951,7 @@ extension MergeGame {
         refreshDay(now: now)
         let oldLevel = station.level
         guard let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now) else { return nil }
+        placePendingRanch()
         // 시즌 패스 포인트 = 주문 아이템 가치 합 (2^(단계-1))
         startSeasonIfNeeded(now: now)
         seasonPassState?.earn(delivery.order.value, at: now)
@@ -1024,6 +1074,7 @@ extension MergeGame {
                 station.credit(reward)
             }
             board[position] = source.isEmpty ? .empty : .special(source)
+            if source.isEmpty { placePendingRanch() }
             return .reward(reward)
         case .starlightLens:
             return .notSpecial
@@ -1059,6 +1110,7 @@ extension MergeGame {
         board[quote.first] = .empty
         board[quote.second] = .empty
         starlightSlots[slot] = StarlightFusion(output: quote.output, readyAt: now.addingTimeInterval(quote.duration))
+        placePendingRanch()
         return true
     }
 
