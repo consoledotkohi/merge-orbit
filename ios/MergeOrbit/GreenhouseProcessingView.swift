@@ -1,26 +1,15 @@
 import SwiftUI
 import MergeOrbitCore
 
-extension ProcessedItem {
-    var displayName: String {
-        switch self {
-        case .tomatoBerryJuice: "토마토 베리 주스"
-        }
-    }
-}
-
 struct ProcessedItemArt: View {
     let item: ProcessedItem
 
     var body: some View {
-        switch item {
-        case .tomatoBerryJuice:
-            Image(decorative: "tomato-berry-juice")
-                .resizable()
-                .scaledToFit()
-                .accessibilityHidden(true)
-                .allowsHitTesting(false)
-        }
+        Image(decorative: item.rawValue)
+            .resizable()
+            .scaledToFit()
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
     }
 }
 
