@@ -136,6 +136,8 @@ struct ProfileSheet: View {
 private struct ProfilePortraitPicker: View {
     let store: GameStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isPresented) private var isPresented
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let station = store.game.station
@@ -188,14 +190,19 @@ private struct ProfilePortraitPicker: View {
                 .font(.jua(13))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            if let progress {
-                Label("\(progress.current)/\(progress.needed)", systemImage: "heart.fill")
-                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-            } else if locked {
-                Text("의상 획득 필요")
-                    .font(.system(size: 10, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if let progress {
+                    Label("\(progress.current)/\(progress.needed)", systemImage: "heart.fill")
+                        .monospacedDigit()
+                } else if locked {
+                    Text("의상 획득 필요")
+                } else {
+                    Color.clear.frame(height: 0)
+                }
             }
+            .font(.system(size: 12, weight: .semibold))
+            .lineLimit(1)
+            .frame(minHeight: 16)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 2)
@@ -211,14 +218,14 @@ private struct ProfilePortraitPicker: View {
                 .accessibilityValue(progress.map { "잠김, 호감도 첫 하트 필요, 주문 완료 \($0.current)/\($0.needed)" }
                                     ?? "잠김, 유리 의상 획득 필요")
         } else {
-            Button {
+            BoundedButton(actionID: portrait.id, style: ClayPressStyle(depth: 0), isCurrent: {
+                isPresented && scenePhase == .active && store.game.station.canSelectProfilePortrait(portrait)
+            }) {
                 store.selectProfilePortrait(portrait)
             } label: {
                 card
             }
-            .buttonStyle(ClayPressStyle(depth: 0))
             .accessibilityLabel(portrait.name)
-            .accessibilityValue(selected ? "선택됨" : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
