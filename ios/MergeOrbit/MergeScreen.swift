@@ -23,6 +23,7 @@ struct MergeScreen: View {
     @State private var orderToReveal: Int?
     @State private var storageFrame: CGRect = .zero
     @State private var dragLocation: CGPoint?
+    @State private var isRecipeOpen = false
 
     init() {
         let store = GameStore()
@@ -168,7 +169,8 @@ struct MergeScreen: View {
             }
             BottomBar(page: $page, store: store, layout: layout,
                       isStorageHighlighted: dragLocation.map(isOverStorage) ?? false,
-                      cooldownFocus: $cooldownFocus, openCooldownConfirmation: openCooldownConfirmation)
+                      cooldownFocus: $cooldownFocus, openCooldownConfirmation: openCooldownConfirmation,
+                      onRecipeVisibility: { isRecipeOpen = $0 })
                 .frame(width: layout.width, height: layout.footerHeight)
                 .padding(.top, StationLayout.boardFooterGap)
         }
@@ -228,6 +230,9 @@ struct MergeScreen: View {
         }
         .onChange(of: store.toast) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
+        }
+        .onChange(of: canPresentRanchPlacement, initial: true) { _, ready in
+            if ready { store.presentRanchPlacementNotice() }
         }
         .onPreferenceChange(StorageFrameKey.self) { storageFrame = $0 }
         #if DEBUG
@@ -348,7 +353,12 @@ struct MergeScreen: View {
         scenePhase != .active || page != nil || store.isEnergyPanelOpen || store.isStorageOpen
             || store.starlightLensPosition != nil || store.cooldownPosition != nil || store.cutscene != nil
             || store.levelUp != nil || store.affinityNotice != nil
-            || receipt != nil || batchBonus != nil || cooldownConfirmation != nil
+            || receipt != nil || batchBonus != nil || cooldownConfirmation != nil || isRecipeOpen
+    }
+
+    private var canPresentRanchPlacement: Bool {
+        store.hasRanchPlacementNotice && store.toast == nil && !boardInputPaused
+            && !showsCredits && dragLocation == nil
     }
 
     private var currentCooldownQuote: CooldownSkipQuote? {
@@ -590,6 +600,7 @@ private struct BottomBar: View {
     let isStorageHighlighted: Bool
     let cooldownFocus: AccessibilityFocusState<CooldownFocus?>.Binding
     let openCooldownConfirmation: (CooldownSkipQuote) -> Void
+    let onRecipeVisibility: (Bool) -> Void
     @State private var recipe: RecipeDestination?
 
     private enum RecipeDestination: Hashable, Identifiable {
@@ -622,9 +633,12 @@ private struct BottomBar: View {
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .onChange(of: recipe != nil) { _, open in
-            if open { store.resetDoubleTouch() }
+            if open {
+                store.resetDoubleTouch()
+                onRecipeVisibility(true)
+            }
         }
-        .fullScreenCover(item: $recipe) { destination in
+        .fullScreenCover(item: $recipe, onDismiss: { onRecipeVisibility(false) }) { destination in
             Group {
                 switch destination {
                 case .machines:
@@ -690,6 +704,13 @@ private struct InfoBar: View {
 
     private var offer: CooldownSkipQuote? { store.cooldownSkipQuote(for: .info, at: store.now) }
 
+    private func isStandardGenerator(_ cell: Cell?) -> Bool {
+        switch cell {
+        case .generator, .ranch: true
+        default: false
+        }
+    }
+
     var body: some View {
         let current = offer
         let selection = store.selected.map { store.game.board[$0] }
@@ -732,6 +753,8 @@ private struct InfoBar: View {
             (item.displayName, kitchenDetail(item))
         case .generator(let generator):
             ("\(generator.name) \(generator.level)단계", generatorDetail)
+        case .ranch:
+            ("별빛 목장 1단계", generatorDetail)
         case .special(let source):
             (source.name, specialDetail(source))
         case .energyBox(let box):
@@ -741,14 +764,25 @@ private struct InfoBar: View {
         default:
             (boardStatus(opensEnergy: opensEnergy), "")
         }
+        let pending = store.game.isRanchPending
+        let title = pending && isStandardGenerator(selection) && offer == nil
+            ? summary.0 : visibleTitle(selection, title: summary.0, opensEnergy: opensEnergy)
+        let details = [summary.0, summary.1, pending ? "별빛 목장 지급에 보드 빈칸이 필요해요" : ""]
+            .filter { !$0.isEmpty }.joined(separator: ". ")
         let titleFont: Font = switch selection {
-        case .item, .processed, .generator, .special, .energyBox, .energyPiece: .jua(.subheadline)
+        case .item, .processed, .generator, .ranch, .special, .energyBox, .energyPiece: .jua(.subheadline)
         default: .system(.subheadline, design: .rounded, weight: .heavy)
         }
         return HStack(spacing: 0) {
-            Text(visibleTitle(selection, title: summary.0, opensEnergy: opensEnergy))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .lineLimit(pending ? 1 : 2)
+                if pending {
+                    Text("목장 지급에 빈칸 필요")
+                        .lineLimit(1)
+                }
+            }
                 .font(titleFont)
-                .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .padding(.leading, 10)
                 .padding(.trailing, 4)
@@ -761,7 +795,7 @@ private struct InfoBar: View {
                 .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(summary.1.isEmpty ? summary.0 : "\(summary.0). \(summary.1)")
+        .accessibilityLabel(details)
         .accessibilityHint(offer != nil ? "대기 건너뛰기" : opensEnergy ? "에너지 충전 열기" : "정보 열기")
         .foregroundStyle(ToyPlanetSurface.ink)
         .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
@@ -808,7 +842,7 @@ private struct InfoBar: View {
         switch selection {
         case .item, .processed, .converted, .kitchen, .special, .energyBox, .energyPiece:
             return false
-        case .generator:
+        case .generator, .ranch:
             return true
         default:
             guard !game.station.orders.contains(where: { $0.isReady(on: game.board) }) else { return false }
@@ -830,7 +864,7 @@ private struct InfoBar: View {
     }
 
     private func visibleTitle(_ cell: Cell?, title: String, opensEnergy: Bool) -> String {
-        if case .generator = cell, opensEnergy || store.game.board.emptyCount == 0 {
+        if isStandardGenerator(cell), opensEnergy || store.game.board.emptyCount == 0 {
             return boardStatus(opensEnergy: opensEnergy)
         }
         if let offer, let until = offer.source.cooldownUntil {

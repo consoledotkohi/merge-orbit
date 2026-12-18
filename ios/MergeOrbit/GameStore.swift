@@ -86,6 +86,8 @@ final class GameStore {
         }
     }
     private(set) var toast: String?
+    private var hasAnnouncedRanchPlacement = false
+    var hasRanchPlacementNotice: Bool { !hasAnnouncedRanchPlacement && game.ranchPosition != nil }
     private(set) var discoveryBanner: Item?
     var isStorageOpen = false
     var isEnergyPanelOpen = false
@@ -154,6 +156,7 @@ final class GameStore {
         case .loaded(let saved):
             isSaveBlocked = false
             game = saved.game
+            hasAnnouncedRanchPlacement = saved.hasAnnouncedRanchPlacement
             pendingStoryScene = saved.pendingStoryScene
             cutscene = pendingStoryScene?.cutscene
             if pendingStoryScene != .intro { playLocation = saved.playLocation }
@@ -245,7 +248,7 @@ final class GameStore {
         case .special:
             selected = position
             openSpecial(at: position)
-        case .generator:
+        case .generator, .ranch:
             selected = position
             produce(at: position)
         case .item, .processed, .converted, .kitchen:
@@ -698,7 +701,7 @@ final class GameStore {
             if selected == piece.position { selected = nil }
         }
         if game.storage.count != storageCount { storageBumpToken += 1 }
-        for position in BoardLayout.allPositions where game.board[position].isMovable {
+        for position in BoardLayout.allPositions where game.board[position].isMovable && game.board[position] != .ranch {
             if let id = pieceID(at: position) {
                 if pieces[id]?.cell != game.board[position] { pieces[id]?.cell = game.board[position] }
             } else {
@@ -1002,12 +1005,14 @@ final class GameStore {
             showToast("보드가 꽉 찼어요")
             return
         }
-        if game.board[position] == .empty {
+        if case .special = game.board[position] {
+            if let id {
+                pieces[id]?.cell = game.board[position]
+                bump(&squishTokens, id)
+            }
+        } else {
             removePiece(id)
             selected = nil
-        } else if let id {
-            pieces[id]?.cell = game.board[position]
-            bump(&squishTokens, id)
         }
         Haptics.produce()
         save()
@@ -1076,7 +1081,7 @@ final class GameStore {
         // 생성기 레벨업은 고단계 아이템만큼 화려하게
         case .generator(let generator): (generator.chain, min(generator.chain.maximumLevel, generator.level + 4))
         case .special(let source): (.relic, source.level + 3)
-        case .empty, .scrap, .processed, .converted, .kitchen, .energyBox, .energyPiece: (.miner, 1)
+        case .empty, .scrap, .processed, .converted, .kitchen, .energyBox, .energyPiece, .ranch: (.miner, 1)
         }
     }
 
@@ -1166,12 +1171,30 @@ final class GameStore {
 
     private func save() {
         doubleTouchInput.reset()
+        // 기존 말의 이동·소비를 반영한 뒤, 코어가 배치한 목장을 말 목록에 추가한다.
+        if let position = game.ranchPosition {
+            let id = pieceID(at: position)
+            if id.flatMap({ pieces[$0]?.cell }) != .ranch {
+                if let id {
+                    removePiece(id)
+                    if selected == position { selected = nil }
+                }
+                addPiece(at: position, entrance: .none)
+            }
+        }
         if !game.pendingSpecials.isEmpty {
             for position in game.placePendingSpecials(allowStarlightLens: true) {
                 addPiece(at: position, entrance: .pop)
             }
         }
         writeSave()
+    }
+
+    func presentRanchPlacementNotice() {
+        guard hasRanchPlacementNotice, toast == nil else { return }
+        hasAnnouncedRanchPlacement = true
+        writeSave()
+        showToast("별빛 목장을 보드에 놓았어요", duration: .seconds(3))
     }
 
     func setPlayLocation(_ location: PlayLocation) {
@@ -1184,7 +1207,8 @@ final class GameStore {
         guard !isSaveBlocked else { return }
         do {
             try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene, playLocation: playLocation)
+            let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene, playLocation: playLocation,
+                                    hasAnnouncedRanchPlacement: hasAnnouncedRanchPlacement)
             try JSONEncoder().encode(stored).write(to: saveURL, options: .atomic)
         } catch {
             print("저장 실패: \(error)")
@@ -1243,21 +1267,26 @@ private struct StoredGame: Codable {
     let pendingStoryScene: PendingStoryScene?
 
     let playLocation: GameStore.PlayLocation
+    let hasAnnouncedRanchPlacement: Bool
 
     private enum CodingKeys: String, CodingKey {
         case pendingChapterOneScene, pendingChapterCutscene, playLocation
+        case hasAnnouncedRanchPlacement
     }
 
-    init(game: MergeGame, pendingStoryScene: PendingStoryScene?, playLocation: GameStore.PlayLocation) {
+    init(game: MergeGame, pendingStoryScene: PendingStoryScene?, playLocation: GameStore.PlayLocation,
+         hasAnnouncedRanchPlacement: Bool) {
         self.game = game
         self.pendingStoryScene = pendingStoryScene
         self.playLocation = playLocation
+        self.hasAnnouncedRanchPlacement = hasAnnouncedRanchPlacement
     }
 
     init(from decoder: Decoder) throws {
         game = try MergeGame(from: decoder)
         let values = try decoder.container(keyedBy: CodingKeys.self)
         playLocation = (try? values.decode(GameStore.PlayLocation.self, forKey: .playLocation)) ?? .board
+        hasAnnouncedRanchPlacement = (try? values.decode(Bool.self, forKey: .hasAnnouncedRanchPlacement)) ?? false
         // 1장 저장 키와 값은 그대로 읽는다.
         switch try values.decodeIfPresent(String.self, forKey: .pendingChapterOneScene) {
         case "intro": pendingStoryScene = .intro
@@ -1275,6 +1304,9 @@ private struct StoredGame: Codable {
         try game.encode(to: encoder)
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(playLocation, forKey: .playLocation)
+        if hasAnnouncedRanchPlacement {
+            try values.encode(true, forKey: .hasAnnouncedRanchPlacement)
+        }
         switch pendingStoryScene {
         case .intro:
             try values.encode("intro", forKey: .pendingChapterOneScene)
