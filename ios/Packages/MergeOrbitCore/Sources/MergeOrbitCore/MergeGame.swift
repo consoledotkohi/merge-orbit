@@ -62,6 +62,7 @@ public struct MergeGame: Codable, Sendable {
     public static let starlightSlotCount = 3
     public private(set) var starlightSlots: [StarlightFusion?] = Array(repeating: nil, count: starlightSlotCount)
     private var processing = Processing()
+    private var processingMachines: [String: Processing] = [:]
     private var catalogRewardClaims = CatalogRewardClaims()
     /** 이전 저장에는 없다. 처음 불러온 시각을 시즌 1 시작으로 둔다 */
     private var seasonPassState: SeasonPass?
@@ -426,6 +427,9 @@ public struct MergeGame: Codable, Sendable {
         energy.regenerate(now: now)
         starlightSlots = starlightSlots.map { $0?.normalized(at: now) }
         processing.update(at: now)
+        for machine in Array(processingMachines.keys) {
+            processingMachines[machine]?.update(at: now)
+        }
         refreshDay(now: now)
         startSeasonIfNeeded(now: now)
     }
@@ -519,36 +523,85 @@ public struct MergeGame: Codable, Sendable {
         return .success
     }
 
-    // MARK: 온실 가공
+    // MARK: 가공
 
     public var processingDuration: TimeInterval { processing.nextDuration }
 
-    public var isProcessingUnlocked: Bool { station.projects.completed(12) }
+    public var isProcessingUnlocked: Bool { isProcessingUnlocked(.tomatoBerryJuice) }
+
+    public func isProcessingUnlocked(_ item: ProcessedItem) -> Bool {
+        item.requiredBuildingIDs.allSatisfy { station.projects.completed($0) }
+    }
+
+    private subscript(processing machine: ProcessingMachine) -> Processing {
+        get { machine == .mixer ? processing : processingMachines[machine.rawValue] ?? Processing() }
+        set {
+            if machine == .mixer {
+                processing = newValue
+            } else {
+                processingMachines[machine.rawValue] = newValue.item == nil ? nil : newValue
+            }
+        }
+    }
+
+    public func processingItem(for machine: ProcessingMachine) -> ProcessedItem? {
+        self[processing: machine].item
+    }
+
+    public func processingDuration(for machine: ProcessingMachine) -> TimeInterval {
+        self[processing: machine].nextDuration(for: machine)
+    }
 
     /// 남은 시간을 갱신한다. 완성품은 보드로 수령할 때까지 슬롯에 남는다.
     public mutating func processingPhase(now: Date) -> Processing.Phase {
-        processing.update(at: now)
-        return processing.phase
+        processingPhase(for: .mixer, now: now)
+    }
+
+    public mutating func processingPhase(for machine: ProcessingMachine, now: Date) -> Processing.Phase {
+        var slot = self[processing: machine]
+        slot.update(at: now)
+        self[processing: machine] = slot
+        return slot.phase
     }
 
     @discardableResult
     public mutating func startProcessing(
         _ first: BoardPosition, _ second: BoardPosition, now: Date
     ) -> Bool {
-        guard isProcessingUnlocked, processing.start(first, second, board: &board, at: now) else { return false }
-        station.markProcessingStarted()
+        guard let output = ProcessedItem.recipe(at: first, and: second, on: board),
+              isProcessingUnlocked(output) else { return false }
+        var slot = self[processing: output.machine]
+        guard slot.start(output, first, second, board: &board, at: now) else { return false }
+        self[processing: output.machine] = slot
+        station.markProcessingStarted(for: output)
         return true
     }
 
     @discardableResult
     public mutating func cancelProcessing(now: Date) -> Bool {
+        cancelProcessing(for: .mixer, now: now)
+    }
+
+    @discardableResult
+    public mutating func cancelProcessing(for machine: ProcessingMachine, now: Date) -> Bool {
         let freeStorageSlots = max(0, storageCapacity) - storage.count
-        return processing.cancel(board: &board, storage: &storage, freeStorageSlots: freeStorageSlots, at: now)
+        var slot = self[processing: machine]
+        let cancelled = slot.cancel(board: &board, storage: &storage, freeStorageSlots: freeStorageSlots, at: now)
+        self[processing: machine] = slot
+        return cancelled
     }
 
     @discardableResult
     public mutating func claimProcessing(now: Date) -> ProcessingClaimResult {
-        processing.claim(board: &board, at: now)
+        claimProcessing(for: .mixer, now: now)
+    }
+
+    @discardableResult
+    public mutating func claimProcessing(for machine: ProcessingMachine, now: Date) -> ProcessingClaimResult {
+        var slot = self[processing: machine]
+        let result = slot.claim(board: &board, at: now)
+        self[processing: machine] = slot
+        return result
     }
 
     // MARK: 정리
@@ -639,10 +692,22 @@ extension MergeGame {
             ?? StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
         if values.contains(.processing) {
             processing = try values.decode(Processing.self, forKey: .processing)
-            guard isProcessingUnlocked || processing == Processing() else {
+            guard processing.belongs(to: .mixer),
+                  isProcessingUnlocked || processing == Processing() else {
                 throw DecodingError.dataCorruptedError(
-                    forKey: .processing, in: values, debugDescription: "Processing requires a completed greenhouse"
+                    forKey: .processing, in: values, debugDescription: "Invalid mixer state"
                 )
+            }
+        }
+        if values.contains(.processingMachines) {
+            processingMachines = try values.decode([String: Processing].self, forKey: .processingMachines)
+            for (id, slot) in processingMachines {
+                guard let machine = ProcessingMachine(rawValue: id), machine != .mixer,
+                      slot.belongs(to: machine), let item = slot.item, isProcessingUnlocked(item) else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .processingMachines, in: values, debugDescription: "Invalid processing slot: \(id)"
+                    )
+                }
             }
         }
         station.prepareOrderBatch(board: board, chapter: chapter, now: energy.lastRegenAt)
@@ -746,14 +811,19 @@ extension MergeGame {
     }
 
     public func orderReplacementCost(id: Int, now: Date) -> Int? {
-        station.replacementCost(id: id, board: board, now: now, processingInUse: processing.phase != .idle)
+        station.replacementCost(id: id, board: board, now: now, processingInUse: isProcessingOrder(id: id))
     }
 
     /// 유료 교체는 사용자가 확인한 상한을 전달한 경우에만 허용한다.
     public mutating func replaceOrder(id: Int, now: Date, maxCost: Int = 0) -> Bool {
         refreshDay(now: now)
         return station.replace(id: id, board: board, storageFull: storage.count >= storageCapacity,
-                               chapter: chapter, now: now, maxCost: maxCost, processingInUse: processing.phase != .idle)
+                               chapter: chapter, now: now, maxCost: maxCost, processingInUse: isProcessingOrder(id: id))
+    }
+
+    private func isProcessingOrder(id: Int) -> Bool {
+        guard let output = station.orders.first(where: { $0.id == id })?.processedItem else { return false }
+        return processingItem(for: output.machine) == output
     }
 }
 

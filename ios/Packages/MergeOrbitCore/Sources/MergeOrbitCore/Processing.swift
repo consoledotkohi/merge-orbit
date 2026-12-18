@@ -110,8 +110,31 @@ public struct Processing: Codable, Equatable, Sendable {
     }
 
     private struct Job: Codable, Equatable, Sendable {
+        var output: ProcessedItem? // Legacy jobs without an output are tomato berry juice.
         var remaining: TimeInterval
         var observedAt: Date
+
+        var item: ProcessedItem { output ?? .tomatoBerryJuice }
+
+        private enum CodingKeys: String, CodingKey {
+            case output, remaining, observedAt
+        }
+
+        init(output: ProcessedItem, remaining: TimeInterval, observedAt: Date) {
+            self.output = output == .tomatoBerryJuice ? nil : output
+            self.remaining = remaining
+            self.observedAt = observedAt
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            if values.contains(.output) {
+                let item = try values.decode(ProcessedItem.self, forKey: .output)
+                output = item == .tomatoBerryJuice ? nil : item
+            }
+            remaining = try values.decode(TimeInterval.self, forKey: .remaining)
+            observedAt = try values.decode(Date.self, forKey: .observedAt)
+        }
     }
 
     private var job: Job?
@@ -121,9 +144,21 @@ public struct Processing: Codable, Equatable, Sendable {
 
     public var nextDuration: TimeInterval { hasCompletedFirstBatch ? 45 : 15 }
 
+    static let standardDuration: TimeInterval = 45
+
+    func nextDuration(for machine: ProcessingMachine) -> TimeInterval {
+        machine == .mixer ? nextDuration : Self.standardDuration
+    }
+
+    var item: ProcessedItem? { job?.item }
+
+    func belongs(to machine: ProcessingMachine) -> Bool {
+        (item?.machine ?? machine) == machine && (machine == .mixer || !hasCompletedFirstBatch)
+    }
+
     public var phase: Phase {
         guard let job else { return .idle }
-        return job.remaining > 0 ? .running(remaining: job.remaining) : .ready(.tomatoBerryJuice)
+        return job.remaining > 0 ? .running(remaining: job.remaining) : .ready(job.item)
     }
 
     /// Call after checking the greenhouse unlock. Revalidates both cells at confirmation.
@@ -131,15 +166,18 @@ public struct Processing: Codable, Equatable, Sendable {
     public mutating func start(
         _ first: BoardPosition, _ second: BoardPosition, board: inout Board, at now: Date
     ) -> Bool {
-        guard job == nil, now.timeIntervalSinceReferenceDate.isFinite,
-              first != second, BoardLayout.contains(first), BoardLayout.contains(second),
-              case .item(let firstItem) = board[first], case .item(let secondItem) = board[second],
-              Set([firstItem, secondItem]) == Set(ProcessedItem.tomatoBerryJuice.ingredients)
-        else { return false }
+        guard ProcessedItem.recipe(at: first, and: second, on: board) == .tomatoBerryJuice else { return false }
+        return start(.tomatoBerryJuice, first, second, board: &board, at: now)
+    }
 
+    // The caller has already matched these board cells against the recipe.
+    mutating func start(
+        _ output: ProcessedItem, _ first: BoardPosition, _ second: BoardPosition, board: inout Board, at now: Date
+    ) -> Bool {
+        guard job == nil, now.timeIntervalSinceReferenceDate.isFinite else { return false }
         board[first] = .empty
         board[second] = .empty
-        job = Job(remaining: nextDuration, observedAt: now)
+        job = Job(output: output, remaining: nextDuration(for: output.machine), observedAt: now)
         return true
     }
 
@@ -151,7 +189,7 @@ public struct Processing: Codable, Equatable, Sendable {
         job.remaining = max(0, job.remaining - elapsed)
         job.observedAt = now
         self.job = job
-        if job.remaining == 0 { hasCompletedFirstBatch = true }
+        if job.remaining == 0, job.item == .tomatoBerryJuice { hasCompletedFirstBatch = true }
     }
 
     /// Restore both ingredients as one operation, filling board cells before storage.
@@ -160,8 +198,8 @@ public struct Processing: Codable, Equatable, Sendable {
         board: inout Board, storage: inout [Item], freeStorageSlots: Int, at now: Date
     ) -> Bool {
         update(at: now)
-        guard case .running = phase else { return false }
-        let ingredients = ProcessedItem.tomatoBerryJuice.ingredients
+        guard let job, job.remaining > 0 else { return false }
+        let ingredients = job.item.ingredients
         let destinations = BoardLayout.allPositions.filter { board[$0] == .empty }.prefix(ingredients.count)
         guard max(0, freeStorageSlots) >= ingredients.count - destinations.count else { return false }
 
@@ -169,7 +207,7 @@ public struct Processing: Codable, Equatable, Sendable {
             board[position] = .item(item)
         }
         storage.append(contentsOf: ingredients.dropFirst(destinations.count))
-        job = nil
+        self.job = nil
         return true
     }
 
@@ -206,8 +244,8 @@ public struct Processing: Codable, Equatable, Sendable {
         hasCompletedFirstBatch = try values.decodeIfPresent(Bool.self, forKey: .hasCompletedFirstBatch) ?? false
         if let job {
             guard job.observedAt.timeIntervalSinceReferenceDate.isFinite,
-                  (0...nextDuration).contains(job.remaining),
-                  job.remaining > 0 || hasCompletedFirstBatch
+                  (0...nextDuration(for: job.item.machine)).contains(job.remaining),
+                  job.remaining > 0 || job.item != .tomatoBerryJuice || hasCompletedFirstBatch
             else {
                 throw DecodingError.dataCorruptedError(forKey: .job, in: values, debugDescription: "Invalid processing job")
             }

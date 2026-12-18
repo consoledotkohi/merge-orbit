@@ -130,4 +130,13 @@ struct ProcessingTests {
             try JSONDecoder().decode(Processing.self, from: data)
         }
     }
+
+    @Test func legacyJuiceJobKeepsItsOutputAndFirstBatchTiming() throws {
+        let data = Data(#"{"job":{"remaining":8,"observedAt":0},"hasCompletedFirstBatch":false}"#.utf8)
+        var processing = try JSONDecoder().decode(Processing.self, from: data)
+        #expect(processing.phase == .running(remaining: 8))
+        processing.update(at: Date(timeIntervalSinceReferenceDate: 8))
+        #expect(processing.phase == .ready(.tomatoBerryJuice))
+        #expect(processing.nextDuration == 45)
+    }
 }

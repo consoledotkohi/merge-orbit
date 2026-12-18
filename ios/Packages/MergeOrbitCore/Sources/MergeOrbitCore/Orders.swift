@@ -816,9 +816,10 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return true
     }
 
-    mutating func markProcessingStarted() {
-        guard let index = orders.firstIndex(where: { $0.processedItem != nil }) else { return }
-        orders[index].processingStarted = true
+    mutating func markProcessingStarted(for output: ProcessedItem) {
+        for index in orders.indices where orders[index].processedItem == output {
+            orders[index].processingStarted = true
+        }
     }
 
     func replacementCost(id: Int, board: Board, now: Date, processingInUse: Bool) -> Int? {

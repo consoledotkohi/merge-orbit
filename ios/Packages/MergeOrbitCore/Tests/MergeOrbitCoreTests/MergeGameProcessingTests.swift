@@ -170,4 +170,93 @@ struct MergeGameProcessingTests {
             try edited(legacy) { _, station in station["construction"] = ["stages": ["12": 2]] }
         }
     }
+
+    @Test func machineJobsRemainIndependentAcrossReload() throws {
+        let recipePositions = Array(BoardLayout.allPositions.prefix(10))
+        let recipes: [ProcessedItem] = [
+            .sproutSmoothie, .roastedTomato, .cometSorbet, .mushroomSaute, .mushroomGratin
+        ]
+        var board = Board()
+        for (index, recipe) in recipes.enumerated() {
+            board[recipePositions[index * 2]] = .item(recipe.ingredients[0])
+            board[recipePositions[index * 2 + 1]] = .item(recipe.ingredients[1])
+        }
+        var game = try edited(MergeGame(board: board, energy: Energy(now: now), chapter: 3)) { _, station in
+            station["construction"] = ["stages": ["12": 3, "14": 3, "22": 3, "32": 3]]
+        }
+        for (index, recipe) in recipes.dropLast().enumerated() {
+            #expect(game.isProcessingUnlocked(recipe))
+            #expect(game.startProcessing(recipePositions[index * 2 + 1], recipePositions[index * 2], now: now))
+        }
+        #expect(!game.startProcessing(recipePositions[8], recipePositions[9], now: now))
+        #expect(game.board[recipePositions[8]] == board[recipePositions[8]])
+        #expect(game.board[recipePositions[9]] == board[recipePositions[9]])
+
+        game = try reload(game)
+        for recipe in recipes.dropLast() {
+            #expect(game.processingItem(for: recipe.machine) == recipe)
+        }
+        #expect(game.cancelProcessing(for: .pan, now: now + 1))
+        #expect(game.board[recipePositions[0]] == .item(ProcessedItem.mushroomSaute.ingredients[0]))
+        #expect(game.board[recipePositions[1]] == .item(ProcessedItem.mushroomSaute.ingredients[1]))
+        game.resume(now: now + 45)
+        #expect(game.processingPhase(for: .mixer, now: now + 45) == .ready(.sproutSmoothie))
+        #expect(game.processingDuration(for: .mixer) == 15)
+        #expect(game.processingPhase(for: .oven, now: now + 45) == .ready(.roastedTomato))
+        #expect(game.claimProcessing(for: .freezer, now: now + 45) == .claimed(at: recipePositions[2]))
+        #expect(game.board[recipePositions[2]] == .processed(.cometSorbet))
+        game = try reload(game)
+        #expect(game.claimProcessing(for: .freezer, now: now + 45) == .notReady)
+        #expect(game.processingItem(for: .pan) == nil)
+    }
+
+    @Test func persistedMachineJobsValidateRecipeAndAllUnlocks() throws {
+        let game = try makeGame()
+        let ovenJob: [String: Any] = ["output": "mushroom-gratin", "remaining": 45, "observedAt": 0]
+        let stages = ["12": 3, "14": 3, "32": 3]
+        let loaded = try edited(game) { json, station in
+            station["construction"] = ["stages": stages]
+            json["processingMachines"] = ["oven": ["job": ovenJob]]
+        }
+        #expect(loaded.processingItem(for: .oven) == .mushroomGratin)
+        #expect(loaded.isProcessingUnlocked(.mushroomGratin))
+
+        let loungeOnly = try edited(game) { _, station in
+            station["construction"] = ["stages": ["12": 3, "14": 3]]
+        }
+        #expect(loungeOnly.isProcessingUnlocked(.roastedTomato))
+        #expect(!loungeOnly.isProcessingUnlocked(.mushroomGratin))
+        #expect(throws: DecodingError.self) {
+            try edited(loungeOnly) { json, _ in
+                json["processingMachines"] = ["oven": ["job": ovenJob]]
+            }
+        }
+        for invalidSlot in ["mixer", "pan", "unknown"] {
+            #expect(throws: DecodingError.self) {
+                try edited(game) { json, station in
+                    station["construction"] = ["stages": stages]
+                    json["processingMachines"] = [invalidSlot: ["job": ovenJob]]
+                }
+            }
+        }
+    }
+
+    @Test(arguments: [ProcessedItem.tomatoBerryJuice, .sproutSmoothie])
+    func onlyMatchingOutputBlocksReplacement(orderOutput: ProcessedItem) throws {
+        let recipe = ProcessedItem.sproutSmoothie
+        var board = Board()
+        board[first] = .item(recipe.ingredients[0])
+        board[second] = .item(recipe.ingredients[1])
+        let order = SupplyOrder(id: 1, item: stored, isDaily: false, freeReplacementAt: now, processedItem: orderOutput)
+        let orders = try JSONSerialization.jsonObject(with: JSONEncoder().encode([order]))
+        var game = try edited(MergeGame(board: board, energy: Energy(now: now))) { _, station in
+            station["orders"] = orders
+            station["construction"] = ["stages": ["12": 3]]
+        }
+        #expect(game.orderReplacementCost(id: order.id, now: now) == 0)
+        #expect(game.startProcessing(first, second, now: now))
+        #expect(game.orderReplacementCost(id: order.id, now: now) == (orderOutput == recipe ? nil : 0))
+        #expect(game.cancelProcessing(for: .mixer, now: now))
+        #expect(game.orderReplacementCost(id: order.id, now: now) == (orderOutput == recipe ? nil : 0))
+    }
 }
