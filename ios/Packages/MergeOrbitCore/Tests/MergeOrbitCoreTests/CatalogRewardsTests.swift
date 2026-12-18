@@ -7,7 +7,7 @@ struct CatalogRewardsTests {
 
     private var allItems: [Item] {
         ItemChain.allCases.flatMap { chain in
-            (1...ItemChain.maxLevel).map { Item(chain: chain, level: $0) }
+            (1...chain.maximumLevel).map { Item(chain: chain, level: $0) }
         }
     }
 

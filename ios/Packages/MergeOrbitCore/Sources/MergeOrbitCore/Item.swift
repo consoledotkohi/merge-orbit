@@ -14,10 +14,15 @@ public enum ItemChain: String, CaseIterable, Codable, Sendable {
 
     public static let catalogChains = allCases + [.starlight]
 
-    public var maximumLevel: Int { self == .starlight ? 5 : Self.maxLevel }
+    /** 체인별 최고 단계. 카탈로그 이름 수가 기준이며, 한 번만 계산해 반복 배열 생성을 피한다. */
+    public var maximumLevel: Int { Self.levelCounts[self] ?? 0 }
 
-    /** 체인당 최고 단계 */
-    public static let maxLevel = 8
+    /** 일반 생성기 계열 중 가장 높은 최고 단계 (기존 공개 API 호환) */
+    public static let maxLevel = allCases.map { levelCounts[$0] ?? 0 }.max() ?? 0
+
+    /// `itemNames`는 `maximumLevel`을 참조하지 않으므로 초기화 재귀가 없다.
+    private static let levelCounts: [ItemChain: Int] =
+        Dictionary(uniqueKeysWithValues: catalogChains.map { ($0, $0.itemNames.count) })
 
     /** 이 체인의 생성기가 처음 등장하는 챕터 */
     public var unlockChapter: Int {
