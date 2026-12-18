@@ -605,13 +605,19 @@ private struct SettingsPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            row("배경음", controlHasLabel: true) { volumeSlider("배경음", value: $music) }
+            let musicStatus = "설정만 저장돼요. 재생은 준비 중이에요."
+            row("배경음", controlHasLabel: true, status: musicStatus) {
+                volumeSlider("배경음", value: $music, status: musicStatus)
+            }
             row("효과음", controlHasLabel: true) {
                 volumeSlider("효과음", value: $effects)
                     .onChange(of: effects) { Sound.shared.volume = Float(effects) }
             }
             row("진동", controlHasLabel: true) { settingToggle("진동", isOn: $haptics) }
-            row("알림", controlHasLabel: true) { settingToggle("알림", isOn: $notifications) }
+            let notificationsStatus = "설정만 저장돼요. 발송은 준비 중이에요."
+            row("알림", controlHasLabel: true, status: notificationsStatus) {
+                settingToggle("알림", isOn: $notifications, status: notificationsStatus)
+            }
             row("언어") { value("한국어") }
             row("계정 연결") { value("준비 중") }
             row("자동 저장") { value("이 기기에만 저장") }
@@ -627,7 +633,7 @@ private struct SettingsPanel: View {
         .padding(.horizontal, 6)
     }
 
-    private func volumeSlider(_ title: String, value: Binding<Double>) -> some View {
+    private func volumeSlider(_ title: String, value: Binding<Double>, status: String = "") -> some View {
         let volume = value.wrappedValue
         let readout = volume == 0 ? "음소거"
             : volume < 0.01 ? "1% 미만" : volume.formatted(volumeFormat)
@@ -643,6 +649,7 @@ private struct SettingsPanel: View {
                 .contentShape(Rectangle())
                 .accessibilityLabel(title)
                 .accessibilityValue(readout)
+                .accessibilityHint(status)
             ZStack(alignment: .leading) {
                 Text("음소거").hidden()
                 Text("1% 미만").hidden()
@@ -656,9 +663,10 @@ private struct SettingsPanel: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+    private func settingToggle(_ title: String, isOn: Binding<Bool>, status: String = "") -> some View {
         Toggle(title, isOn: isOn)
             .labelsHidden()
+            .accessibilityHint(status)
             .tint(toggleAccent)
             .frame(minWidth: 64, minHeight: 44)
             .background {
@@ -677,11 +685,21 @@ private struct SettingsPanel: View {
     }
 
     private func row(
-        _ title: String, controlHasLabel: Bool = false, @ViewBuilder control: () -> some View
+        _ title: String, controlHasLabel: Bool = false, status: String? = nil,
+        @ViewBuilder control: () -> some View
     ) -> some View {
-        let heading = Text(title)
-            .font(.body.weight(.semibold))
-            .accessibilityHidden(controlHasLabel)
+        let heading = VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.body.weight(.semibold))
+                .accessibilityHidden(controlHasLabel)
+            if let status {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(captionInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+            }
+        }
         return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
