@@ -1240,7 +1240,7 @@ struct OrderRecipePopup: View {
 
 #Preview("최고 단계 · 대형 · 큰 글씨") {
     OrderRecipePopup(
-        root: Item(chain: .miner, level: ItemChain.maxLevel),
+        root: Item(chain: .miner, level: ItemChain.miner.maximumLevel),
         generatorChains: [.miner],
         close: {}
     )

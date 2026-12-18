@@ -225,7 +225,7 @@ public struct MergeGame: Codable, Sendable {
         } else if Double.random(in: 0..<1, using: &rng) < chance {
             level += 1
         }
-        let item = Item(chain: generator.chain, level: min(level, ItemChain.maxLevel))
+        let item = Item(chain: generator.chain, level: min(level, generator.chain.maximumLevel))
         let target = board.nearestEmpty(adjacentTo: item, toward: position) ?? fallback
         board[target] = .item(item)
         discovered.insert(item)

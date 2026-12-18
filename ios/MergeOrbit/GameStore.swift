@@ -917,7 +917,7 @@ final class GameStore {
         switch cell {
         case .item(let item): (item.chain, item.level)
         // 생성기 레벨업은 고단계 아이템만큼 화려하게
-        case .generator(let generator): (generator.chain, min(ItemChain.maxLevel, generator.level + 4))
+        case .generator(let generator): (generator.chain, min(generator.chain.maximumLevel, generator.level + 4))
         case .special(let source): (.relic, source.level + 3)
         case .empty, .scrap, .processed, .energyBox, .energyPiece: (.miner, 1)
         }
