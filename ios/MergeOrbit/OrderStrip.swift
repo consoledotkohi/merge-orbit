@@ -27,16 +27,16 @@ private struct OrderCounterLayout {
     // Allow for pixel rounding in the accessibility frame.
     static let touch: CGFloat = 45
     static let itemGap: CGFloat = 8
-    static let compactArtwork: CGFloat = 28
-    static let roomyArtwork: CGFloat = 32
+    static let artwork: CGFloat = 32
+    static let bubbleInset: CGFloat = 4
 
     let width: CGFloat
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
-    var minimumTicketWidth = Self.touch
+    var minimumSlotWidth = Self.touch
 
-    var portraitDiameter: CGFloat { min(68, portraitHeight, ticketWidth) }
-    var ticketWidth: CGFloat { max(minimumTicketWidth, (width - 2 * Self.spacing) / 3) }
+    var portraitDiameter: CGFloat { min(68, portraitHeight, previousTicketWidth) }
+    var previousTicketWidth: CGFloat { max(minimumSlotWidth, (width - 2 * Self.spacing) / 3) }
 }
 
 struct OrderStrip: View {
@@ -151,7 +151,7 @@ struct OrderStrip: View {
                             if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
                                 let cardLayout = order.isFinale
                                     ? OrderCounterLayout(width: layout.width, portraitHeight: portraitHeight,
-                                                         ticketHeight: ticketHeight, minimumTicketWidth: 158)
+                                                         ticketHeight: ticketHeight, minimumSlotWidth: 158)
                                     : layout
                                 cell(order, departing: slot.leaving != nil, layout: cardLayout)
                                     .onGeometryChange(for: CGRect?.self) { geometry in
@@ -309,7 +309,7 @@ struct OrderStrip: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .frame(width: layout.ticketWidth, height: height)
+        .frame(width: row.slotWidth, height: height)
         .transition(reduced ? .opacity : .asymmetric(
             insertion: .modifier(active: Arrival(progress: 0), identity: Arrival(progress: 1)),
             removal: .opacity
@@ -417,40 +417,29 @@ struct OrderStrip: View {
         let layout: OrderCounterLayout
         let count: Int
 
-        private var touchWidth: CGFloat { CGFloat(count) * OrderCounterLayout.touch }
+        private var spacing: CGFloat { OrderCounterLayout.touch + OrderCounterLayout.itemGap }
+        var bubbleWidth: CGFloat {
+            CGFloat(max(1, count)) * spacing - OrderCounterLayout.itemGap + 2 * OrderCounterLayout.bubbleInset
+        }
+        var slotWidth: CGFloat { max(bubbleWidth, layout.portraitDiameter, layout.minimumSlotWidth) }
 
         var direct: Bool {
-            count <= 3 && touchWidth + CGFloat(count - 1) * 4 <= layout.ticketWidth
-        }
-
-        var artwork: CGFloat {
-            min(direct ? OrderCounterLayout.roomyArtwork : OrderCounterLayout.compactArtwork, columnWidth)
-        }
-
-        var gap: CGFloat {
-            guard direct, count > 1 else { return OrderCounterLayout.itemGap }
-            // Distribute the available gap while keeping both outer artwork margins equal.
-            return (layout.ticketWidth - touchWidth) / CGFloat(count - 1)
-        }
-
-        var columnWidth: CGFloat {
-            if direct { return OrderCounterLayout.touch }
-            let inset: CGFloat = count <= 3 ? 6 : 2
-            return (layout.ticketWidth - 2 * inset - gap * CGFloat(count - 1)) / CGFloat(count)
+            // Keep the original viewport breakpoint for direct recipes and the picker.
+            count <= 3 && CGFloat(count) * OrderCounterLayout.touch
+                + CGFloat(count - 1) * 4 <= layout.previousTicketWidth
         }
 
         func artworkCenter(index: Int, in frame: CGRect, portraitHeight: CGFloat) -> CGPoint {
-            let contentWidth = columnWidth * CGFloat(count) + gap * CGFloat(count - 1)
-            let x = frame.midX - contentWidth / 2 + columnWidth / 2 + CGFloat(index) * (columnWidth + gap)
+            let x = frame.midX + (CGFloat(index) - CGFloat(count - 1) / 2) * spacing
             let y = frame.minY + portraitHeight + layout.ticketHeight / 2
             return CGPoint(x: x, y: y)
         }
     }
 
-    private func requirementArtwork(_ group: Requirement, row: RequirementRow, departing: Bool) -> some View {
+    private func requirementArtwork(_ group: Requirement, departing: Bool) -> some View {
         let owned = ownedCount(group)
         return OrderProductArt(cell: group.cell)
-            .frame(width: row.artwork, height: row.artwork)
+            .frame(width: OrderCounterLayout.artwork, height: OrderCounterLayout.artwork)
             .opacity(departing || owned < group.quantity ? 0.38 : 1)
             .overlay(alignment: .bottomTrailing) {
                 if group.quantity > 1 {
@@ -461,16 +450,16 @@ struct OrderStrip: View {
                         .background(ToyPlanetSurface.ink, in: RoundedRectangle(cornerRadius: 4))
                 }
             }
-        .frame(width: row.columnWidth, height: OrderCounterLayout.touch)
+        .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
         .accessibilityHidden(true)
     }
 
-    private func requirementButton(_ group: Requirement, orderID: Int, row: RequirementRow, departing: Bool) -> some View {
+    private func requirementButton(_ group: Requirement, orderID: Int, departing: Bool) -> some View {
         let request = RecipeRequest(orderID: orderID, cell: group.cell)
         return Button {
             openRecipe(request, origin: request)
         } label: {
-            requirementArtwork(group, row: row, departing: departing)
+            requirementArtwork(group, departing: departing)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(group.cell.orderName)
@@ -485,12 +474,12 @@ struct OrderStrip: View {
         return Button {
             openRecipe(picker, origin: picker, groups: groups)
         } label: {
-            HStack(spacing: row.gap) {
+            HStack(spacing: OrderCounterLayout.itemGap) {
                 ForEach(groups) { group in
-                    requirementArtwork(group, row: row, departing: departing)
+                    requirementArtwork(group, departing: departing)
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: row.bubbleWidth)
             .contentShape(Rectangle())
             .accessibilityHidden(true)
         }
@@ -597,35 +586,32 @@ struct OrderStrip: View {
                         layout: layout, deliver: deliver)
             Group {
                 if row.direct {
-                    HStack(spacing: row.gap) {
+                    HStack(spacing: OrderCounterLayout.itemGap) {
                         ForEach(groups) { group in
-                            requirementButton(group, orderID: order.id, row: row, departing: departing)
+                            requirementButton(group, orderID: order.id, departing: departing)
                         }
                     }
                 } else {
                     recipePickerButton(groups, orderID: order.id, row: row, departing: departing)
                 }
             }
-            .frame(width: layout.ticketWidth, height: layout.ticketHeight)
+            .frame(width: row.bubbleWidth, height: OrderStrip.minimumTicketHeight)
             .background {
-                Image(decorative: "clay-order-ticket")
-                    .resizable()
-                    .frame(height: layout.ticketHeight + 4)
-                    .offset(y: 1)
+                OrderBubbleShape()
+                    .fill(LinearGradient(stops: [
+                        .init(color: .white.opacity(0.96), location: 0),
+                        .init(color: ToyPlanetSurface.cream, location: 0.34),
+                        .init(color: ToyPlanetSurface.cream, location: 0.69),
+                        .init(color: Color(red: 0.95, green: 0.88, blue: 0.87), location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
+                        .shadow(.inner(color: .white.opacity(0.75), radius: 2, x: 1, y: 2))
+                        .shadow(.inner(color: ToyPlanetSurface.edge.opacity(0.32), radius: 3, x: -1, y: -2))
+                    )
+                    .shadow(color: ToyPlanetSurface.ink.opacity(0.16), radius: 2, x: 0, y: 1)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            .background(alignment: .topLeading) {
-                Path { path in
-                    let x = layout.ticketWidth / 2
-                    path.move(to: CGPoint(x: x - 8, y: 5))
-                    path.addQuadCurve(to: CGPoint(x: x - 5, y: -7), control: CGPoint(x: x - 8, y: -3))
-                    path.addQuadCurve(to: CGPoint(x: x + 9, y: 5), control: CGPoint(x: x - 1, y: -2))
-                    path.closeSubpath()
-                }
-                .fill(ToyPlanetSurface.cream)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
+            .frame(height: layout.ticketHeight)
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .disabled(deliveryInProgress)
@@ -634,6 +620,39 @@ struct OrderStrip: View {
 
 }
 
+
+private struct OrderBubbleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let left = rect.minX
+        let right = rect.maxX
+        let top = rect.minY
+        let bottom = rect.maxY
+        let center = rect.midX
+        let radius: CGFloat = 14
+
+        return Path { path in
+            path.move(to: CGPoint(x: left + radius, y: top))
+            path.addLine(to: CGPoint(x: center - 10, y: top))
+            path.addCurve(to: CGPoint(x: center - 2, y: top - 5),
+                          control1: CGPoint(x: center - 6, y: top),
+                          control2: CGPoint(x: center - 4, y: top - 4))
+            path.addQuadCurve(to: CGPoint(x: center + 2, y: top - 5),
+                              control: CGPoint(x: center, y: top - 7))
+            path.addCurve(to: CGPoint(x: center + 10, y: top),
+                          control1: CGPoint(x: center + 4, y: top - 4),
+                          control2: CGPoint(x: center + 6, y: top))
+            path.addArc(tangent1End: CGPoint(x: right, y: top),
+                        tangent2End: CGPoint(x: right, y: bottom), radius: radius)
+            path.addArc(tangent1End: CGPoint(x: right, y: bottom),
+                        tangent2End: CGPoint(x: left, y: bottom), radius: radius)
+            path.addArc(tangent1End: CGPoint(x: left, y: bottom),
+                        tangent2End: CGPoint(x: left, y: top), radius: radius)
+            path.addArc(tangent1End: CGPoint(x: left, y: top),
+                        tangent2End: CGPoint(x: center - 10, y: top), radius: radius)
+            path.closeSubpath()
+        }
+    }
+}
 
 private struct OrderGuestActivation: Equatable {
     let order: SupplyOrder
