@@ -51,6 +51,21 @@ public struct Item: Hashable, Codable, Sendable {
         self.level = level
     }
 
+    private enum CodingKeys: String, CodingKey { case chain, level }
+
+    /// 저장 데이터는 `init` 전제 조건을 거치지 않으므로 범위를 직접 검증한다. 범위 밖이면 거부한다.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let chain = try values.decode(ItemChain.self, forKey: .chain)
+        let level = try values.decode(Int.self, forKey: .level)
+        guard (1...chain.maximumLevel).contains(level) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .level, in: values, debugDescription: "아이템 단계는 1~\(chain.maximumLevel)")
+        }
+        self.chain = chain
+        self.level = level
+    }
+
     public var isMaxLevel: Bool { level == chain.maximumLevel }
 
     /** 합치면 나오는 아이템. 최고 단계면 nil */
@@ -68,6 +83,20 @@ public struct Generator: Hashable, Codable, Sendable {
 
     public init(chain: ItemChain, level: Int = 1) {
         precondition((1...Generator.maxLevel).contains(level), "생성기 레벨은 1~\(Generator.maxLevel)")
+        self.chain = chain
+        self.level = level
+    }
+
+    private enum CodingKeys: String, CodingKey { case chain, level }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let chain = try values.decode(ItemChain.self, forKey: .chain)
+        let level = try values.decode(Int.self, forKey: .level)
+        guard (1...Generator.maxLevel).contains(level) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .level, in: values, debugDescription: "생성기 레벨은 1~\(Generator.maxLevel)")
+        }
         self.chain = chain
         self.level = level
     }
