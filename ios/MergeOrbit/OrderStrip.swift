@@ -1130,7 +1130,7 @@ struct OrderRecipePopup: View {
 
     private static func stageGridSource(for line: ProductionLine) -> ItemChain? {
         switch line {
-        case .drink: .cometTank
+        case .drink, .iceCream: .cometTank
         case .mushroom: .sporeFarm
         default: nil
         }
@@ -1189,14 +1189,16 @@ struct OrderRecipePopup: View {
         case .item(let item):
             switch recipe(item) {
             case .catalog:
-                source(for: item.chain)
                 if item.chain == .hydrofarm, let entry = HydroFarmStages.entry(of: product) {
+                    source(for: item.chain)
                     HydroFarmIngredientRecipeView(entry: entry)
                 } else if let id = ProductionCatalog.id(forLegacy: item),
                           let entry = ProductionCatalog.entry(id: id),
-                          Self.stageGridSource(for: entry.line) != nil {
+                          let chain = Self.stageGridSource(for: entry.line) {
+                    source(for: chain, line: entry.line)
                     productionStages(currentEntry: entry)
                 } else {
+                    source(for: item.chain)
                     stages(for: item)
                 }
             case .processing(_, let inputs, let duration):
@@ -1220,7 +1222,7 @@ struct OrderRecipePopup: View {
             }
         case .kitchen(let item):
             if let entry = item.production, let chain = Self.stageGridSource(for: entry.line) {
-                source(for: chain)
+                source(for: chain, line: entry.line)
                 productionStages(currentEntry: entry)
             } else if let entry = HydroFarmStages.entry(of: product) {
                 HydroFarmIngredientRecipeView(entry: entry)
@@ -1288,7 +1290,7 @@ struct OrderRecipePopup: View {
         }
     }
 
-    private func source(for chain: ItemChain) -> some View {
+    private func source(for chain: ItemChain, line: ProductionLine? = nil) -> some View {
         let name = Text(chain.generatorName).font(.jua(.subheadline))
         let availability: String
         if let building = chain.generatorUnlockBuildingName, !generatorChains.contains(chain) {
@@ -1296,10 +1298,29 @@ struct OrderRecipePopup: View {
         } else {
             availability = ""
         }
-        let line = chain == .sporeFarm ? " · \(ProductionLine.mushroom.lineName) 계열" : ""
-        return Text("생산원 · \(name)\(line)\(availability)")
+        let detail: String
+        if chain == .cometTank, let line {
+            let percent: Int? = switch line {
+            case .drink: CometTankProduction.drinkPercent
+            case .iceCream: CometTankProduction.iceCreamPercent
+            default: nil
+            }
+            let probability: String
+            if let percent, let store, store.game.chapter >= chain.unlockChapter,
+               generatorChains.contains(chain) {
+                probability = " · 생산 확률 \(percent)%"
+            } else {
+                probability = ""
+            }
+            detail = "\(availability)\n\(line.lineName) 계열\(probability)"
+        } else {
+            let family = chain == .sporeFarm ? " · \(ProductionLine.mushroom.lineName) 계열" : ""
+            detail = family + availability
+        }
+        return Text("생산원 · \(name)\(detail)")
             .font(.subheadline)
             .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func productionStages(currentEntry: ProductionEntry) -> some View {
