@@ -600,17 +600,18 @@ private struct SettingsPanel: View {
     private let volumeAccent = Color(red: 255 / 255, green: 209 / 255, blue: 232 / 255)
     private let controlTrack = Color(red: 120 / 255, green: 93 / 255, blue: 140 / 255)
     private let toggleAccent = Color(red: 56 / 255, green: 131 / 255, blue: 105 / 255)
+    private let volumeFormat = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
     private let captionInk = Color(red: 110 / 255, green: 90 / 255, blue: 129 / 255)
 
     var body: some View {
         VStack(spacing: 0) {
-            row("배경음") { volumeSlider("배경음", value: $music) }
-            row("효과음") {
+            row("배경음", controlHasLabel: true) { volumeSlider("배경음", value: $music) }
+            row("효과음", controlHasLabel: true) {
                 volumeSlider("효과음", value: $effects)
                     .onChange(of: effects) { Sound.shared.volume = Float(effects) }
             }
-            row("진동") { settingToggle("진동", isOn: $haptics) }
-            row("알림") { settingToggle("알림", isOn: $notifications) }
+            row("진동", controlHasLabel: true) { settingToggle("진동", isOn: $haptics) }
+            row("알림", controlHasLabel: true) { settingToggle("알림", isOn: $notifications) }
             row("언어") { value("한국어") }
             row("계정 연결") { value("준비 중") }
             row("자동 저장") { value("이 기기에만 저장") }
@@ -629,11 +630,11 @@ private struct SettingsPanel: View {
     private func volumeSlider(_ title: String, value: Binding<Double>) -> some View {
         let volume = value.wrappedValue
         let readout = volume == 0 ? "음소거"
-            : volume < 0.01 ? "1% 미만" : volume.formatted(.percent.precision(.fractionLength(0)))
+            : volume < 0.01 ? "1% 미만" : volume.formatted(volumeFormat)
         return VStack(alignment: .leading, spacing: 0) {
             Slider(value: value, in: 0...1)
                 .tint(volumeAccent)
-                .frame(minHeight: 44)
+                .frame(minWidth: 156, maxWidth: .infinity, minHeight: 44)
                 .background {
                     Capsule().fill(controlTrack)
                         .frame(height: 28)
@@ -642,12 +643,17 @@ private struct SettingsPanel: View {
                 .contentShape(Rectangle())
                 .accessibilityLabel(title)
                 .accessibilityValue(readout)
-            Text(readout)
-                .font(volume == 0 ? .caption.weight(.semibold) : .body.bold())
-                .foregroundStyle(volume == 0 ? captionInk : ToyPlanetPanels.panelInk)
-                .accessibilityHidden(true)
+            ZStack(alignment: .leading) {
+                Text("음소거").hidden()
+                Text("1% 미만").hidden()
+                Text(1.0.formatted(volumeFormat)).hidden()
+                Text(readout)
+                    .foregroundStyle(volume == 0 ? captionInk : ToyPlanetPanels.panelInk)
+            }
+            .font(.body.bold().monospacedDigit())
+            .accessibilityHidden(true)
         }
-        .frame(width: 156, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
@@ -670,16 +676,21 @@ private struct SettingsPanel: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func row(_ title: String, @ViewBuilder control: () -> some View) -> some View {
-        VStack(spacing: 0) {
+    private func row(
+        _ title: String, controlHasLabel: Bool = false, @ViewBuilder control: () -> some View
+    ) -> some View {
+        let heading = Text(title)
+            .font(.body.weight(.semibold))
+            .accessibilityHidden(controlHasLabel)
+        return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
-                    Text(title).font(.body.weight(.semibold)).fixedSize()
+                    heading.fixedSize()
                     Spacer(minLength: 0)
                     control().fixedSize(horizontal: true, vertical: false)
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(title).font(.body.weight(.semibold))
+                    heading
                     control()
                 }
             }
