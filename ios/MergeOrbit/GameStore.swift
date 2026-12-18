@@ -65,6 +65,15 @@ struct CooldownSkipQuote: Equatable {
     let balance: Int
 }
 
+struct ItemSaleQuote: Equatable {
+    let position: BoardPosition
+    let pieceID: Int
+    let selectionRevision: Int
+    let cell: Cell
+    let price: Int
+    let neededForOrder: Bool
+}
+
 /** 머지 화면 상태. 게임 규칙은 MergeOrbitCore.MergeGame이 갖고, 여기서는 화면용 상태, 연출, 저장을 맡는다 */
 @MainActor
 @Observable
@@ -338,6 +347,26 @@ final class GameStore {
             Haptics.bounceBack()
             return false
         }
+        save()
+        return true
+    }
+
+    var selectedSaleQuote: ItemSaleQuote? {
+        guard let position = selected, BoardLayout.contains(position) else { return nil }
+        let cell = game.board[position]
+        guard let price = MergeGame.salePrice(for: cell),
+              let id = pieceID(at: position), pieces[id]?.cell == cell else { return nil }
+        return ItemSaleQuote(
+            position: position, pieceID: id, selectionRevision: selectionRevision, cell: cell, price: price,
+            neededForOrder: game.station.orders.contains { $0.requiredCells.contains(cell) }
+        )
+    }
+
+    func sellSelected(_ quote: ItemSaleQuote) -> Bool {
+        guard UIApplication.shared.applicationState == .active, selectedSaleQuote == quote,
+              game.sell(at: quote.position, expected: quote.cell) else { return false }
+        removePiece(quote.pieceID)
+        selected = nil
         save()
         return true
     }

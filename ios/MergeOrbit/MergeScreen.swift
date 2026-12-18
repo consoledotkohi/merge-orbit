@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 import MergeOrbitCore
 
-enum CooldownFocus: Hashable { case info, overlay, confirmation }
+enum CooldownFocus: Hashable { case info, overlay, confirmation, sale, saleConfirmation }
 
 /** S1 머지 화면: 위 줄 → 주문 줄 → 보드 → 아래 줄 */
 struct MergeScreen: View {
@@ -13,6 +13,7 @@ struct MergeScreen: View {
     @AccessibilityFocusState private var creditsFocus: CreditsFocus?
     @State private var showsCredits = false
     @State private var cooldownConfirmation: ClayConfirmation<CooldownSkipQuote>?
+    @State private var saleConfirmation: ClayConfirmation<ItemSaleQuote>?
     @State private var store: GameStore
     @State private var boardFrame = CGRect.zero
     @State private var receipt: Receipt?
@@ -128,6 +129,7 @@ struct MergeScreen: View {
                        onMatter: { page = .matter },
                        isNavigationCurrent: {
                            page == nil && store.cooldownPosition == nil && cooldownConfirmation == nil
+                               && saleConfirmation == nil
                        },
                        creditsOverride: displayedCredits,
                        onCreditsCenterChange: { creditsCenter = $0 },
@@ -170,6 +172,7 @@ struct MergeScreen: View {
             BottomBar(page: $page, store: store, layout: layout,
                       isStorageHighlighted: dragLocation.map(isOverStorage) ?? false,
                       cooldownFocus: $cooldownFocus, openCooldownConfirmation: openCooldownConfirmation,
+                      openSaleConfirmation: openSaleConfirmation,
                       onRecipeVisibility: { isRecipeOpen = $0 })
                 .frame(width: layout.width, height: layout.footerHeight)
                 .padding(.top, StationLayout.boardFooterGap)
@@ -320,10 +323,13 @@ struct MergeScreen: View {
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.affinityNotice)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.cooldownPosition)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.levelUp)
-        .allowsHitTesting(visibleCooldownConfirmation == nil)
-        .accessibilityHidden(visibleCooldownConfirmation != nil)
+        .allowsHitTesting(visibleCooldownConfirmation == nil && visibleSaleConfirmation == nil)
+        .accessibilityHidden(visibleCooldownConfirmation != nil || visibleSaleConfirmation != nil)
         .overlay {
-            if let confirmation = visibleCooldownConfirmation {
+            if let confirmation = visibleSaleConfirmation {
+                saleConfirmationCard(confirmation)
+                    .id(confirmation.id)
+            } else if let confirmation = visibleCooldownConfirmation {
                 cooldownConfirmationCard(confirmation)
                     .id(confirmation.id)
             }
@@ -333,11 +339,17 @@ struct MergeScreen: View {
                 dismissCooldownConfirmation()
             }
         }
+        .onChange(of: saleConfirmation != nil && visibleSaleConfirmation == nil) { _, invalid in
+            if invalid { dismissSaleConfirmation() }
+        }
+        .onDisappear { saleConfirmation = nil }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             dismissCooldownConfirmation()
+            dismissSaleConfirmation()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
             dismissCooldownConfirmation()
+            dismissSaleConfirmation()
         }
         .transaction { if reduced { $0.animation = nil; $0.disablesAnimations = true } }
     }
@@ -353,7 +365,8 @@ struct MergeScreen: View {
         scenePhase != .active || page != nil || store.isEnergyPanelOpen || store.isStorageOpen
             || store.starlightLensPosition != nil || store.cooldownPosition != nil || store.cutscene != nil
             || store.levelUp != nil || store.affinityNotice != nil
-            || receipt != nil || batchBonus != nil || cooldownConfirmation != nil || isRecipeOpen
+            || receipt != nil || batchBonus != nil || cooldownConfirmation != nil || saleConfirmation != nil
+            || isRecipeOpen
     }
 
     private var canPresentRanchPlacement: Bool {
@@ -372,7 +385,7 @@ struct MergeScreen: View {
     }
 
     private func openCooldownConfirmation(_ quote: CooldownSkipQuote) {
-        guard cooldownConfirmation == nil, acceptsCooldownInput,
+        guard cooldownConfirmation == nil, saleConfirmation == nil, acceptsCooldownInput,
               store.cooldownSkipQuote(for: quote.route, at: .now) == quote else { return }
         cooldownConfirmation = ClayConfirmation(value: quote)
     }
@@ -430,6 +443,70 @@ struct MergeScreen: View {
         .onAppear { cooldownFocus = .confirmation }
     }
 
+    private var acceptsSaleInput: Bool {
+        acceptsCooldownInput && store.cooldownPosition == nil && cooldownConfirmation == nil
+            && receipt == nil && batchBonus == nil && !showsCredits && !isRecipeOpen && dragLocation == nil
+    }
+
+    private var visibleSaleConfirmation: ClayConfirmation<ItemSaleQuote>? {
+        guard let confirmation = saleConfirmation, acceptsSaleInput,
+              store.selectedSaleQuote == confirmation.value else { return nil }
+        return confirmation
+    }
+
+    private func openSaleConfirmation(_ quote: ItemSaleQuote) {
+        guard saleConfirmation == nil, acceptsSaleInput, store.selectedSaleQuote == quote else { return }
+        saleConfirmation = ClayConfirmation(value: quote)
+    }
+
+    private func dismissSaleConfirmation() {
+        guard saleConfirmation != nil else { return }
+        saleConfirmation = nil
+        cooldownFocus = acceptsSaleInput && store.selectedSaleQuote != nil ? .sale : nil
+    }
+
+    private func confirmSale(_ confirmation: ClayConfirmation<ItemSaleQuote>) {
+        guard visibleSaleConfirmation?.id == confirmation.id else { return }
+        saleConfirmation = nil
+        if store.sellSelected(confirmation.value) {
+            cooldownFocus = .info
+            AccessibilityNotification.Announcement("판매 완료, 금화 \(confirmation.value.price)개 획득").post()
+        }
+    }
+
+    private func saleConfirmationCard(_ confirmation: ClayConfirmation<ItemSaleQuote>) -> some View {
+        let quote = confirmation.value
+        return OverlayCard(dismiss: nil) {
+            VStack(spacing: 8) {
+                ClayTitle(title: "\(quote.cell.saleDisplayName) 판매")
+                    .accessibilityFocused($cooldownFocus, equals: .saleConfirmation)
+                Text("금화 \(quote.price)개를 받아요.")
+                    .font(.subheadline)
+                if quote.neededForOrder {
+                    Text("현재 주문에 필요한 아이템이에요.")
+                        .font(.subheadline)
+                }
+            }
+        } actions: {
+            ClayConfirmationActions(
+                id: confirmation.id,
+                isCurrent: { visibleSaleConfirmation?.id == confirmation.id },
+                cancel: dismissSaleConfirmation,
+                confirm: { confirmSale(confirmation) }
+            ) {
+                Text("취소")
+            } confirmLabel: {
+                Text("판매")
+            }
+        }
+        .accessibilityAction(.escape) { dismissSaleConfirmation() }
+        .onKeyPress(.escape) {
+            dismissSaleConfirmation()
+            return .handled
+        }
+        .onAppear { cooldownFocus = .saleConfirmation }
+    }
+
     private var displayedCredits: Int? {
         guard let receipt, !reduced else { return nil }
         return max(0, store.game.station.credits - receipt.creditIncrease)
@@ -438,7 +515,7 @@ struct MergeScreen: View {
     private var canInspectCredits: Bool {
         scenePhase == .active && page == nil && receipt == nil && batchBonus == nil
             && !store.isEnergyPanelOpen && !store.isStorageOpen && store.starlightLensPosition == nil
-            && store.cooldownPosition == nil && cooldownConfirmation == nil
+            && store.cooldownPosition == nil && cooldownConfirmation == nil && saleConfirmation == nil
             && store.cutscene == nil && store.levelUp == nil && store.affinityNotice == nil
     }
 
@@ -600,6 +677,7 @@ private struct BottomBar: View {
     let isStorageHighlighted: Bool
     let cooldownFocus: AccessibilityFocusState<CooldownFocus?>.Binding
     let openCooldownConfirmation: (CooldownSkipQuote) -> Void
+    let openSaleConfirmation: (ItemSaleQuote) -> Void
     let onRecipeVisibility: (Bool) -> Void
     @State private var recipe: RecipeDestination?
 
@@ -684,7 +762,7 @@ private struct BottomBar: View {
 
     private var info: some View {
         InfoBar(store: store, compact: layout.compact, cooldownFocus: cooldownFocus,
-                openCooldownConfirmation: openCooldownConfirmation) {
+                openCooldownConfirmation: openCooldownConfirmation, openSaleConfirmation: openSaleConfirmation) {
             let cell = store.selected.map { store.game.board[$0] }
             if let cell, OrderRecipePopup.opensRecipe(cell) {
                 recipe = .product(cell)
@@ -700,6 +778,7 @@ private struct InfoBar: View {
     let compact: Bool
     let cooldownFocus: AccessibilityFocusState<CooldownFocus?>.Binding
     let openCooldownConfirmation: (CooldownSkipQuote) -> Void
+    let openSaleConfirmation: (ItemSaleQuote) -> Void
     let openInfo: () -> Void
 
     private var offer: CooldownSkipQuote? { store.cooldownSkipQuote(for: .info, at: store.now) }
@@ -712,6 +791,75 @@ private struct InfoBar: View {
     }
 
     var body: some View {
+        if let quote = store.selectedSaleQuote {
+            HStack(spacing: 8) {
+                let details = saleDetails(quote)
+                ViewThatFits(in: .vertical) {
+                    details.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { details }
+                        .scrollBounceBehavior(.basedOnSize)
+                }
+                .id(quote.pieceID)
+
+                Button { openSaleConfirmation(quote) } label: {
+                    HStack(spacing: 3) {
+                        Image(decorative: "toy-planet-hud-coin")
+                            .resizable().scaledToFit()
+                            .frame(width: 16, height: 16)
+                        Text("+\(quote.price)")
+                            .font(.footnote.weight(.bold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
+                    }
+                    .foregroundStyle(ToyPlanetSurface.ink)
+                    .frame(width: StationLayout.minimumTouch, height: StationLayout.minimumTouch)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("판매")
+                .accessibilityValue("금화 \(quote.price)개")
+                .accessibilityHint("판매 확인 열기")
+                .accessibilityFocused(cooldownFocus, equals: .sale)
+                .layoutPriority(1)
+            }
+        } else {
+            standardInfo
+        }
+    }
+
+    private func saleDetails(_ quote: ItemSaleQuote) -> some View {
+        let detail = switch quote.cell {
+        case .item(let item): itemMergeDetail(item)
+        case .processed: "온실 믹서기"
+        case .converted: quote.cell.selfMergeResultName.map { "합치면 \($0)" } ?? "가공 재료"
+        case .kitchen(let item): kitchenDetail(item)
+        default: ""
+        }
+        let ranchHint = store.game.isRanchPending ? "목장 지급에 빈칸 필요" : ""
+        return Button(action: openInfo) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(quote.cell.saleDisplayName)
+                    .font(.jua(.footnote))
+                if !detail.isEmpty {
+                    Text(detail).font(.jua(.caption))
+                }
+                if !ranchHint.isEmpty {
+                    Text(ranchHint).font(.jua(.caption))
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 6)
+            .frame(maxWidth: .infinity, minHeight: StationLayout.minimumTouch, alignment: .leading)
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel([quote.cell.saleDisplayName, detail, ranchHint]
+            .filter { !$0.isEmpty }.joined(separator: ". "))
+        .accessibilityHint("정보 열기")
+        .accessibilityFocused(cooldownFocus, equals: .info)
+    }
+
+    private var standardInfo: some View {
         let current = offer
         let selection = store.selected.map { store.game.board[$0] }
         let opensEnergy = canOpenEnergy(for: selection)
@@ -891,6 +1039,18 @@ private struct InfoCardFace: Shape {
                           control: CGPoint(x: x + 2, y: rect.minY - 3))
         path.closeSubpath()
         return path
+    }
+}
+
+private extension Cell {
+    var saleDisplayName: String {
+        switch self {
+        case .item(let item): "\(item.name) \(item.level)단계"
+        case .processed(let item): item.displayName
+        case .converted(let item): BoardIngredient.converted(item).displayName
+        case .kitchen(let item): item.displayName
+        default: "아이템"
+        }
     }
 }
 
