@@ -173,7 +173,14 @@ struct ProcessedOrderTests {
         let mixed = try #require(game.station.orders.first { $0.processedItem == output })
         let oldDaily = try #require(game.station.orders.first { $0.isDaily })
         let oldStation = game.station
-        let saved = try JSONEncoder().encode(game)
+        var legacy = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(game)) as? [String: Any])
+        var legacyStation = try #require(legacy["station"] as? [String: Any])
+        var legacyOrders = try #require(legacyStation["orders"] as? [[String: Any]])
+        let mixedIndex = try #require(legacyOrders.firstIndex { $0["id"] as? Int == mixed.id })
+        legacyOrders[mixedIndex]["additionalItems"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([stone]))
+        legacyStation["orders"] = legacyOrders
+        legacy["station"] = legacyStation
+        let saved = try JSONSerialization.data(withJSONObject: legacy)
 
         func resumed(at time: Date) throws -> MergeGame {
             var restored = try JSONDecoder().decode(MergeGame.self, from: saved)
@@ -195,6 +202,7 @@ struct ProcessedOrderTests {
         #expect(atReset.station.orderBatch == oldStation.orderBatch)
         let newDaily = try #require(atReset.station.orders.first { $0.isDaily })
         #expect(newDaily.id != oldDaily.id)
+        #expect((1...2).contains(newDaily.requiredCells.count))
         #expect(atReset.station.displayOrders.filter(\.isDaily) == [newDaily])
         #expect(atReset.station.displayOrders.filter { !$0.isDaily } == oldStation.displayOrders.filter { !$0.isDaily })
 

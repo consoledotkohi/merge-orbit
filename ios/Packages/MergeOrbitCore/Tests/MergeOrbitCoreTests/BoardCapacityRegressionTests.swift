@@ -117,7 +117,7 @@ struct BoardCapacityRegressionTests {
         let orders = play.game.station.orders
         let count = chapter == 2 ? 6 : chapter == 4 ? 7 : 8
         try #require(orders.count == count)
-        #expect(orders.allSatisfy { (1...3).contains($0.items.count) })
+        #expect(orders.allSatisfy { (1...2).contains($0.requiredCells.count) })
         #expect(orders.flatMap(\.items).allSatisfy { unlocked.contains($0.chain) })
         if chapter == 7 {
             #expect(orders.filter { $0.items.map(\.level) == [5, 5] }.count == 3)
@@ -136,6 +136,7 @@ struct BoardCapacityRegressionTests {
             #expect((receipt.completedOrderBatch != nil) == (remaining == 0))
             try play.reload()
             #expect(play.game.station.orders.count == (remaining == 0 ? count : remaining))
+            #expect(play.game.station.orders.allSatisfy { (1...2).contains($0.requiredCells.count) })
             #expect(play.game.deliver(orderID: order.id, now: play.now, using: &play.rng) == nil)
         }
         let batch = try #require(play.game.station.lastCompletedOrderBatch)
@@ -410,19 +411,19 @@ struct BoardCapacityRegressionTests {
         }
 
         let spareStorage = try replace(station, full: false)
-        #expect(spareStorage.orders[0].items.count == 3)
+        #expect(spareStorage.orders[0].requiredCells.count == 2)
         var paid = station
         paid.credit(.credits(50))
         let charged = paid.replace(id: station.orders[0].id, board: board, storageFull: true,
                                    chapter: 6, now: now, maxCost: 50)
         try #require(charged)
         #expect(paid.credits == 0)
-        #expect(paid.orders[0].items.count == 3)
+        #expect(paid.orders[0].requiredCells.count == 2)
 
         let rescued = try replace(station)
         #expect(rescued.orders[0].items == [seed])
         let alreadyReady = try replace(rescued)
-        #expect(alreadyReady.orders[0].items.count == 3)
+        #expect(alreadyReady.orders[0].requiredCells.count == 2)
 
         let inRange = Item(chain: .miner, level: 6)
         board[cells[4]] = .item(inRange)
@@ -430,6 +431,6 @@ struct BoardCapacityRegressionTests {
         #expect(preferred.orders[0].items == [inRange])
         board[cells[5]] = .special(SpecialGenerator(kind: .capsule, level: 1))
         let consumable = try replace(station)
-        #expect(consumable.orders[0].items.count == 3)
+        #expect(consumable.orders[0].requiredCells.count == 2)
     }
 }

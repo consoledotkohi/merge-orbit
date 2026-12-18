@@ -10,8 +10,8 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public let id: Int
     // 이전 저장 파일은 첫 아이템만 가진다. 나머지 항목은 수량만큼 반복한다.
     public let item: Item
-    private let additionalItems: [Item]?
-    public let processedItem: ProcessedItem?
+    private var additionalItems: [Item]?
+    public private(set) var processedItem: ProcessedItem?
     fileprivate var processingStarted: Bool?
     public let isDaily: Bool
     public let freeReplacementAt: Date
@@ -20,6 +20,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     /** 체인과 무관하게 찾아온 손님 (챕터 7의 올드 루멘, 노바). 이전 저장에는 없다 */
     private let visitor: GuestSpecies?
     private var finale: Bool?
+    fileprivate var keepsLegacyDailyRequest: Bool?
     public var isFinale: Bool { finale == true }
 
     init(id: Int, item: Item, additionalItems: [Item] = [], isDaily: Bool,
@@ -30,11 +31,43 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         self.visitor = visitor
         self.id = id
         self.item = item
-        self.additionalItems = additionalItems.isEmpty ? nil : additionalItems
+        self.additionalItems = additionalItems
         self.isDaily = isDaily
         self.freeReplacementAt = freeReplacementAt
         self.expressUntil = expressUntil
         self.preferencesUnlocked = preferencesUnlocked ? true : nil
+        limitRequirements()
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(Int.self, forKey: .id)
+        item = try values.decode(Item.self, forKey: .item)
+        additionalItems = try values.decodeIfPresent([Item].self, forKey: .additionalItems)
+        processedItem = try values.decodeIfPresent(ProcessedItem.self, forKey: .processedItem)
+        processingStarted = try values.decodeIfPresent(Bool.self, forKey: .processingStarted)
+        isDaily = try values.decode(Bool.self, forKey: .isDaily)
+        freeReplacementAt = try values.decode(Date.self, forKey: .freeReplacementAt)
+        expressUntil = try values.decodeIfPresent(Date.self, forKey: .expressUntil)
+        preferencesUnlocked = try values.decodeIfPresent(Bool.self, forKey: .preferencesUnlocked)
+        visitor = try values.decodeIfPresent(GuestSpecies.self, forKey: .visitor)
+        finale = try values.decodeIfPresent(Bool.self, forKey: .finale)
+        keepsLegacyDailyRequest = try values.decodeIfPresent(Bool.self, forKey: .keepsLegacyDailyRequest)
+        if !isFinale, processedItem == nil, (additionalItems?.count ?? 0) >= 3 {
+            keepsLegacyDailyRequest = true
+        }
+        limitRequirements()
+    }
+
+    private mutating func limitRequirements() {
+        if isFinale {
+            processedItem = nil
+            additionalItems = item == .lighthouseEmber ? nil : [.lighthouseEmber]
+        } else if processedItem != nil {
+            additionalItems = nil
+        } else {
+            additionalItems = additionalItems?.first.map { [$0] }
+        }
     }
 
     func withDailyStatus(_ isDaily: Bool) -> Self {
@@ -43,6 +76,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
                            preferencesUnlocked: preferencesUnlocked == true, visitor: visitor, isFinale: isFinale,
                            processedItem: processedItem)
         updated.processingStarted = processingStarted
+        updated.keepsLegacyDailyRequest = keepsLegacyDailyRequest
         return updated
     }
 
@@ -379,40 +413,21 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     /// 급행은 단일 체인으로 발급해 만료 시 일반 주문이 된다.
     private func requirements(first: Item, slot: Int, board: Board, chapter: Int,
-                              chains: [ItemChain], express: Bool, easy: Bool, stuck: Bool) -> [Item] {
-        let size: Int
-        switch chapter {
-        case 1: return []
-        case 2: size = slot == 0 ? 1 : 2
-        case 3: size = 2
-        case 4, 5: size = !easy && first.level >= 6 ? 2 + (nextID % 2) : 2
-        default: size = stuck || (!easy && first.level >= 6) ? 3 : 2
-        }
-        guard size > 1 else { return [] }
-        let bulk = projects.completed(Building.workshop) && slot == 3
+                              chains: [ItemChain], express: Bool, easy: Bool) -> [Item] {
+        guard chapter > 1, chapter != 2 || slot != 0 else { return [] }
+        if projects.completed(Building.workshop) && slot == 3 { return [first] }
         let story = projects.completed(Building.library) && slot == 2 && chains.contains(.relic)
         let levels = easy ? first.level...first.level : orderLevels(chapter: chapter)
-        var requested = [first]
-        for index in 1..<size {
-            if bulk && index == 1 {
-                requested.append(first)
-                continue
-            }
-            var pool = chains.filter { chain in !requested.contains { $0.chain == chain } }
-            if express { pool = [first.chain] }
-            if story && index == 1 && first.chain != .relic { pool = [.relic] }
-            if pool.isEmpty { pool = chains }
-            let options = pool.flatMap { chain in
-                levels.compactMap { level -> Item? in
-                    let item = Item(chain: chain, level: level)
-                    return requested.contains(item) ? nil : item
-                }
-            }
-            let onBoard = options.filter { board.count(of: $0) > 0 }
-            let choices = onBoard.isEmpty ? options : onBoard
-            requested.append(choices.isEmpty ? first : choices[(nextID + index) % choices.count])
+        var pool = chains.filter { $0 != first.chain }
+        if express { pool = [first.chain] }
+        if story && first.chain != .relic { pool = [.relic] }
+        if pool.isEmpty { pool = chains }
+        let options = pool.flatMap { chain in
+            levels.map { Item(chain: chain, level: $0) }.filter { $0 != first }
         }
-        return Array(requested.dropFirst())
+        let onBoard = options.filter { board.count(of: $0) > 0 }
+        let choices = onBoard.isEmpty ? options : onBoard
+        return [choices.isEmpty ? first : choices[(nextID + 1) % choices.count]]
     }
 
     private mutating func issue(slot: Int, replacing index: Int? = nil, board: Board,
@@ -451,7 +466,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let express = slot == 1 && projects.completed(Building.merchantGuild)
         let visitor: GuestSpecies? = chapter >= 7 ? [.oldlumen, .nova, nil][nextID % 3] : nil
         var requested = [item] + requirements(first: item, slot: slot, board: board, chapter: chapter,
-                                              chains: producers, express: express, easy: easy, stuck: isStuck)
+                                              chains: producers, express: express, easy: easy)
         let bulk = slot == 3 && projects.completed(Building.workshop)
         let story = slot == 2 && projects.completed(Building.library) && producers.contains(.relic)
         let ordinary = !isDaily && !express && !bulk && !story && visitor == nil && !isStuck
@@ -512,7 +527,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             chains.map { chain in
                 let first = Item(chain: chain, level: level)
                 let items = [first] + requirements(first: first, slot: slot, board: board, chapter: chapter,
-                                                   chains: chains, express: false, easy: easy, stuck: false)
+                                                   chains: chains, express: false, easy: easy)
                 let value = SupplyOrder.value(of: items)
                 return (items: items, value: value, cost: inventory.cost(of: items))
             }
@@ -642,8 +657,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
     private mutating func updateDailyOrder(board: Board, chapter: Int, now: Date, newDay: Bool = false) {
         guard let index = dailyOrderIndex else { return }
         let eligible = dailyCompleted < dailyLimit
-        // 마지막 카드나 구저장의 4품목 카드는 새 일일 횟수를 부여해도 요청을 보존한다.
-        if newDay && eligible && orders.count > 2 && orders[index].items.count <= 3 {
+        // 마지막 카드와 이전 저장에서 보호하던 주문은 갱신 시에도 요청을 유지한다.
+        if newDay && eligible && orders.count > 2 && orders[index].keepsLegacyDailyRequest != true {
             issue(slot: batch?.slots[index] ?? index, replacing: index, board: board,
                   chapter: chapter, now: now, isDaily: true)
         } else if orders[index].isDaily != eligible {
@@ -671,14 +686,11 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let active = board.generatorChains
         let chains = ItemChain.allCases.filter { active.contains($0) }
         let producers = chains.count >= 3 ? chains : ItemChain.allCases
-        let requirements = (0..<min(4, producers.count)).map { offset in
-            let chain = producers[(nextID + offset) % producers.count]
-            return (6...8).map { Item(chain: chain, level: $0) }.first { board.count(of: $0) > 0 }
-                ?? Item(chain: chain, level: 6)
-        }
+        let chain = producers[nextID % producers.count]
+        let first = (6...8).map { Item(chain: chain, level: $0) }.first { board.count(of: $0) > 0 }
+            ?? Item(chain: chain, level: 6)
         nextID += 1
-        orders[index] = SupplyOrder(id: nextID, item: requirements[0],
-                                    additionalItems: Array(requirements.dropFirst()) + [.lighthouseEmber],
+        orders[index] = SupplyOrder(id: nextID, item: first, additionalItems: [.lighthouseEmber],
                                     isDaily: false, freeReplacementAt: now, visitor: .oldlumen, isFinale: true)
     }
 

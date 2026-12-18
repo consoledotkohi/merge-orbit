@@ -170,9 +170,8 @@ extension StarlightTests {
         var game = try game(board: board, stages: stages, credits: 3_000, legacy: true)
         let stairs = try #require(game.buildings.first { $0.id == Building.lighthouseStairs })
         let order = try #require(game.station.orders.first { $0.isFinale })
-        #expect((4...5).contains(order.items.count))
-        #expect(Set(order.items.map(\.chain)).count == order.items.count)
-        #expect(order.items.filter { $0 == .lighthouseEmber }.count == 1)
+        #expect(order.item == Item(chain: ItemChain.allCases[(order.id - 1) % ItemChain.allCases.count], level: 6))
+        #expect(order.requiredCells == [.item(order.item), .item(.lighthouseEmber)])
         let replacementRejected = !game.replaceOrder(id: order.id, now: now + 120)
         #expect(replacementRejected)
         #expect(stairs.requiresFinaleDelivery)
@@ -188,7 +187,16 @@ extension StarlightTests {
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(game))
         var snapshot = try #require(json as? [String: Any])
         snapshot["board"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
+        var station = try #require(snapshot["station"] as? [String: Any])
+        var orders = try #require(station["orders"] as? [[String: Any]])
+        let finaleIndex = try #require(orders.firstIndex { $0["id"] as? Int == order.id })
+        let legacyExtras = [Item(chain: .cometTank, level: 6), Item(chain: .plasma, level: 6), .lighthouseEmber]
+        orders[finaleIndex]["additionalItems"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(legacyExtras))
+        station["orders"] = orders
+        snapshot["station"] = station
         game = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        let migrated = try #require(game.station.orders.first { $0.isFinale })
+        #expect(migrated.id == order.id && migrated.requiredCells == order.requiredCells)
         var rng = FixedRandom(value: .max)
         let delivered = game.deliver(orderID: order.id, now: now, using: &rng)?.order.isFinale == true
         #expect(delivered)

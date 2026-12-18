@@ -96,7 +96,7 @@ struct OrderReplacementTests {
         #expect(next.replacementCost(at: start.addingTimeInterval(StationProgress.freeWait)) == 0)
     }
 
-    /// 3챕터부터는 모든 주문이 두 개 이상을 요구한다. 보드에 한 개뿐이어도 막히지 않아야 한다.
+    /// 3챕터부터는 보통 주문이 두 개를 요구한다. 보드에 한 개뿐이어도 막히지 않아야 한다.
     @Test(arguments: [
         [Item(chain: .hydrofarm, level: 4)],
         [Item(chain: .miner, level: 5), Item(chain: .hydrofarm, level: 3)],
@@ -104,7 +104,7 @@ struct OrderReplacementTests {
     ])
     func compoundChapterUnblocksWithWhateverTheBoardHolds(items: [Item]) throws {
         let open = openGame(chapter: 3)
-        try #require(open.station.orders.allSatisfy { $0.items.count >= 2 })
+        try #require(open.station.orders.allSatisfy { $0.requiredCells.count == 2 })
         var game = try replacing(open, board: stuckBoard(items))
         try #require(game.board.isStuck)
         try #require(!hasReadyOrder(game))
@@ -143,7 +143,7 @@ struct OrderReplacementTests {
         try #require(board.isStuck)
         try #require(!hasReadyOrder(withRoom))
         #expect(withRoom.replaceOrder(id: order.id, now: order.freeReplacementAt) == true)
-        #expect(withRoom.station.orders[0].items == items)
+        #expect(withRoom.station.orders[0].items == Array(items.prefix(2)))
         #expect(withoutRoom.replaceOrder(id: order.id, now: order.freeReplacementAt) == true)
         #expect(withoutRoom.station.orders[0].items == [items[0]])
     }
