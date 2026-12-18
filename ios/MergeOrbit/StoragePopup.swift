@@ -247,7 +247,7 @@ struct StoragePopup: View {
     }
 
     private var closeButton: some View {
-        CloseButton(label: "창고 닫기", size: .glyph, boundsPointerInput: true, action: close)
+        CloseButton(label: "창고 닫기", size: .glyph, action: close)
             .accessibilityIdentifier("storage.close")
     }
 }

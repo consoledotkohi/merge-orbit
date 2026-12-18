@@ -28,6 +28,10 @@ struct ProfileSheet: View {
     @ScaledMetric(relativeTo: .headline) private var nameSize = 18.0
     @ScaledMetric(relativeTo: .caption) private var levelSize = 14.0
 
+    private var showsChildScreen: Bool {
+        showsPortraits || showsCatalog || showsWardrobe || guest != nil
+    }
+
     var body: some View {
         let station = store.game.station
         VStack(spacing: 10) {
@@ -68,7 +72,11 @@ struct ProfileSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("프로필, 레벨 \(station.level), 경험치 \(station.experience) / \(station.experiencePerLevel)")
-                CloseButton(label: "프로필 닫기") { dismiss() }
+                CloseButton(label: "프로필 닫기") {
+                    guard !showsChildScreen else { return }
+                    dismiss()
+                }
+                .disabled(showsChildScreen)
             }
             .padding(8)
             .background { ClaySurface(radius: 18) }

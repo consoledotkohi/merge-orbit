@@ -131,19 +131,11 @@ struct CloseButton: View {
     var label = "닫기"
     var size: Size = .standard
     var tone: ClaySurface.Tone = .selected
-    var boundsPointerInput = false
     let action: () -> Void
 
     var body: some View {
-        Group {
-            if boundsPointerInput {
-                BoundedButton(actionID: label, style: ClayPressStyle(), action: action) { face }
-            } else {
-                Button(action: action) { face }
-                    .buttonStyle(ClayPressStyle())
-            }
-        }
-        .accessibilityLabel(label)
+        BoundedButton(actionID: label, style: ClayPressStyle(), action: action) { face }
+            .accessibilityLabel(label)
     }
 
     private var face: some View {

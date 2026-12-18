@@ -548,7 +548,7 @@ private struct StarlightPanel<Content: View>: View {
                     .padding(.horizontal, showsClose ? 44 : 0)
                     .overlay(alignment: .trailing) {
                         if showsClose {
-                            CloseButton(label: closeLabel, boundsPointerInput: titleFocus != nil, action: close)
+                            CloseButton(label: closeLabel, action: close)
                         }
                     }
                     .padding([.horizontal, .top], 13)

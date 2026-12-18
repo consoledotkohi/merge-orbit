@@ -137,7 +137,7 @@ struct WardrobeScreen: View {
             .frame(maxWidth: .infinity)
             .frame(height: 52)
             .overlay(alignment: .trailing) {
-                CloseButton(label: "옷장 닫기", boundsPointerInput: true) {
+                CloseButton(label: "옷장 닫기") {
                     guard acceptsInput else { return }
                     closeWardrobe()
                 }

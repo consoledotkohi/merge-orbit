@@ -46,8 +46,7 @@ struct CatalogScreen: View {
                     .frame(maxWidth: .infinity, minHeight: 51)
                     .accessibilityFocused($detailFocused)
                     .overlay(alignment: .trailing) {
-                        CloseButton(label: target == nil ? "도감 닫기" : "아이템 상세 닫기",
-                                    boundsPointerInput: true) {
+                        CloseButton(label: target == nil ? "도감 닫기" : "아이템 상세 닫기") {
                             close(target)
                         }
                         .id(target)

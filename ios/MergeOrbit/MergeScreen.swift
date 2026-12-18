@@ -758,7 +758,7 @@ private struct EnergyPanel: View {
     private var panelContent: some View {
         let energy = store.game.energy
         return VStack(spacing: 8) {
-            ClayPopupHeader(close: CloseButton(label: "에너지 패널 닫기", boundsPointerInput: true, action: close)) {
+            ClayPopupHeader(close: CloseButton(label: "에너지 패널 닫기", action: close)) {
                 Label {
                     Text("\(Text("에너지").font(.jua(.headline))) \(energy.current) / \(Energy.capacity)")
                 } icon: {
