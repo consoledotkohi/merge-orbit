@@ -32,6 +32,7 @@ struct ShopScreen: View {
     let tab: Tab
     var cosmeticID: String? = nil
     @State private var visibleSection: Tab = .convenience
+    @State private var requestedSection: Tab?
     @State private var entered = false
     @State private var preview: CosmeticItem?
     @State private var showsEnergyBoxInfo = false
@@ -72,7 +73,7 @@ struct ShopScreen: View {
                     header(width: viewport.size.width)
                     sectionButtons(proxy: proxy)
                     GeometryReader { shelves in
-                        ScrollView {
+                        observeShelfDrag(ScrollView {
                             VStack(spacing: 18) {
                                 shelf(.convenience) { conveniences(columns: columns, purchase: purchase) }
                                 shelf(.cosmetic) { cosmetics(columns: columns, purchase: purchase) }
@@ -83,12 +84,15 @@ struct ShopScreen: View {
                             }
                             .padding(.horizontal, 2)
                             .padding(.bottom, 24)
-                        }
+                        })
                         .coordinateSpace(name: Self.scrollSpace)
                         .accessibilityIdentifier("shop.shelves")
                         .onPreferenceChange(ShopSectionOffsets.self) { offsets in
                             if let section = Self.sections.last(where: { (offsets[$0] ?? .infinity) <= 8 }) {
                                 visibleSection = section
+                            }
+                            if let requestedSection, let top = offsets[requestedSection], abs(top) <= 8 {
+                                self.requestedSection = nil
                             }
                         }
                     }
@@ -100,7 +104,7 @@ struct ShopScreen: View {
                             proxy.scrollTo(cosmeticID, anchor: .top)
                         } else if tab != .cosmetic && tab != .convenience {
                             await Task.yield()
-                            proxy.scrollTo(tab, anchor: .top)
+                            jump(to: tab, using: proxy, animated: false)
                         }
                     }
                 }
@@ -143,11 +147,9 @@ struct ShopScreen: View {
             : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             ForEach(Self.sections, id: \.self) { section in
-                ClayTabButton(selected: visibleSection == section, tone: section.tone, idleTone: .cream,
-                              radius: 14, pressDepth: 2) {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
-                        proxy.scrollTo(section, anchor: .top)
-                    }
+                ClayTabButton(id: section, selected: (requestedSection ?? visibleSection) == section,
+                              tone: section.tone, idleTone: .cream, radius: 14, pressDepth: 2) {
+                    jump(to: section, using: proxy, animated: !reduceMotion)
                 } label: {
                     Text(section.title)
                         .font(.jua(.subheadline))
@@ -156,9 +158,34 @@ struct ShopScreen: View {
                         .padding(.horizontal, 3)
                         .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
                 }
-                .accessibilityValue(visibleSection == section ? "선택됨" : "")
                 .accessibilityIdentifier("shop.jump.\(section)")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func observeShelfDrag<Content: View>(_ content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { requestedSection = nil }
+            }
+        } else {
+            content.simultaneousGesture(DragGesture().onChanged { _ in requestedSection = nil })
+        }
+    }
+
+    private func jump(to section: Tab, using proxy: ScrollViewProxy, animated: Bool) {
+        guard animated else {
+            requestedSection = nil
+            visibleSection = section
+            proxy.scrollTo(section, anchor: .top)
+            return
+        }
+        // The scroll view can keep moving after SwiftUI's animation completion.
+        // Release the requested selection when its shelf arrives or a drag takes over.
+        requestedSection = section
+        withAnimation(.easeInOut(duration: 0.28)) {
+            proxy.scrollTo(section, anchor: .top)
         }
     }
 

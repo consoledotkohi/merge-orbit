@@ -470,6 +470,7 @@ struct ClayCloseGlyph: View {
 }
 
 struct ClayTabButton<Label: View>: View {
+    let id: AnyHashable
     let selected: Bool
     var tone: ClaySurface.Tone = .selected
     var idleTone: ClaySurface.Tone?
@@ -480,7 +481,7 @@ struct ClayTabButton<Label: View>: View {
     @ViewBuilder let label: () -> Label
 
     var body: some View {
-        Button(action: action) {
+        BoundedButton(actionID: id, style: ClayPressStyle(depth: pressDepth), action: action) {
             label()
                 .background {
                     if let fill = selected ? tone : idleTone {
@@ -489,7 +490,6 @@ struct ClayTabButton<Label: View>: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(ClayPressStyle(depth: pressDepth))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

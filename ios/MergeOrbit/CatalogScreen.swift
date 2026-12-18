@@ -163,7 +163,7 @@ struct CatalogScreen: View {
     private func categories(expansion: CGFloat) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
             ForEach(ItemChain.catalogChains, id: \.self) { option in
-                ClayTabButton(selected: chain == option, elevation: .low) {
+                ClayTabButton(id: option, selected: chain == option, elevation: .low) {
                     chain = option
                 } label: {
                     VStack(spacing: 1) {

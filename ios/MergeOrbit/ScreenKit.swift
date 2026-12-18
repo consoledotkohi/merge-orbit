@@ -143,7 +143,7 @@ struct TabPills<Tab: Hashable>: View {
     private func buttons(singleLine: Bool) -> some View {
         ForEach(tabs, id: \.0) { tab, title in
             let selected = tab == selection
-            ClayTabButton(selected: selected) {
+            ClayTabButton(id: tab, selected: selected) {
                 withAnimation(reduced ? nil : .easeInOut(duration: 0.2)) { selection = tab }
             } label: {
                 Text(title)
