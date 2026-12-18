@@ -32,24 +32,51 @@ private struct OrderCounterLayout {
     let width: CGFloat
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
-    var portraitDiameter: CGFloat { min(68, portraitHeight, ticketWidth) }
-    var ticketWidth: CGFloat { max(Self.touch, (width - 2 * Self.spacing) / 3) }
+    var portraitDiameter: CGFloat { min(portraitHeight, ticketWidth) }
+    var ticketWidth: CGFloat { Self.ticketWidth(in: width) }
+    static func ticketWidth(in width: CGFloat) -> CGFloat {
+        max(touch, (width - 2 * spacing) / 3)
+    }
+
     var artworkHeight: CGFloat { ticketHeight + 4 }
-    static let artworkOffset: CGFloat = 2
+    // The opaque tip and base are inset two rows in the 220px ticket artwork.
+    static func artworkEdgeInset(ticketHeight: CGFloat) -> CGFloat {
+        (ticketHeight + 4) * 2 / 220
+    }
+    var artworkOverlap: CGFloat { 0.5 + Self.artworkEdgeInset(ticketHeight: ticketHeight) }
+    var artworkOffset: CGFloat { 2 - artworkOverlap }
     // The opaque body is centered near row 130 of the 220px source.
     var itemOffsetY: CGFloat {
-        min((Self.touch - Self.artwork) / 2, Self.artworkOffset + artworkHeight * 20 / 220)
+        min((Self.touch - Self.artwork) / 2, 2 + artworkHeight * 20 / 220) - artworkOverlap
     }
-    var itemTop: CGFloat { (ticketHeight - Self.artwork) / 2 + itemOffsetY }
+    // Visible ticket body in the approved artwork, excluding the tail and cast shadow.
+    var singleItemOffset: CGSize {
+        let body = CGRect(x: ticketWidth * 1.5 / 106.333, y: artworkHeight * 10.6 / 66,
+                          width: ticketWidth * 100 / 106.333, height: artworkHeight * 51 / 66)
+        return CGSize(width: body.minX + body.width * 0.483 - ticketWidth / 2,
+                      height: body.minY + body.height * 0.547 - artworkOverlap - ticketHeight / 2)
+    }
+
+    var readyBadgeSize: CGFloat { portraitHeight < 64 ? 17 : 23 }
+    var readyBadgeTop: CGFloat { portraitHeight < 64 ? -6 : 3.5 }
 }
 
 struct OrderStrip: View {
-    static var minimumTicketHeight: CGFloat { OrderCounterLayout.touch }
+    nonisolated static var minimumTicketHeight: CGFloat { OrderCounterLayout.touch }
+
+    nonisolated static func maximumPortraitHeight(in width: CGFloat) -> CGFloat {
+        min(90, OrderCounterLayout.ticketWidth(in: width))
+    }
+
+    static func ticketBottomBleed(ticketHeight: CGFloat) -> CGFloat {
+        3.5 - 2 * OrderCounterLayout.artworkEdgeInset(ticketHeight: ticketHeight)
+    }
 
     let store: GameStore
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
     @Binding var orderToReveal: Int?
+    let promotionSuspended: Bool
     let presentDelivery: (DeliveryPresentation) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var replacement: ReplacementPresentation?
@@ -59,17 +86,32 @@ struct OrderStrip: View {
     /** 화면에 그리는 카드 순서. 떠나는 카드는 스냅샷을 들고 빈자리를 지킨다. */
     @State private var slots: [Slot]
     @State private var displayedBatch: Int
+    @State private var canonicalIDs: [Int]
     @State private var guestResponding = false
     @State private var deliveryTask: Task<Void, Never>?
+    @State private var pendingPromotion: Set<Int> = []
+    @State private var promotedIDs: Set<Int> = []
+    @State private var promotionPhase: CGFloat = 0
+    @State private var promotionInProgress = false
+    @State private var scrollInProgress = false
+    @State private var revealInProgress = false
+    @GestureState private var legacyScrollDrag = false
+    @State private var legacyScrollOffset: CGFloat = 0
+    @State private var modalInProgress = false
+
+    private static let promotionAnimation = Animation.timingCurve(0.36, 0, 0.22, 1, duration: 0.57)
 
     init(store: GameStore, portraitHeight: CGFloat, ticketHeight: CGFloat, orderToReveal: Binding<Int?>,
-         presentDelivery: @escaping (DeliveryPresentation) -> Void) {
+         promotionSuspended: Bool, presentDelivery: @escaping (DeliveryPresentation) -> Void) {
         self.store = store
         self.portraitHeight = portraitHeight
         self.ticketHeight = ticketHeight
+        self.promotionSuspended = promotionSuspended
         self.presentDelivery = presentDelivery
         _orderToReveal = orderToReveal
-        _slots = State(initialValue: store.game.station.displayOrders.map { Slot(id: $0.id) })
+        let ids = store.game.station.displayOrders.map(\.id)
+        _slots = State(initialValue: ids.map { Slot(id: $0) })
+        _canonicalIDs = State(initialValue: ids)
         _displayedBatch = State(initialValue: store.game.station.orderBatch.number)
     }
 
@@ -106,7 +148,14 @@ struct OrderStrip: View {
         let groups: [Requirement]
     }
 
-    private var hasModal: Bool { recipePresentation != nil || replacement != nil }
+    private var cardInputLocked: Bool { deliveryInProgress || promotionInProgress || modalInProgress }
+    private var promotionBlocked: Bool {
+        cardInputLocked || scrollInProgress || revealInProgress || promotionSuspended || orderToReveal != nil
+    }
+
+    private var readiness: [Int: Bool] {
+        Dictionary(uniqueKeysWithValues: orders.map { ($0.id, $0.isReady(on: store.game.board)) })
+    }
 
     private var orders: [SupplyOrder] { store.game.station.displayOrders }
 
@@ -148,21 +197,28 @@ struct OrderStrip: View {
     var body: some View {
         GeometryReader { proxy in
             let layout = OrderCounterLayout(width: proxy.size.width, portraitHeight: portraitHeight, ticketHeight: ticketHeight)
+            let revealTarget = scrollInProgress || cardInputLocked ? nil : orderToReveal
             ScrollViewReader { scrollProxy in
-                ScrollView(.horizontal) {
+                observeScroll(ScrollView(.horizontal) {
                     HStack(spacing: OrderCounterLayout.spacing) {
                         ForEach(slots) { slot in
                             if let order = slot.leaving ?? orders.first(where: { $0.id == slot.id }) {
                                 cell(order, departing: slot.leaving != nil, layout: layout)
+                                    .modifier(OrderPromotionLift(progress: promotionPhase,
+                                                                 lifted: promotedIDs.contains(slot.id) && !reduced))
+                                    .zIndex(promotedIDs.contains(slot.id) ? 1 : 0)
                                     .onGeometryChange(for: CGRect?.self) { geometry in
-                                        guard slot.leaving == nil, slot.id == orderToReveal else { return nil }
+                                        guard slot.leaving == nil, slot.id == revealTarget else { return nil }
                                         return geometry.frame(in: .named("orderViewport"))
                                     } action: { frame in
                                         guard let frame, frame.width > 0, orderToReveal == slot.id else { return }
                                         orderToReveal = nil
                                         if frame.maxX <= 0 || frame.minX >= layout.width {
-                                            withAnimation(reduced ? nil : .easeInOut(duration: 0.22)) {
+                                            revealInProgress = true
+                                            withAnimation(reduced ? nil : .easeInOut(duration: 0.22), completionCriteria: .removed) {
                                                 scrollProxy.scrollTo(slot.id, anchor: .center)
+                                            } completion: {
+                                                revealInProgress = false
                                             }
                                         }
                                     }
@@ -172,15 +228,21 @@ struct OrderStrip: View {
                     }
                     .scrollTargetLayout()
                     .frame(minWidth: layout.width)
+                    .onGeometryChange(for: CGFloat?.self) { geometry in
+                        if #available(iOS 18, *) { return nil }
+                        return geometry.frame(in: .named("orderViewport")).minX
+                    } action: { offset in
+                        if let offset { legacyScrollOffset = offset }
+                    }
                 }
-                .scrollDisabled(deliveryInProgress)
+                .scrollDisabled(deliveryInProgress || promotionInProgress)
                 .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollClipDisabled()
                 .clipShape(HorizontalClip())
                 .coordinateSpace(name: "orderViewport")
-                .id(displayedBatch)
+                .id(displayedBatch))
             }
         }
         .frame(height: height)
@@ -191,16 +253,27 @@ struct OrderStrip: View {
         .onChange(of: orderToReveal, initial: true) { _, target in
             if let target, !orders.contains(where: { $0.id == target }) { orderToReveal = nil }
         }
+        .onChange(of: readiness) { before, after in
+            pendingPromotion = pendingPromotion.filter { after[$0] == true }
+            for (id, ready) in after where ready && before[id] == false {
+                pendingPromotion.insert(id)
+            }
+            promoteReadyOrders()
+        }
+        .onChange(of: promotionBlocked) { _, blocked in
+            if !blocked { promoteReadyOrders() }
+        }
         .onAppear { settleImmediately() }
         .onDisappear { settleImmediately() }
         .onChange(of: reduced) { _, isReduced in
             if isReduced && deliveryInProgress { settleImmediately(complete: true) }
         }
-        .sheet(item: $replacement) {
+        .sheet(item: $replacement, onDismiss: { modalInProgress = false }) {
             replacementSheet($0)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .fullScreenCover(item: $recipePresentation, onDismiss: {
+            modalInProgress = false
             focusedRequirement = recipeOrigin
             recipeOrigin = nil
         }) { presentation in
@@ -215,6 +288,58 @@ struct OrderStrip: View {
             .dynamicTypeSize(MergeOrbitApp.gameTextSize)
             .presentationBackground(.clear)
             .interactiveDismissDisabled()
+        }
+    }
+
+    @ViewBuilder
+    private func observeScroll<Content: View>(_ content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.onScrollPhaseChange { _, phase in
+                scrollInProgress = phase != .idle
+            }
+        } else {
+            content.simultaneousGesture(
+                DragGesture().updating($legacyScrollDrag) { _, tracking, _ in tracking = true }
+            )
+            .task(id: LegacyScrollState(dragging: legacyScrollDrag, offset: legacyScrollOffset)) {
+                if legacyScrollDrag {
+                    scrollInProgress = true
+                } else if scrollInProgress {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    if !Task.isCancelled { scrollInProgress = false }
+                }
+            }
+        }
+    }
+
+    private struct LegacyScrollState: Equatable {
+        let dragging: Bool
+        let offset: CGFloat
+    }
+
+    private func promoteReadyOrders() {
+        guard !promotionBlocked, !pendingPromotion.isEmpty else { return }
+        let ready = readiness
+        let promoted = slots.filter { pendingPromotion.contains($0.id) && ready[$0.id] == true }
+        pendingPromotion.removeAll()
+        let ids = Set(promoted.map(\.id))
+        let destination = promoted + slots.filter { !ids.contains($0.id) }
+        guard destination != slots else { return }
+        if reduced {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { slots = destination }
+            return
+        }
+
+        promotedIDs = ids
+        promotionInProgress = true
+        withAnimation(Self.promotionAnimation, completionCriteria: .removed) {
+            slots = destination
+            promotionPhase = 1 - promotionPhase
+        } completion: {
+            promotedIDs.removeAll()
+            promotionInProgress = false
         }
     }
 
@@ -319,7 +444,7 @@ struct OrderStrip: View {
 
     private func deliver(_ order: SupplyOrder, groups: [Requirement], row: RequirementRow,
                          layout: OrderCounterLayout, frame: CGRect) {
-        guard !hasModal, !deliveryInProgress, order.isReady(on: store.game.board),
+        guard !cardInputLocked, order.isReady(on: store.game.board),
               let index = slots.firstIndex(where: { $0.id == order.id && $0.leaving == nil }) else { return }
         let previousCredits = store.game.station.credits
         guard let result = store.deliver(orderID: order.id) else { return }
@@ -374,8 +499,11 @@ struct OrderStrip: View {
 
     private func flushArrivals(afterDelivery: Bool = false) {
         guard !deliveryInProgress || afterDelivery else { return }
-        let next = orders.map { Slot(id: $0.id) }
         let batch = store.game.station.orderBatch.number
+        let ids = orders.map(\.id)
+        let next = reconciledSlots(batch: batch, ids: ids)
+        canonicalIDs = ids
+        if batch != displayedBatch { pendingPromotion.removeAll() }
         guard next != slots || batch != displayedBatch else { return }
         let hasNewOrders = next.contains { new in !slots.contains { $0.id == new.id } }
         withAnimation(reduced ? nil : .easeInOut(duration: Double(DeliveryTiming.settleMilliseconds) / 1_000)) {
@@ -383,6 +511,28 @@ struct OrderStrip: View {
             displayedBatch = batch
         }
         if hasNewOrders, !reduced { Haptics.land() }
+    }
+
+    private func reconciledSlots(batch: Int, ids: [Int]) -> [Slot] {
+        guard batch == displayedBatch else { return ids.map { Slot(id: $0) } }
+        let currentIDs = Set(ids)
+        // Same-size updates replace a canonical slot. Keep the replacement in the
+        // corresponding visual slot even if a different card moved to the front.
+        var replacements: [Int: Int] = [:]
+        if canonicalIDs.count == ids.count {
+            let previousIDs = Set(canonicalIDs)
+            for (oldID, newID) in zip(canonicalIDs, ids)
+                where !currentIDs.contains(oldID) && !previousIDs.contains(newID) {
+                replacements[oldID] = newID
+            }
+        }
+        let retained: [Slot] = slots.compactMap { slot in
+            guard slot.leaving == nil else { return nil }
+            if currentIDs.contains(slot.id) { return slot }
+            return replacements[slot.id].map { Slot(id: $0) }
+        }
+        let retainedIDs = Set(retained.map(\.id))
+        return retained + ids.filter { !retainedIDs.contains($0) }.map { Slot(id: $0) }
     }
 
     private func settleImmediately(complete: Bool = false) {
@@ -395,13 +545,18 @@ struct OrderStrip: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             guestResponding = false
-            slots = orders.map { Slot(id: $0.id) }
-            displayedBatch = store.game.station.orderBatch.number
+            let batch = store.game.station.orderBatch.number
+            let ids = orders.map(\.id)
+            slots = reconciledSlots(batch: batch, ids: ids)
+            canonicalIDs = ids
+            displayedBatch = batch
+            pendingPromotion.removeAll()
         }
     }
 
     private func openRecipe(_ request: RecipeRequest, origin: RecipeRequest, groups: [Requirement] = []) {
-        guard !hasModal, !deliveryInProgress, let root = request.cell ?? groups.first?.cell else { return }
+        guard !cardInputLocked, let root = request.cell ?? groups.first?.cell else { return }
+        modalInProgress = true
         recipeOrigin = origin
         recipePresentation = RecipePresentation(id: request, root: root, groups: groups)
     }
@@ -434,13 +589,17 @@ struct OrderStrip: View {
             alignment(index: index) * (OrderCounterLayout.artwork + artworkGap)
         }
 
-        func buttonArtworkOffset(index: Int) -> CGFloat {
-            artworkOffset(index: index) - alignment(index: index) * (OrderCounterLayout.touch + buttonGap)
+        func buttonArtworkOffset(index: Int) -> CGSize {
+            if count == 1 { return layout.singleItemOffset }
+            return CGSize(width: artworkOffset(index: index) - alignment(index: index) * (OrderCounterLayout.touch + buttonGap),
+                          height: layout.itemOffsetY)
         }
 
         func artworkCenter(index: Int, in frame: CGRect, portraitHeight: CGFloat) -> CGPoint {
-            let x = frame.midX + artworkOffset(index: index)
-            let y = frame.minY + portraitHeight + layout.ticketHeight / 2 + layout.itemOffsetY
+            let offset = count == 1 ? layout.singleItemOffset
+                : CGSize(width: artworkOffset(index: index), height: layout.itemOffsetY)
+            let x = frame.midX + offset.width
+            let y = frame.minY + portraitHeight + layout.ticketHeight / 2 + offset.height
             return CGPoint(x: x, y: y)
         }
     }
@@ -517,7 +676,7 @@ struct OrderStrip: View {
         let touchWidth = max(OrderCounterLayout.touch, layout.portraitDiameter)
         let touchHeight = max(OrderCounterLayout.touch, layout.portraitHeight)
         let activation = OrderGuestActivation(order: order, ready: ready,
-                                              enabled: !hasModal && !deliveryInProgress)
+                                              enabled: !cardInputLocked)
         let isCurrent = {
             orders.first(where: { $0.id == order.id }) == order
                 && order.isReady(on: store.game.board) == ready
@@ -587,7 +746,8 @@ struct OrderStrip: View {
     }
 
     private func openDetails(_ order: SupplyOrder) {
-        guard !hasModal, !deliveryInProgress, orders.contains(where: { $0.id == order.id }) else { return }
+        guard !cardInputLocked, orders.contains(where: { $0.id == order.id }) else { return }
+        modalInProgress = true
         replacement = ReplacementPresentation(order: order)
     }
 
@@ -601,8 +761,7 @@ struct OrderStrip: View {
                     HStack(spacing: row.buttonGap) {
                         ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                             requirementButton(group, orderID: order.id, departing: departing,
-                                              artworkOffset: CGSize(width: row.buttonArtworkOffset(index: index),
-                                                                    height: layout.itemOffsetY))
+                                              artworkOffset: row.buttonArtworkOffset(index: index))
                         }
                     }
                 } else {
@@ -611,23 +770,34 @@ struct OrderStrip: View {
             }
             .frame(width: layout.ticketWidth, height: layout.ticketHeight)
             .background {
-                Image(decorative: "clay-order-ticket")
-                    .resizable()
+                let ticket = Image(decorative: "clay-order-ticket").resizable()
+                ticket
+                    .overlay {
+                        if ready && !departing {
+                            ticket
+                                .overlay {
+                                    LinearGradient(colors: [
+                                        Color(red: 193 / 255, green: 1, blue: 228 / 255),
+                                        Color(red: 128 / 255, green: 237 / 255, blue: 193 / 255)
+                                    ], startPoint: .top, endPoint: .bottom)
+                                    .blendMode(.multiply)
+                                }
+                                .compositingGroup()
+                                .mask { ticket }
+                                .opacity(0.73)
+                                .transition(.identity)
+                        }
+                    }
                     .frame(width: layout.ticketWidth, height: layout.artworkHeight)
-                    .offset(y: OrderCounterLayout.artworkOffset)
+                    .offset(y: layout.artworkOffset)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             .overlay(alignment: .topTrailing) {
                 if ready && !departing {
-                    let badgeSize: CGFloat = 16
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .black))
-                        .foregroundStyle(ToyPlanetSurface.ink)
-                        .frame(width: badgeSize, height: badgeSize)
-                        .background(ToyPlanetPanels.panelMint, in: Circle())
-                        .padding(.trailing, 6)
-                        .offset(y: layout.itemTop - badgeSize - 1)
+                    ClayCheckBadge(size: layout.readyBadgeSize)
+                        .padding(.trailing, 1)
+                        .offset(y: layout.readyBadgeTop)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                         .transition(.identity)
@@ -635,12 +805,26 @@ struct OrderStrip: View {
             }
         }
         .buttonStyle(ClayPressStyle(depth: 0))
-        .disabled(deliveryInProgress)
+        .disabled(cardInputLocked)
         .accessibilityElement(children: .contain)
     }
 
 }
 
+
+private struct OrderPromotionLift: ViewModifier, Animatable {
+    var progress: CGFloat
+    let lifted: Bool
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.offset(y: lifted ? -6 * sin(.pi * progress) : 0)
+    }
+}
 
 private struct OrderGuestActivation: Equatable {
     let order: SupplyOrder

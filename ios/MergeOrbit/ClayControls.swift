@@ -2,6 +2,20 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
+struct ClayCheckBadge: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(decorative: "clay-check")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .shadow(color: ToyPlanetSurface.ink.opacity(0.26), radius: 1, y: 1)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
 struct ClayArtShadow: View {
     let width: CGFloat
 

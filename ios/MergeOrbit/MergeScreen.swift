@@ -95,6 +95,8 @@ struct MergeScreen: View {
         }.count
         let side = layout.navigationSide
         let faceInset: CGFloat = side < 46 ? 1 : 0
+        let ticketBleed = store.game.station.orders.isEmpty ? 0
+            : OrderStrip.ticketBottomBleed(ticketHeight: layout.ticketHeight)
         return VStack(spacing: 0) {
             ToyPlanetButton(kind: .shop, compact: layout.compact, iconOnly: true, faceInset: faceInset) {
                 page = .shop
@@ -107,7 +109,9 @@ struct MergeScreen: View {
             }
             .frame(width: side, height: side)
         }
-        .frame(width: side, height: layout.orderHeight)
+        .frame(width: side, height: layout.orderHeight + ticketBleed + 2 * faceInset)
+        .offset(y: -faceInset)
+        .frame(width: layout.navigationWidth, height: layout.orderHeight, alignment: .topLeading)
     }
 
     private func station(_ layout: StationLayout) -> some View {
@@ -132,7 +136,8 @@ struct MergeScreen: View {
                         .frame(height: layout.orderHeight)
                 } else {
                     OrderStrip(store: store, portraitHeight: layout.portraitHeight,
-                               ticketHeight: layout.ticketHeight, orderToReveal: $orderToReveal) {
+                               ticketHeight: layout.ticketHeight, orderToReveal: $orderToReveal,
+                               promotionSuspended: dragLocation != nil || showsCredits || !canInspectCredits) {
                         presentDelivery($0, layout: layout)
                     }
                 }
@@ -485,6 +490,7 @@ private struct StationLayout {
     let boardHeight: CGFloat
     let portraitHeight: CGFloat
     let ticketHeight: CGFloat
+    let navigationWidth: CGFloat
     let navigationSide: CGFloat
     let footerHeight: CGFloat
     let rowGap: CGFloat
@@ -532,14 +538,18 @@ private struct StationLayout {
         needsScroll = spare < -0.0001
         let extra = max(0, spare)
 
-        let portrait = Self.minimumTouch + pixels(min(72, extra * 0.60))
+        let availablePortrait = Self.minimumTouch + pixels(min(72, extra * 0.60))
         let ticket = OrderStrip.minimumTicketHeight + pixels(min(20, extra * 0.15))
         let footer = buttonSide + 2 * Self.footerInset
         let gap = Self.minimumGap + pixels(min(13, extra * 0.25 / 2))
+        let navigationColumn = max(Self.minimumTouch, min(80, pixels((availablePortrait + ticket - Self.minimumGap) / 2)))
+        let orderWidth = boardSize.width + rim - navigationColumn - (side < 52 ? 4 : 6)
+        let portrait = min(availablePortrait, pixels(OrderStrip.maximumPortraitHeight(in: orderWidth)))
         portraitHeight = portrait
         ticketHeight = ticket
-        // Compact artwork can be inset within the 44pt hit areas.
-        navigationSide = max(Self.minimumTouch, min(80, pixels((portrait + ticket - Self.minimumGap) / 2)))
+        // Keep the order viewport width while fitting two square buttons to the visible row.
+        navigationWidth = navigationColumn
+        navigationSide = max(Self.minimumTouch, min(navigationColumn, pixels((portrait + ticket - 8) / 2)))
         footerHeight = footer
         rowGap = gap
 
