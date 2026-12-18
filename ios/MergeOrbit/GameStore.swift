@@ -53,6 +53,17 @@ struct AffinityNotice: Identifiable, Equatable {
     let movedIn: Bool
 }
 
+struct CooldownSkipQuote: Equatable {
+    enum Route: Equatable { case info, overlay }
+
+    let route: Route
+    let position: BoardPosition
+    let pieceID: Int
+    let source: SpecialGenerator
+    let cost: Int
+    let balance: Int
+}
+
 /** 머지 화면 상태. 게임 규칙은 MergeOrbitCore.MergeGame이 갖고, 여기서는 화면용 상태, 연출, 저장을 맡는다 */
 @MainActor
 @Observable
@@ -783,12 +794,27 @@ final class GameStore {
 
     // MARK: 내부
 
+    func cooldownSkipQuote(for route: CooldownSkipQuote.Route, at timestamp: Date) -> CooldownSkipQuote? {
+        let position = route == .overlay ? cooldownPosition : selected
+        guard let position, route == .overlay || cooldownPosition == nil,
+              case .special(let source) = game.board[position],
+              let pieceID = pieceID(at: position),
+              let cost = source.skipCost(at: timestamp) else { return nil }
+        return CooldownSkipQuote(route: route, position: position, pieceID: pieceID,
+                                 source: source, cost: cost, balance: game.station.darkMatter)
+    }
+
+    func showCooldownSkipShortfall() {
+        showToast("다이아가 부족해요")
+    }
+
     @discardableResult
-    func skipCooldown(at position: BoardPosition, maxCost: Int) -> Bool {
-        guard game.skipCooldown(at: position, now: .now, maxCost: maxCost) else {
-            if game.station.darkMatter < maxCost { showToast("다이아가 부족해요") }
-            return false
-        }
+    func skipCooldown(_ quote: CooldownSkipQuote, at timestamp: Date) -> Bool {
+        guard UIApplication.shared.applicationState == .active,
+              cooldownSkipQuote(for: quote.route, at: timestamp) == quote,
+              quote.balance >= quote.cost else { return false }
+        let position = quote.position
+        guard game.skipCooldown(at: position, now: timestamp, maxCost: quote.cost) else { return false }
         if let id = pieceID(at: position) { pieces[id]?.cell = game.board[position] }
         save()
         return true

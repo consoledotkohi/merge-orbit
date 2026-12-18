@@ -7,39 +7,31 @@ import MergeOrbitCore
 struct CooldownOverlay: View {
     let store: GameStore
     let position: BoardPosition
+    let focus: AccessibilityFocusState<CooldownFocus?>.Binding
+    let openConfirmation: (CooldownSkipQuote) -> Void
     let close: () -> Void
-    @State private var confirming: Int?
 
     var body: some View {
         if case .special(let source) = store.game.board[position],
            let until = source.cooldownUntil, until > store.now {
             let left = Int(ceil(until.timeIntervalSince(store.now)))
-            let cost = source.skipCost(at: store.now)
+            let quote = store.cooldownSkipQuote(for: .overlay, at: store.now)
             OverlayCard(dismiss: close) {
-                details(source, left: left, cost: cost)
+                details(source, left: left, cost: quote?.cost)
             } actions: {
-                if let cost {
+                if let quote {
                     Button {
-                        confirming = cost
+                        openConfirmation(quote)
                     } label: {
                         OverlayActionLabel(title: "즉시 완료", symbol: "bolt.fill")
                     }
                     .buttonStyle(ChunkyButtonStyle(tone: .green, height: 56))
-                    .disabled(store.game.station.darkMatter < cost)
-                    .accessibilityLabel("다이아 \(cost)개로 즉시 완료")
+                    .disabled(quote.balance < quote.cost)
+                    .accessibilityLabel("다이아 \(quote.cost)개로 즉시 완료")
+                    .accessibilityFocused(focus, equals: .overlay)
                 }
             }
             .accessibilityAction(.escape, close)
-            .alert("대기 건너뛰기", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-                   presenting: confirming) { price in
-                Button("취소", role: .cancel) { confirming = nil }
-                Button("사용") {
-                    confirming = nil
-                    if store.skipCooldown(at: position, maxCost: price) { close() }
-                }
-            } message: { price in
-                Text("다이아 \(price)개로 바로 충전할까요?")
-            }
         } else {
             // 그 사이 충전이 끝났거나 생성기를 옮겼다
             Color.clear.frame(height: 1).onAppear(perform: close)

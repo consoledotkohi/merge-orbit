@@ -2,10 +2,15 @@ import SwiftUI
 import UIKit
 import MergeOrbitCore
 
+enum CooldownFocus: Hashable { case info, overlay, confirmation }
+
 /** S1 머지 화면: 위 줄 → 주문 줄 → 보드 → 아래 줄 */
 struct MergeScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
+    @AccessibilityFocusState private var cooldownFocus: CooldownFocus?
+    @State private var cooldownConfirmation: ClayConfirmation<CooldownSkipQuote>?
     @State private var store: GameStore
     @State private var boardFrame = CGRect.zero
     @State private var receipt: Receipt?
@@ -117,7 +122,8 @@ struct MergeScreen: View {
                 batchBonus = nil
             }
             BottomBar(page: $page, store: store, layout: layout,
-                      isStorageHighlighted: dragLocation.map(isOverStorage) ?? false)
+                      isStorageHighlighted: dragLocation.map(isOverStorage) ?? false,
+                      cooldownFocus: $cooldownFocus, openCooldownConfirmation: openCooldownConfirmation)
                 .frame(width: layout.width, height: layout.footerHeight)
                 .padding(.top, StationLayout.boardFooterGap)
         }
@@ -240,7 +246,8 @@ struct MergeScreen: View {
         }
         .overlay {
             if let position = store.cooldownPosition {
-                CooldownOverlay(store: store, position: position) { store.cooldownPosition = nil }
+                CooldownOverlay(store: store, position: position, focus: $cooldownFocus,
+                                openConfirmation: openCooldownConfirmation) { store.cooldownPosition = nil }
                     .transition(.opacity)
             }
         }
@@ -263,7 +270,102 @@ struct MergeScreen: View {
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.affinityNotice)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.cooldownPosition)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.levelUp)
+        .allowsHitTesting(visibleCooldownConfirmation == nil)
+        .accessibilityHidden(visibleCooldownConfirmation != nil)
+        .overlay {
+            if let confirmation = visibleCooldownConfirmation {
+                cooldownConfirmationCard(confirmation)
+                    .id(confirmation.id)
+            }
+        }
+        .onChange(of: currentCooldownQuote) { _, latest in
+            if let confirmation = cooldownConfirmation, confirmation.value != latest {
+                dismissCooldownConfirmation()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            dismissCooldownConfirmation()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
+            dismissCooldownConfirmation()
+        }
         .transaction { if reduced { $0.animation = nil; $0.disablesAnimations = true } }
+    }
+
+    private var acceptsCooldownInput: Bool {
+        scenePhase == .active && UIApplication.shared.applicationState == .active
+            && page == nil && !store.isEnergyPanelOpen && !store.isStorageOpen
+            && store.starlightLensPosition == nil && store.cutscene == nil
+            && store.levelUp == nil && store.affinityNotice == nil
+    }
+
+    private var currentCooldownQuote: CooldownSkipQuote? {
+        guard let confirmation = cooldownConfirmation, acceptsCooldownInput else { return nil }
+        return store.cooldownSkipQuote(for: confirmation.value.route, at: store.now)
+    }
+
+    private var visibleCooldownConfirmation: ClayConfirmation<CooldownSkipQuote>? {
+        guard let confirmation = cooldownConfirmation, currentCooldownQuote == confirmation.value else { return nil }
+        return confirmation
+    }
+
+    private func openCooldownConfirmation(_ quote: CooldownSkipQuote) {
+        guard cooldownConfirmation == nil, acceptsCooldownInput,
+              store.cooldownSkipQuote(for: quote.route, at: .now) == quote else { return }
+        cooldownConfirmation = ClayConfirmation(value: quote)
+    }
+
+    private func dismissCooldownConfirmation() {
+        guard let confirmation = cooldownConfirmation else { return }
+        cooldownConfirmation = nil
+        cooldownFocus = confirmation.value.route == .overlay && store.cooldownPosition != nil
+            && store.cooldownSkipQuote(for: .overlay, at: store.now) != nil ? .overlay : .info
+    }
+
+    private func confirmCooldownSkip(_ confirmation: ClayConfirmation<CooldownSkipQuote>) {
+        guard cooldownConfirmation?.id == confirmation.id else { return }
+        let timestamp = Date.now
+        let quote = confirmation.value
+        let isCurrent = acceptsCooldownInput && store.cooldownSkipQuote(for: quote.route, at: timestamp) == quote
+        dismissCooldownConfirmation()
+        guard isCurrent else { return }
+        guard quote.balance >= quote.cost else {
+            store.showCooldownSkipShortfall()
+            return
+        }
+        if store.skipCooldown(quote, at: timestamp), quote.route == .overlay {
+            store.cooldownPosition = nil
+            cooldownFocus = .info
+        }
+    }
+
+    private func cooldownConfirmationCard(_ confirmation: ClayConfirmation<CooldownSkipQuote>) -> some View {
+        let quote = confirmation.value
+        return OverlayCard(dismiss: nil) {
+            VStack(spacing: 8) {
+                ClayTitle(title: "\(quote.source.name) 대기 건너뛰기")
+                    .accessibilityFocused($cooldownFocus, equals: .confirmation)
+                Text("다이아 \(quote.cost)개를 사용할까요?")
+                    .font(.subheadline)
+            }
+        } actions: {
+            ClayConfirmationActions(
+                id: confirmation.id,
+                isCurrent: { acceptsCooldownInput && visibleCooldownConfirmation?.id == confirmation.id },
+                cancel: dismissCooldownConfirmation,
+                confirm: { confirmCooldownSkip(confirmation) }
+            ) {
+                Text("취소")
+            } confirmLabel: {
+                Text("사용")
+            }
+        }
+        .accessibilityAction(.escape) { dismissCooldownConfirmation() }
+        .onKeyPress(.escape) {
+            dismissCooldownConfirmation()
+            return .handled
+        }
+        .onAppear { cooldownFocus = .confirmation }
     }
 
     private var displayedCredits: Int? {
@@ -418,6 +520,8 @@ private struct BottomBar: View {
     let store: GameStore
     let layout: StationLayout
     let isStorageHighlighted: Bool
+    let cooldownFocus: AccessibilityFocusState<CooldownFocus?>.Binding
+    let openCooldownConfirmation: (CooldownSkipQuote) -> Void
     @State private var recipeItem: RecipeProduct?
 
     private struct RecipeProduct: Identifiable { let cell: Cell; var id: Cell { cell } }
@@ -478,7 +582,8 @@ private struct BottomBar: View {
     }
 
     private var info: some View {
-        InfoBar(store: store, compact: layout.compact) {
+        InfoBar(store: store, compact: layout.compact, cooldownFocus: cooldownFocus,
+                openCooldownConfirmation: openCooldownConfirmation) {
             let cell = store.selected.map { store.game.board[$0] }
             switch cell {
             case .item, .processed:
@@ -493,25 +598,11 @@ private struct BottomBar: View {
 private struct InfoBar: View {
     let store: GameStore
     let compact: Bool
+    let cooldownFocus: AccessibilityFocusState<CooldownFocus?>.Binding
+    let openCooldownConfirmation: (CooldownSkipQuote) -> Void
     let openInfo: () -> Void
-    @State private var pending: SkipOffer?
 
-    private struct SkipOffer: Identifiable, Hashable {
-        let position: BoardPosition
-        let pieceID: Int
-        let source: SpecialGenerator
-        let cost: Int
-        var id: Self { self }
-    }
-
-    private var offer: SkipOffer? {
-        guard let position = store.selected,
-              case .special(let source) = store.game.board[position],
-              let pieceID = store.pieceID(at: position),
-              let until = source.cooldownUntil, until > store.now,
-              let cost = source.skipCost(at: store.now) else { return nil }
-        return SkipOffer(position: position, pieceID: pieceID, source: source, cost: cost)
-    }
+    private var offer: CooldownSkipQuote? { store.cooldownSkipQuote(for: .info, at: store.now) }
 
     var body: some View {
         let current = offer
@@ -519,7 +610,7 @@ private struct InfoBar: View {
         let opensEnergy = canOpenEnergy(for: selection)
         Button {
             if let current {
-                if pending == nil && offer == current { pending = current }
+                openCooldownConfirmation(current)
             } else if opensEnergy {
                 store.isEnergyPanelOpen = true
             } else {
@@ -534,19 +625,11 @@ private struct InfoBar: View {
                 Button("정보", action: openInfo)
             }
         }
-        .onChange(of: current) { _, next in
-            if pending != next { pending = nil }
-        }
-        .alert(item: $pending) { request in
-            Alert(
-                title: Text("\(request.source.name) 대기 건너뛰기"),
-                message: Text("다이아 \(request.cost)개를 사용할까요?"),
-                primaryButton: .default(Text("사용")) {
-                    guard offer == request else { return }
-                    _ = store.skipCooldown(at: request.position, maxCost: request.cost)
-                },
-                secondaryButton: .cancel(Text("취소"))
-            )
+        .accessibilityFocused(cooldownFocus, equals: .info)
+        .accessibilityActions {
+            if current != nil {
+                Button("정보", action: openInfo)
+            }
         }
     }
 
