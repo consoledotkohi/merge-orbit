@@ -197,7 +197,10 @@ struct LegacyIngredientSaveTests {
         var game = try reload(makeSorbetGame(emptyCells: 2))
         let firstCell = BoardPosition(column: 0, row: 0)
         let secondCell = BoardPosition(column: 1, row: 0)
+        #expect(game.committedProcessingIngredients(for: .cometSorbet) == [legacyLevelThree, tomato])
+        #expect(game.committedProcessingIngredients(for: .sproutPop) == nil)
         #expect(game.cancelProcessing(for: .freezer, now: now + 10))
+        #expect(game.committedProcessingIngredients(for: .cometSorbet) == nil)
 
         #expect(Set([game.board[firstCell], game.board[secondCell]]) == [.item(legacyLevelThree), .item(tomato)])
         #expect(game.board.count(of: legacyLevelThree) == 1)
@@ -213,6 +216,18 @@ struct LegacyIngredientSaveTests {
         #expect(!game.cancelProcessing(for: .freezer, now: now + 10))
     }
 
+    @Test func legacySorbetShowsCommittedIngredientsUntilClaim() throws {
+        var game = try reload(makeSorbetGame(emptyCells: 2))
+        let readyAt = now + 45
+        #expect(game.processingPhase(for: .freezer, now: readyAt) == .ready(.cometSorbet))
+        #expect(game.committedProcessingIngredients(for: .cometSorbet) == [legacyLevelThree, tomato])
+        #expect(!game.cancelProcessing(for: .freezer, now: readyAt))
+        #expect(game.committedProcessingIngredients(for: .cometSorbet) == [legacyLevelThree, tomato])
+        let firstCell = BoardPosition(column: 0, row: 0)
+        #expect(game.claimProcessing(for: .freezer, now: readyAt) == .claimed(at: firstCell))
+        #expect(game.committedProcessingIngredients(for: .cometSorbet) == nil)
+    }
+
     @Test func cancellingNewSorbetReturnsLevelTwoBottleAfterReload() throws {
         let bottle = Item(chain: .cometTank, level: 2)
         let first = BoardPosition(column: 0, row: 0)
@@ -224,8 +239,10 @@ struct LegacyIngredientSaveTests {
             station["construction"] = ["stages": ["22": 3]]
         }
         #expect(ProcessedItem.cometSorbet.value == 12)
+        #expect(game.committedProcessingIngredients(for: .cometSorbet) == nil)
         #expect(game.startProcessing(first, second, now: now))
         game = try reload(game)
+        #expect(game.committedProcessingIngredients(for: .cometSorbet) == [bottle, tomato])
         #expect(game.cancelProcessing(for: .freezer, now: now + 10))
         #expect(game.board == board)
         #expect(game.storage.isEmpty)
@@ -275,6 +292,7 @@ struct LegacyIngredientSaveTests {
             #expect(game.board == boardBefore)
             #expect(game.storage == storageBefore)
             #expect(game.processingItem(for: .freezer) == .cometSorbet)
+            #expect(game.committedProcessingIngredients(for: .cometSorbet) == [legacyLevelThree, tomato])
             #expect(game.processingPhase(for: .freezer, now: now + 10) == .running(remaining: 35))
         }
     }

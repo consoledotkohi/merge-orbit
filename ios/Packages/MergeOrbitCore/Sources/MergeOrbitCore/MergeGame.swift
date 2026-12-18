@@ -642,6 +642,13 @@ public struct MergeGame: Codable, Sendable {
         self[processing: machine].item
     }
 
+    /// 해당 제작법의 작업이 진행 중이거나 수령 대기 중이면 실제 투입 재료를 돌려준다.
+    public func committedProcessingIngredients(for item: ProcessedItem) -> [Item]? {
+        let slot = self[processing: item.machine]
+        guard slot.item == item else { return nil }
+        return slot.committedIngredients
+    }
+
     public func processingDuration(for machine: ProcessingMachine) -> TimeInterval {
         self[processing: machine].nextDuration(for: machine)
     }

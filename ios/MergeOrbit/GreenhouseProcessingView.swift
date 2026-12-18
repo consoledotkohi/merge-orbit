@@ -161,12 +161,9 @@ struct GreenhouseProcessingView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var failure: ActionPhase?
 
-    private var quantities: [Item: Int] {
-        Dictionary(item.ingredients.map { ($0, 1) }, uniquingKeysWith: +)
-    }
-
     private var hasIngredients: Bool {
-        quantities.allSatisfy { store.game.board.count(of: $0.key) >= $0.value }
+        let quantities = Dictionary(item.ingredients.map { ($0, 1) }, uniquingKeysWith: +)
+        return quantities.allSatisfy { store.game.board.count(of: $0.key) >= $0.value }
     }
 
     var body: some View {
@@ -175,10 +172,15 @@ struct GreenhouseProcessingView: View {
                 ProcessedItemArt(item: item)
             }
 
-            ForEach(item.ingredients.indices, id: \.self) { index in
-                let ingredient = item.ingredients[index]
-                if !item.ingredients.prefix(index).contains(ingredient) {
-                    ingredientButton(ingredient)
+            let committed = item == .cometSorbet ? store.game.committedProcessingIngredients(for: item) : nil
+            let ingredients = committed ?? item.ingredients
+            let quantities = Dictionary(ingredients.map { ($0, 1) }, uniquingKeysWith: +)
+            ForEach(ingredients.indices, id: \.self) { index in
+                let ingredient = ingredients[index]
+                if !ingredients.prefix(index).contains(ingredient) {
+                    ingredientButton(
+                        ingredient, required: quantities[ingredient, default: 0], isCommitted: committed != nil
+                    )
                 }
             }
 
@@ -221,11 +223,15 @@ struct GreenhouseProcessingView: View {
         }
     }
 
-    private func ingredientButton(_ ingredient: Item) -> some View {
-        let required = quantities[ingredient, default: 0]
-        let owned = store.game.board.count(of: ingredient)
-        let missing = max(0, required - owned)
-        let detail = "보드 \(owned) / 필요 \(required)" + (missing > 0 ? " · \(missing)개 부족" : " · 준비 완료")
+    private func ingredientButton(_ ingredient: Item, required: Int, isCommitted: Bool) -> some View {
+        let detail: String
+        if isCommitted {
+            detail = "넣은 재료 \(required)개"
+        } else {
+            let owned = store.game.board.count(of: ingredient)
+            let missing = max(0, required - owned)
+            detail = "보드 \(owned) / 필요 \(required)" + (missing > 0 ? " · \(missing)개 부족" : " · 준비 완료")
+        }
 
         return Button { openIngredient(ingredient) } label: {
             RecipeMaterialCard(title: ingredient.name, detail: detail,

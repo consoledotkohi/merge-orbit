@@ -198,6 +198,13 @@ public struct Processing: Codable, Equatable, Sendable {
 
     var item: ProcessedItem? { job?.item }
 
+    /// 기존 가공 작업에 실제로 넣은 재료. 수령 대기 중에도 슬롯이 비워질 때까지 조회할 수 있다.
+    var committedIngredients: [Item]? {
+        guard let job, let item = job.item else { return nil }
+        return item == .cometSorbet && job.usesLevelTwoBottle == nil
+            ? ProcessedItem.legacyCometSorbetIngredients : item.ingredients
+    }
+
     var kitchenOutputID: String? { job?.kitchen?.outputID }
 
     /// 주방 조합 작업이 없으면 nil. 시간 갱신은 `update(at:)`가 맡는다.
@@ -279,9 +286,7 @@ public struct Processing: Codable, Equatable, Sendable {
             self.job = nil
             return true
         }
-        guard let item = job.item else { return false }
-        let ingredients = item == .cometSorbet && job.usesLevelTwoBottle == nil
-            ? ProcessedItem.legacyCometSorbetIngredients : item.ingredients
+        guard let ingredients = committedIngredients else { return false }
         let destinations = BoardLayout.allPositions.filter { board[$0] == .empty }.prefix(ingredients.count)
         guard max(0, freeStorageSlots) >= ingredients.count - destinations.count else { return false }
 
