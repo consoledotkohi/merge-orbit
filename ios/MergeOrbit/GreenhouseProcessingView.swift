@@ -312,7 +312,7 @@ struct GreenhouseProcessingView: View {
 struct KitchenMixerRecipeView: View {
     let store: GameStore
     let item: KitchenBoardItem
-    let openIngredient: (Item) -> Void
+    let openIngredient: (Cell) -> Void
     let openActiveRecipe: (Cell) -> Void
 
     @Environment(\.dynamicTypeSize) private var textSize
@@ -393,8 +393,8 @@ struct KitchenMixerRecipeView: View {
                                       artSize: textSize.isAccessibilitySize ? 32 : 44) {
             OrderProductArt(cell: cell)
         }
-        if case .item(let ingredient) = cell {
-            Button { openIngredient(ingredient) } label: { card }
+        if opensRecipe(cell) {
+            Button { openIngredient(cell) } label: { card }
                 .buttonStyle(ClayPressStyle(depth: 0))
                 .accessibilityLabel(name)
                 .accessibilityValue(detail)
@@ -407,9 +407,14 @@ struct KitchenMixerRecipeView: View {
         }
     }
 
+    /// 기존 팝업 path로 제작법을 열 수 있는 재료: 기존 아이템(얼음), 수경 채소·과일(사과·당근), 비트.
     private func opensRecipe(_ cell: Cell) -> Bool {
-        if case .item = cell { return true }
-        return false
+        switch cell {
+        case .item: true
+        case .kitchen: HydroFarmStages.entry(of: cell) != nil
+        case .converted(let ingredient): ingredient == .beet
+        default: false
+        }
     }
 
     @ViewBuilder
@@ -475,6 +480,74 @@ struct KitchenMixerRecipeView: View {
             }
         }, action: perform) {
             Text(title)
+        }
+    }
+}
+
+/// 수경 농장 채소·과일 재료 제작법. 선택한 계열의 열린 단계만 보여 주고 현재 단계를 표시한다.
+struct HydroFarmIngredientRecipeView: View {
+    let entry: ProductionEntry
+
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var stages: [ProductionEntry] {
+        HydroFarmStages.entries(line: entry.line, availableArtKeys: HydroFarmStages.bundledArtKeys)
+    }
+
+    private var columnCount: Int { textSize.isAccessibilitySize ? 2 : 4 }
+    private var tile: CGFloat { 64 }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("\(entry.line.generatorName) · 첫 묶음 이후 채소·과일 무작위")
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: columnCount)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(stages, id: \.id) { stage in
+                    let current = stage == entry
+                    Color.clear.aspectRatio(1, contentMode: .fit)
+                        .overlay { ItemArt(name: stage.artKey).frame(width: 44, height: 44) }
+                        .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
+                                  borderWidth: current ? 3 : 0)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(stage.line.lineName) \(stage.level)단계 \(stage.name)")
+                        .accessibilityValue(current ? "현재 단계" : "")
+                        .accessibilityAddTraits(current ? .isSelected : [])
+                }
+            }
+            .frame(maxWidth: CGFloat(columnCount) * tile + CGFloat(columnCount - 1) * 8)
+        }
+    }
+}
+
+/// 비트 제작법 안내: 새싹 더블 터치(에너지 1개) → 비트 새싹 둘 합치기 → 비트.
+struct BeetRecipeView: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var sprout: Cell { Cell(ingredientID: "vegetable-2") ?? .empty }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            step(sprout, title: "새싹을 더블 터치",
+                 detail: "에너지 \(DoubleTouchConversion.energyCost)개로 비트 새싹")
+            arrow
+            step(.converted(.beetSprout), title: "비트 새싹 둘 합치기", detail: "같은 재료 2개 필요")
+            arrow
+            step(.converted(.beet), title: ConvertedIngredient.beet.displayName, detail: "결과")
+        }
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.down")
+            .foregroundStyle(ToyPlanetPanels.panelInk)
+            .accessibilityHidden(true)
+    }
+
+    private func step(_ cell: Cell, title: String, detail: String) -> some View {
+        RecipeMaterialCard(title: title, detail: detail, artSize: textSize.isAccessibilitySize ? 32 : 44) {
+            OrderProductArt(cell: cell)
         }
     }
 }

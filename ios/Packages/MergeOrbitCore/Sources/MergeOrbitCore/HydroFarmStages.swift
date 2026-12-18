@@ -15,6 +15,14 @@ public enum HydroFarmStages {
     /// 새 판정 대상 계열.
     public static let lines: [ProductionLine] = HydroFarmProduction.lines
 
+    /// 앱에 실제 원화가 들어 있는 키. 제작법 화면과 후속 실제 합치기가 같은 집합을 쓰도록 여기에만 선언한다.
+    /// 채소 1~4단계는 기존 `hydrofarm-1~4`, 과일 5단계는 `hydrofarm-5`(`ProductionEntry.artKey`).
+    public static let bundledArtKeys: Set<String> = [
+        "hydrofarm-1", "hydrofarm-2", "hydrofarm-3", "hydrofarm-4", "hydrofarm-5",
+        "fruit-1", "fruit-2", "fruit-3", "fruit-4",
+        "vegetable-5", "vegetable-6", "vegetable-7",
+    ]
+
     /// 칸을 수경 농장 기준으로 분류한 결과.
     public enum Classification: Hashable, Sendable {
         /// 수경 채소·과일 품목. 새 판정 대상.

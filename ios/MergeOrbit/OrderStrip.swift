@@ -1192,17 +1192,27 @@ struct OrderRecipePopup: View {
                 .id(item)
             }
         case .kitchen(let item):
-            if let store {
+            if let entry = HydroFarmStages.entry(of: product) {
+                HydroFarmIngredientRecipeView(entry: entry)
+            } else if let store {
                 KitchenMixerRecipeView(
                     store: store, item: item,
-                    openIngredient: { path.append(.product(.item($0))) },
+                    openIngredient: { open($0) },
                     openActiveRecipe: { path.append(.product($0)) }
                 )
                 .id(item)
             }
+        case .converted(.beet):
+            BeetRecipeView()
         default:
             EmptyView()
         }
+    }
+
+    /// 같은 화면을 연속으로 쌓지 않는다.
+    private func open(_ cell: Cell) {
+        guard path.last != .product(cell) else { return }
+        path.append(.product(cell))
     }
 
     private func machineRecipes(_ machine: ProcessingMachine, store: GameStore) -> some View {
@@ -1280,7 +1290,7 @@ struct OrderRecipePopup: View {
     }
 
     private func productButton(_ cell: Cell, detail: String? = nil) -> some View {
-        Button { path.append(.product(cell)) } label: {
+        Button { open(cell) } label: {
             productRow(cell, detail: detail, symbol: "chevron.right")
         }
         .buttonStyle(ClayPressStyle(depth: 0))
