@@ -8,8 +8,8 @@ struct BoardSaleTests {
     private let other = BoardPosition(column: 1, row: 0)
     private let ore = Cell.item(Item(chain: .miner, level: 1))
 
-    @Test(arguments: ["icecream-12", "dumpling-1"])
-    func fullBoardSaleFreesExactlyOneCellAndSurvivesReload(id: String) throws {
+    @Test(arguments: [("icecream-12", 12), ("dumpling-1", 1)])
+    func fullBoardSaleFreesExactlyOneCellAndSurvivesReload(id: String, price: Int) throws {
         let iceCream = try #require(KitchenBoardItem(id: "icecream-12"))
         let selected = Cell.kitchen(try #require(KitchenBoardItem(id: id)))
         var board = Board()
@@ -19,38 +19,65 @@ struct BoardSaleTests {
         game = try reload(game)
         let before = game
         try #require(before.board.isStuck)
-        #expect(MergeGame.salePrice(for: selected) == 1)
+        #expect(MergeGame.salePrice(for: selected) == price)
         try #require(game.sell(at: target, expected: selected))
         board[target] = .empty
         for _ in 0..<2 {
             #expect(game.board == board)
             #expect(game.board.emptyCount == 1)
             #expect(!game.sell(at: target, expected: selected))
-            expectState(game, comparedTo: before, credited: 1)
+            expectState(game, comparedTo: before, credited: price)
             game = try reload(game)
         }
         #expect(game.board == board)
-        expectState(game, comparedTo: before, credited: 1)
+        expectState(game, comparedTo: before, credited: price)
     }
 
     @Test func eligibleCellsSellWithEmptySpace() throws {
         let dish = try #require(KitchenBoardItem(id: "dish-pan-015"))
-        let eligible: [Cell] = [
-            ore, .item(Item(chain: .relic, level: 5)), .item(Item(chain: .starlight, level: 4)),
-            .processed(.tomatoBerryJuice), .converted(.cheese), .kitchen(dish),
+        let eligible: [(Cell, Int)] = [
+            (ore, 1), (.item(Item(chain: .relic, level: 5)), 5), (.item(Item(chain: .starlight, level: 4)), 4),
+            (.processed(.tomatoBerryJuice), 1), (.kitchen(dish), 1),
+            (.converted(.whippedCream), 1), (.converted(.freshCream), 2),
+            (.converted(.cheese), 3), (.converted(.butter), 4),
+            (.converted(.beetSprout), 1), (.converted(.beet), 2),
+            (.converted(.groundBeef), 1), (.converted(.cornKernels), 1), (.converted(.appleSlices), 1),
         ]
-        for cell in eligible {
+        for (cell, price) in eligible {
             var board = Board()
             board[target] = cell
             board[other] = cell
             var game = MergeGame(board: board, energy: Energy(now: now))
             let before = game
-            #expect(MergeGame.salePrice(for: cell) == 1)
-            #expect(game.sell(at: target, expected: cell))
+            #expect(MergeGame.salePrice(for: cell) == price)
+            try #require(game.sell(at: target, expected: cell))
             board[target] = .empty
+            #expect(!game.sell(at: target, expected: cell))
             #expect(game.board == board)
-            expectState(game, comparedTo: before, credited: 1)
+            expectState(game, comparedTo: before, credited: price)
         }
+    }
+
+    @Test func salePriceFollowsProductionLevelAcrossLegacyMergeBoundary() throws {
+        let levelEight = Cell.item(Item(chain: .cometTank, level: 8))
+        let levelNine = Cell.kitchen(try #require(KitchenBoardItem(id: "drink-9")))
+        #expect(MergeGame.merge(levelEight, levelEight) == levelNine)
+
+        var board = Board()
+        board[target] = levelEight
+        board[other] = levelNine
+        var game = try reload(MergeGame(board: board, energy: Energy(now: now)))
+        let before = game
+        #expect(MergeGame.salePrice(for: game.board[target]) == 8)
+        #expect(MergeGame.salePrice(for: game.board[other]) == 9)
+        try #require(game.sell(at: target, expected: levelEight))
+        expectState(game, comparedTo: before, credited: 8)
+        try #require(game.sell(at: other, expected: levelNine))
+        game = try reload(game)
+        board[target] = .empty
+        board[other] = .empty
+        #expect(game.board == board)
+        expectState(game, comparedTo: before, credited: 17)
     }
 
     @Test func protectedCellsCannotBeSold() {
@@ -89,20 +116,26 @@ struct BoardSaleTests {
         expectState(game, comparedTo: before, credited: 0)
     }
 
-    @Test func overflowLeavesItemInPlace() throws {
+    @Test func multiCoinOverflowLeavesItemInPlace() throws {
+        let levelNine = Cell.kitchen(try #require(KitchenBoardItem(id: "drink-9")))
+        let levelTwelve = Cell.kitchen(try #require(KitchenBoardItem(id: "icecream-12")))
         var board = Board()
-        board[target] = ore
-        board[other] = ore
+        board[target] = levelNine
+        board[other] = levelTwelve
         let original = MergeGame(board: board, energy: Energy(now: now))
-        var game = try restoredFixture(original, credits: Int.max - 1)
-        try #require(game.station.credits == Int.max - 1)
-        try #require(game.sell(at: target, expected: ore))
-        #expect(game.station.credits == Int.max)
-        #expect(game.board[target] == .empty)
+        var game = try restoredFixture(original, credits: Int.max - 9)
+        try #require(game.station.credits == Int.max - 9)
         let before = game
-        #expect(!game.sell(at: other, expected: ore))
+        #expect(!game.sell(at: other, expected: levelTwelve))
         #expect(game.board == before.board)
         expectState(game, comparedTo: before, credited: 0)
+
+        try #require(game.sell(at: target, expected: levelNine))
+        game = try reload(game)
+        board[target] = .empty
+        #expect(!game.sell(at: other, expected: levelTwelve))
+        #expect(game.board == board)
+        expectState(game, comparedTo: before, credited: 9)
     }
 
     @Test func pendingRanchOccupiesFreedCellOnce() throws {

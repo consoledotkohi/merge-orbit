@@ -596,8 +596,16 @@ public struct MergeGame: Codable, Sendable {
 
     public static func salePrice(for cell: Cell) -> Int? {
         switch cell {
-        case .item(let item) where item != .lighthouseEmber: return 1
-        case .processed, .converted, .kitchen: return 1
+        case .item(let item) where item != .lighthouseEmber: return item.level
+        case .kitchen(let item): return item.production?.level ?? 1
+        case .converted(let ingredient):
+            switch ingredient {
+            case .freshCream, .beet: return 2
+            case .cheese: return 3
+            case .butter: return 4
+            case .whippedCream, .beetSprout, .groundBeef, .cornKernels, .appleSlices: return 1
+            }
+        case .processed: return 1
         case .item, .empty, .scrap, .generator, .ranch, .special, .energyBox, .energyPiece: return nil
         }
     }
