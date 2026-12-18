@@ -1,13 +1,20 @@
 import SwiftUI
 import MergeOrbitCore
+import UIKit
 
 struct CatalogScreen: View {
     let store: GameStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isPresented = false
     @State private var chain: ItemChain
     @State private var detail: Item?
     @AccessibilityFocusState private var detailFocused: Bool
     @AccessibilityFocusState private var focusedItem: Item?
+
+    private var acceptsInput: Bool {
+        isPresented && scenePhase == .active && UIApplication.shared.applicationState == .active
+    }
 
     private static let ink = ToyPlanetSurface.ink
     private static let accent = Color(red: 0.60, green: 0.38, blue: 0.72)
@@ -33,14 +40,17 @@ struct CatalogScreen: View {
     var body: some View {
         GeometryReader { geometry in
             let expansion = min(1, max(0, (geometry.size.height - 634) / 226))
+            let target = detail
             VStack(spacing: 11 + 5 * expansion) {
                 ClayTitle(title: detail == nil ? "도감" : "아이템 상세", font: .jua(31))
                     .frame(maxWidth: .infinity, minHeight: 51)
                     .accessibilityFocused($detailFocused)
                     .overlay(alignment: .trailing) {
-                        CloseButton(label: detail == nil ? "도감 닫기" : "아이템 상세 닫기") {
-                            if detail == nil { dismiss() } else { closeDetail() }
+                        CloseButton(label: target == nil ? "도감 닫기" : "아이템 상세 닫기",
+                                    boundsPointerInput: true) {
+                            close(target)
                         }
+                        .id(target)
                     }
                     .padding(.horizontal, 16)
                 catalog(expansion: expansion)
@@ -55,15 +65,23 @@ struct CatalogScreen: View {
                             }
                             .scrollIndicators(.hidden)
                             .background(CollectionDaylight().ignoresSafeArea())
-                            .accessibilityAction(.escape) { closeDetail() }
                         }
                     }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(.escape) { close(target) }
         }
         .foregroundStyle(Self.ink)
         .background(CollectionDaylight().ignoresSafeArea())
         .preferredColorScheme(.light)
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        .interactiveDismissDisabled(detail != nil)
+        .onAppear { isPresented = true }
+        .onDisappear { isPresented = false }
+        .onChange(of: detail) { previous, current in
+            detailFocused = current != nil
+            focusedItem = current == nil ? previous : nil
+        }
     }
 
     private func catalog(expansion: CGFloat) -> some View {
@@ -204,13 +222,13 @@ struct CatalogScreen: View {
         HStack(spacing: 8) {
             ForEach(items, id: \.self) { item in
                 if discovered.contains(item) {
-                    Button {
+                    BoundedButton(actionID: item, style: ClayPressStyle(depth: 0), isCurrent: {
+                        acceptsInput && detail == nil && chain == item.chain && store.game.discovered.contains(item)
+                    }) {
                         detail = item
-                        detailFocused = true
                     } label: {
                         stageCard(item, known: true, height: height)
                     }
-                    .buttonStyle(ClayPressStyle(depth: 0))
                     .accessibilityLabel("레벨 \(item.level), \(item.name)")
                     .accessibilityFocused($focusedItem, equals: item)
                     .accessibilityIdentifier("catalog-item-\(item.assetName)")
@@ -227,7 +245,7 @@ struct CatalogScreen: View {
 
     private func stageCard(_ item: Item, known: Bool, height: CGFloat) -> some View {
         VStack(spacing: 3) {
-            Text("Lv. \(item.level)").font(.system(size: 11, weight: .semibold, design: .rounded))
+            Text("Lv. \(item.level)").font(.system(size: 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(Self.muted)
             Group {
@@ -240,12 +258,13 @@ struct CatalogScreen: View {
                 }
             }
             .frame(height: height - 44)
+            .padding(.horizontal, 4)
             .accessibilityHidden(true)
             Text(known ? item.name : "미발견").font(.jua(14))
                 .foregroundStyle(known ? Self.ink : Self.muted)
-                .lineLimit(1).minimumScaleFactor(0.65)
+                .lineLimit(1).minimumScaleFactor(12.0 / 14.0)
+                .padding(.horizontal, 2)
         }
-        .padding(.horizontal, 4)
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .background {
@@ -297,17 +316,21 @@ struct CatalogScreen: View {
                 }
             }
             .clayCard()
-            Button(action: closeDetail) {
+            BoundedClayAction(actionID: item,
+                              style: ClayActionStyle(tone: .action, height: 44, surfaceTone: .selected),
+                              isCurrent: { acceptsInput && detail == item }) {
+                close(item)
+            } label: {
                 Label("도감으로", systemImage: "chevron.left")
                     .font(.jua(17))
             }
-            .buttonStyle(ClayActionStyle(tone: .action, height: 44, surfaceTone: .selected))
+            .keyboardShortcut(.cancelAction)
         }
     }
 
-    private func closeDetail() {
-        focusedItem = detail
-        detail = nil
+    private func close(_ target: Item?) {
+        guard acceptsInput, detail == target else { return }
+        if target == nil { dismiss() } else { detail = nil }
     }
 
     private func source(_ item: Item) -> String {
