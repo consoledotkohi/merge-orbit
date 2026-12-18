@@ -20,7 +20,7 @@ public enum HydroFarmStages {
     public static let bundledArtKeys: Set<String> = [
         "hydrofarm-1", "hydrofarm-2", "hydrofarm-3", "hydrofarm-4", "hydrofarm-5",
         "fruit-1", "fruit-2", "fruit-3", "fruit-4",
-        "vegetable-5", "vegetable-6", "vegetable-7",
+        "vegetable-5", "vegetable-6", "vegetable-7", "vegetable-8", "vegetable-9",
     ]
 
     /// 칸을 수경 농장 기준으로 분류한 결과.

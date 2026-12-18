@@ -24,9 +24,26 @@ struct HydroFarmMergeTests {
         #expect(MergeGame.merge(pumpkin, pumpkin) == Self.cell("vegetable-7"))
     }
 
-    @Test func carrotIsBlocked() {
+    /// 채소 계열에서 지금 열린 마지막 단계(추가 개방 시 자동으로 따라간다).
+    private static var lastOpenVegetable: Cell {
+        let last = HydroFarmStages.entries(line: .vegetable, availableArtKeys: HydroFarmStages.bundledArtKeys).last!
+        return Cell(ingredientID: last.id)!
+    }
+
+    @Test func carrotKaleCabbageChain() {
         let carrot = Self.cell("vegetable-7")
-        #expect(MergeGame.merge(carrot, carrot) == nil)
+        let kale = Self.cell("vegetable-8")
+        let cabbage = Self.cell("vegetable-9")
+        #expect(MergeGame.merge(carrot, carrot) == kale)
+        #expect(MergeGame.merge(kale, kale) == cabbage)
+    }
+
+    @Test func lastOpenVegetableIsBlockedAndFruitPathKept() {
+        let last = Self.lastOpenVegetable
+        #expect(MergeGame.merge(last, last) == nil)
+        let keys = HydroFarmStages.bundledArtKeys
+        #expect(!keys.contains("vegetable-10"))
+        #expect(HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) == 5)
     }
 
     @Test func moonberryFallsBackToLegacySixOnlyWhileFruitSixClosed() {
@@ -76,8 +93,8 @@ struct HydroFarmMergeTests {
         #expect(game.board[Self.pos(4, 4)] == .empty)
     }
 
-    @Test func blockedCarrotDragSwapsInsteadOfMerging() {
-        let carrot = Self.cell("vegetable-7")
+    @Test func blockedLastStageDragSwapsInsteadOfMerging() {
+        let carrot = Self.lastOpenVegetable
         var board = Board()
         board[Self.pos(3, 3)] = carrot
         board[Self.pos(4, 3)] = carrot
@@ -107,8 +124,10 @@ struct HydroFarmMergeTests {
             }
             return board
         }
-        let carrot = Self.cell("vegetable-7")
+        let carrot = Self.lastOpenVegetable
         #expect(fullBoard(carrot, carrot).isStuck)
+        let kale = Self.cell("vegetable-8")
+        #expect(!fullBoard(kale, kale).isStuck)
         #expect(!fullBoard(Self.legacy(4), Self.legacy(4)).isStuck)
     }
 
@@ -149,5 +168,17 @@ struct HydroFarmMergeTests {
 
     @Test func moonberryDragToLegacySixSurvivesRoundTripAndContinues() throws {
         try Self.play(Self.legacy(5), first: Self.legacy(6), second: Self.legacy(7))
+    }
+
+    @Test func carrotDragSurvivesJSONRoundTripAndKeepsMerging() throws {
+        try Self.play(Self.cell("vegetable-7"), first: Self.cell("vegetable-8"), second: Self.cell("vegetable-9"))
+    }
+
+    @Test func lastStageSurvivesRoundTripAndStaysStuck() throws {
+        let last = Self.lastOpenVegetable
+        let restored = try Self.roundTrip(Self.quad(last))
+        #expect(restored.board[Self.pos(3, 3)] == last)
+        var game = restored
+        #expect(game.drag(from: Self.pos(3, 3), to: Self.pos(4, 3)) == .swapped)
     }
 }
