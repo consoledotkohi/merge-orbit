@@ -9,7 +9,13 @@ public struct OrderReward: Equatable, Sendable {
 public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public let id: Int
     // 이전 저장 파일은 첫 아이템만 가진다. 나머지 항목은 수량만큼 반복한다.
-    public let item: Item
+    private let legacyItem: Item?
+    private let productionItem: KitchenBoardItem?
+    // 기존 호출자의 체인 조회용. 실제 납품 요구는 items와 requiredCells로만 판정한다.
+    public var item: Item {
+        legacyItem ?? Item(chain: productionChain,
+                           level: min(productionItem?.production?.level ?? 1, productionChain.maximumLevel))
+    }
     private var additionalItems: [Item]?
     public private(set) var processedItem: ProcessedItem?
     /// 일반 주문에 함께 요구하는 ABC 음료 결과 ID(`KitchenInputs.supportedOutputIDs`). 이전 저장에는 없다.
@@ -35,7 +41,8 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         self.finale = isFinale ? true : nil
         self.visitor = visitor
         self.id = id
-        self.item = item
+        legacyItem = item
+        productionItem = nil
         self.additionalItems = additionalItems
         self.isDaily = isDaily
         self.freeReplacementAt = freeReplacementAt
@@ -44,10 +51,35 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         limitRequirements()
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, legacyItem = "item", productionItem, additionalItems, processedItem, kitchenOutputID
+        case processingStarted, isDaily, freeReplacementAt, expressUntil, preferencesUnlocked
+        case visitor, finale, keepsLegacyDailyRequest
+    }
+
+    fileprivate init(id: Int, productionItem: KitchenBoardItem, isDaily: Bool, freeReplacementAt: Date,
+                     expressUntil: Date?, preferencesUnlocked: Bool, visitor: GuestSpecies?) {
+        self.id = id
+        legacyItem = nil
+        self.productionItem = productionItem
+        self.isDaily = isDaily
+        self.freeReplacementAt = freeReplacementAt
+        self.expressUntil = expressUntil
+        self.preferencesUnlocked = preferencesUnlocked ? true : nil
+        self.visitor = visitor
+    }
+
+    fileprivate static func acceptsProduction(_ item: KitchenBoardItem) -> Bool {
+        item.production?.line == .iceCream || item.production?.line == .dumpling
+    }
+
+    private var productionChain: ItemChain { productionItem?.production?.line == .dumpling ? .sporeFarm : .cometTank }
+
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(Int.self, forKey: .id)
-        item = try values.decode(Item.self, forKey: .item)
+        legacyItem = try values.decodeIfPresent(Item.self, forKey: .legacyItem)
+        productionItem = try values.decodeIfPresent(KitchenBoardItem.self, forKey: .productionItem)
         additionalItems = try values.decodeIfPresent([Item].self, forKey: .additionalItems)
         processedItem = try values.decodeIfPresent(ProcessedItem.self, forKey: .processedItem)
         kitchenOutputID = try values.decodeIfPresent(String.self, forKey: .kitchenOutputID)
@@ -59,6 +91,16 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         visitor = try values.decodeIfPresent(GuestSpecies.self, forKey: .visitor)
         finale = try values.decodeIfPresent(Bool.self, forKey: .finale)
         keepsLegacyDailyRequest = try values.decodeIfPresent(Bool.self, forKey: .keepsLegacyDailyRequest)
+        if let productionItem {
+            guard Self.acceptsProduction(productionItem), legacyItem == nil, processedItem == nil,
+                  kitchenOutputID == nil, (additionalItems?.isEmpty ?? true), !isFinale else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .productionItem, in: values, debugDescription: "주문의 생산품 요구가 올바르지 않음")
+            }
+        } else if legacyItem == nil {
+            throw DecodingError.keyNotFound(CodingKeys.legacyItem, .init(
+                codingPath: values.codingPath, debugDescription: "주문에 기본 요구가 없음"))
+        }
         if kitchenOutputID != nil {
             let valid = KitchenInputs.requiredCells(for: kitchenOutputID ?? "") != nil
                 && processedItem == nil && (additionalItems?.isEmpty ?? true)
@@ -93,6 +135,11 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
 
     func withDailyStatus(_ isDaily: Bool) -> Self {
         if kitchenOutputID != nil { return self } // 음료 주문은 일일 주문이 될 수 없다.
+        if let productionItem {
+            return Self(id: id, productionItem: productionItem, isDaily: isDaily,
+                        freeReplacementAt: freeReplacementAt, expressUntil: expressUntil,
+                        preferencesUnlocked: preferencesUnlocked == true, visitor: visitor)
+        }
         var updated = Self(id: id, item: item, additionalItems: additionalItems ?? [], isDaily: isDaily,
                            freeReplacementAt: freeReplacementAt, expressUntil: expressUntil,
                            preferencesUnlocked: preferencesUnlocked == true, visitor: visitor, isFinale: isFinale,
@@ -102,9 +149,10 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         return updated
     }
 
-    public var items: [Item] { [item] + (additionalItems ?? []) }
+    public var items: [Item] { legacyItem.map { [$0] + (additionalItems ?? []) } ?? [] }
     public var requiredCells: [Cell] {
-        items.map(Cell.item) + (processedItem.map { [.processed($0)] } ?? []) + (kitchenCell.map { [$0] } ?? [])
+        if let productionItem { return [.kitchen(productionItem)] }
+        return items.map(Cell.item) + (processedItem.map { [.processed($0)] } ?? []) + (kitchenCell.map { [$0] } ?? [])
     }
 
     /// 요구하는 ABC 음료가 놓이는 보드 칸. 요구가 없으면 nil.
@@ -161,11 +209,14 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         case .oldlumen: preferred = Set(ItemChain.allCases)
         default: preferred = [item.chain]
         }
-        return items.allSatisfy { preferred.contains($0.chain) }
+        return productionItem == nil ? items.allSatisfy { preferred.contains($0.chain) } : preferred.contains(productionChain)
     }
 
     /** 주문 아이템 가치 합. 가치 = 2^(단계-1) */
-    public var value: Int { Self.value(of: items) + (processedItem?.value ?? 0) + kitchenValue }
+    public var value: Int {
+        if let productionItem { return RecipePlanner.catalogBaseValues[productionItem.id] ?? 0 }
+        return Self.value(of: items) + (processedItem?.value ?? 0) + kitchenValue
+    }
 
     /// 음료 요구의 값. `RecipePlanner.catalogUnitValue`(원재료 환산, 변환 에너지 제외) 기준이다.
     private var kitchenValue: Int { kitchenOutputID.flatMap { try? RecipePlanner.catalogUnitValue(of: $0) } ?? 0 }
@@ -477,11 +528,11 @@ public struct StationProgress: Codable, Equatable, Sendable {
         // 빈 보드로 초기화하는 호출도 기본 체인을 사용한다.
         let producers = chains.isEmpty ? [.miner, .hydrofarm] : chains
         let candidates = levels.flatMap { level in producers.map { Item(chain: $0, level: level) } }
-        let available = candidates.filter { candidate in !orders.contains { $0.item == candidate } }
+        let available = candidates.filter { candidate in !orders.contains { $0.items.first == candidate } }
         let ready = available.filter { board.count(of: $0) > 0 }
         let fallback = (min(easyLevel, lowest)...orderLevels.upperBound).flatMap { level in
             producers.map { Item(chain: $0, level: level) }
-        }.filter { candidate in !orders.contains { $0.item == candidate } }
+        }.filter { candidate in !orders.contains { $0.items.first == candidate } }
         let options: [Item]
         if !ready.isEmpty {
             options = ready
@@ -537,14 +588,27 @@ public struct StationProgress: Codable, Equatable, Sendable {
                 }
             }
         }
+        var production: KitchenBoardItem?
         if isStuck {
+            let otherReady = orders.indices.contains { $0 != index && orders[$0].isReady(on: board) }
             if freeWithFullStorage {
-                if let item = rescueItem(on: board, levels: orderLevels) { requested = [item] }
+                if !otherReady && !hasCapsule(on: board) {
+                    let item = rescueItem(on: board, levels: orderLevels)
+                    production = rescueProduction(on: board, replacing: index, levels: orderLevels, against: item)
+                    if let item { requested = [item] }
+                }
             } else if !SupplyOrder.canFill(requested, on: board),
-                      !orders.indices.contains(where: { $0 != index && orders[$0].isReady(on: board) }),
-                      let onBoard = stuckRequirements(count: requested.count, board: board, levels: orderLevels) {
-                requested = onBoard
+                      !otherReady {
+                let onBoard = stuckRequirements(count: requested.count, board: board, levels: orderLevels)
+                production = rescueProduction(on: board, replacing: index, levels: orderLevels, against: onBoard?.first)
+                if let onBoard { requested = onBoard }
             }
+        } else if ordinary && !opening,
+                  let stock = stockedProduction(on: board, replacing: index, levels: levels, changingRequest: true) {
+            // 보유품은 추가 생산이 필요 없다. 단계가 맞는 재고를 우선하고,
+            // 기존 요청도 즉시 납품할 수 없을 때는 범위 밖 보유품까지 사용한다.
+            if stock.production.map({ levels.contains($0.level) }) == true
+                || !SupplyOrder.canFill(requested, on: board) { production = stock }
         }
         if visitor == .nova, projects.completed(Building.lensWorkshop), !isStuck,
            let piece = (1...4).map({ Item(chain: .starlight, level: $0) }).first(where: { candidate in
@@ -552,7 +616,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
            }) {
             requested[requested.count - 1] = piece
         }
-        if adaptive && ordinary {
+        if adaptive && ordinary && production == nil {
             var history = recentOrdinaryItems ?? [:]
             for item in requested {
                 history[item.chain] = Array(((history[item.chain] ?? []) + [item]).suffix(2))
@@ -560,11 +624,18 @@ public struct StationProgress: Codable, Equatable, Sendable {
             recentOrdinaryItems = history
         }
         nextID += 1
-        let order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
-                                isDaily: isDaily, freeReplacementAt: now.addingTimeInterval(Self.freeWait),
-                                expressUntil: express ? now.addingTimeInterval(Self.expressWindow) : nil,
-                                preferencesUnlocked: projects.completed(Building.caravanCamp),
-                                visitor: visitor)
+        let freeAt = now.addingTimeInterval(Self.freeWait)
+        let expressUntil = express ? now.addingTimeInterval(Self.expressWindow) : nil
+        let preferences = projects.completed(Building.caravanCamp)
+        let order: SupplyOrder
+        if let production {
+            order = SupplyOrder(id: nextID, productionItem: production, isDaily: isDaily, freeReplacementAt: freeAt,
+                                expressUntil: expressUntil, preferencesUnlocked: preferences, visitor: visitor)
+        } else {
+            order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
+                                isDaily: isDaily, freeReplacementAt: freeAt, expressUntil: expressUntil,
+                                preferencesUnlocked: preferences, visitor: visitor)
+        }
         if let index {
             orders[index] = order
         } else {
@@ -604,7 +675,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let rotation = featured ? (orderBatch.number - 1) % partners.count : nextID % partners.count
         let rotatedPartners = Array(partners[rotation...]) + Array(partners[..<rotation])
         let existingPairs = orders.filter { $0.items.count == 2 }.map { Set($0.items) }
-        let otherPrimaries = Set(orders.indices.filter { $0 != index }.map { orders[$0].item })
+        let otherPrimaries = Set(orders.indices.filter { $0 != index }.compactMap { orders[$0].items.first })
         let levelPairs = levels.flatMap { first in levels.map { (first, $0) } }
         var best: [Item]?
         var bestRank: (Int, Int, Int, Int, Int, Int)?
@@ -657,7 +728,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             let first = option.items[0]
             let usesStock = option.cost.production < option.value
             return chapter != 1 || slot < 2 || usesStock
-                || first.level > levels.lowerBound || first.chain == orders.first?.item.chain
+                || first.level > levels.lowerBound || first.chain == orders.first?.items.first?.chain
         }
         let ready = affordable.filter { $0.cost.merges == 0 && $0.cost.production == 0 }
         let shortRoutes = affordable.filter { $0.cost.merges == 1 }
@@ -665,7 +736,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let preferred = slot == 0 ? (ready.isEmpty ? shortRoutes : ready)
             : slot == 1 ? cascadeRoutes : affordable
         if slot == 1 && preferred.isEmpty && chapter == 1,
-           affordable.allSatisfy({ $0.cost.production > 0 }), let first = orders.first?.item,
+           affordable.allSatisfy({ $0.cost.production > 0 }), let first = orders.first?.items.first,
            first.level == 2, chains.contains(first.chain) {
             // With no carry-over route, keep the first two goals on a shared chain.
             return [Item(chain: first.chain, level: 3)]
@@ -693,13 +764,53 @@ public struct StationProgress: Codable, Equatable, Sendable {
         var candidates: [Item] = []
         for position in BoardLayout.allPositions {
             let cell = board[position]
-            if case .special(let source) = cell, source.kind == .capsule { return nil }
             if case .item(let item) = cell, item != .lighthouseEmber { candidates.append(item) }
         }
         let ordinary = candidates.filter { $0.chain != .relic }
         let pool = ordinary.isEmpty ? candidates : ordinary
         let preferred = pool.filter { levels.contains($0.level) }
         return (preferred.isEmpty ? pool : preferred).min { $0.level < $1.level }
+    }
+
+    private func hasCapsule(on board: Board) -> Bool {
+        BoardLayout.allPositions.contains {
+            if case .special(let source) = board[$0] { return source.kind == .capsule }
+            return false
+        }
+    }
+
+    private func rescueProduction(on board: Board, replacing index: Int?, levels: ClosedRange<Int>,
+                                  against item: Item?) -> KitchenBoardItem? {
+        guard let stock = stockedProduction(on: board, replacing: index, levels: levels),
+              let level = stock.production?.level else { return nil }
+        if let item, stockRank(level: item.level, preferred: levels) <= stockRank(level: level, preferred: levels) {
+            return nil
+        }
+        return stock
+    }
+
+    private func stockedProduction(on board: Board, replacing index: Int?, levels: ClosedRange<Int>,
+                                   changingRequest: Bool = false) -> KitchenBoardItem? {
+        let reserved = orders.indices.filter { $0 != index }.flatMap { orders[$0].requiredCells }
+        let previous = changingRequest ? index.map { orders[$0].requiredCells } ?? [] : []
+        var counts = Dictionary(reserved.map { ($0, 1) }, uniquingKeysWith: +)
+        let stock = BoardLayout.allPositions.compactMap { position -> (KitchenBoardItem, Int)? in
+            let cell = board[position]
+            guard case .kitchen(let item) = cell, SupplyOrder.acceptsProduction(item),
+                  let level = item.production?.level, !previous.contains(cell) else { return nil }
+            if let count = counts[cell], count > 0 {
+                counts[cell] = count - 1
+                return nil
+            }
+            return (item, level)
+        }
+        return stock.min {
+            stockRank(level: $0.1, preferred: levels) < stockRank(level: $1.1, preferred: levels)
+        }?.0
+    }
+
+    private func stockRank(level: Int, preferred: ClosedRange<Int>) -> (Int, Int) {
+        (preferred.contains(level) ? 0 : level >= preferred.lowerBound ? 1 : 2, level)
     }
 
     /// 막힌 보드(빈칸도 합칠 짝도 없음)에서는 지금 보드에 있는 물건만으로 주문을 만든다.
@@ -710,9 +821,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             return nil
         }
         let ranked = items.sorted { lhs, rhs in
-            let l = (levels.contains(lhs.level) ? 0 : lhs.level >= levels.lowerBound ? 1 : 2, lhs.level)
-            let r = (levels.contains(rhs.level) ? 0 : rhs.level >= levels.lowerBound ? 1 : 2, rhs.level)
-            return l < r
+            stockRank(level: lhs.level, preferred: levels) < stockRank(level: rhs.level, preferred: levels)
         }
         // 서로 다른 물건을 먼저 담고, 모자라면 같은 물건을 수량으로 더한다.
         var distinct: [Item] = []
