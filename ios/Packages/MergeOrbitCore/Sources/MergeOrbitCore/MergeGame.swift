@@ -154,7 +154,20 @@ public struct MergeGame: Codable, Sendable {
 
     /** 두 칸을 합친 결과. 합칠 수 없으면 nil */
     public static func merge(_ a: Cell, _ b: Cell) -> Cell? {
-        switch (a, b) {
+        // 수경 농장 채소·과일은 열린 단계 규칙이 먼저 판정한다. 막힌 칸은 기존 합치기로 우회하지 않는다.
+        switch HydroFarmStages.mergeOutcome(a, b, availableArtKeys: HydroFarmStages.bundledArtKeys) {
+        case .merged(let cell):
+            return cell
+        case .blocked:
+            // 구 최종장·도감·주문 유지: 달빛 베리(수경 5)는 새 과일 다음 단계가 없을 때만 기존 6단계로 합친다.
+            if case .item(let x) = a, x == Item(chain: .hydrofarm, level: 5), a == b {
+                return x.merged.map(Cell.item)
+            }
+            return nil
+        case .notApplicable:
+            break
+        }
+        return switch (a, b) {
         case (.energyPiece(let x), .energyPiece(let y)) where x == y:
             x.merged.map(Cell.energyPiece)
         case (.item(let x), .item(let y)) where x == y:
