@@ -37,6 +37,8 @@ struct ShopScreen: View {
     @State private var showsEnergyBoxInfo = false
     @State private var purchaseFeedback: ShopPurchaseFeedback?
     @State private var cashDetail: ShopCashProduct?
+    @State private var storageExpansion = StorageExpansionConfirmation()
+    @AccessibilityFocusState private var storagePriceFocused: Bool
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
@@ -46,6 +48,8 @@ struct ShopScreen: View {
                          isPresented: preview == nil && cashDetail == nil && !showsEnergyBoxInfo,
                          feedback: $purchaseFeedback) { purchase in
             shelves(purchase)
+                .modifier(StorageExpansionModal(store: store, confirmation: storageExpansion, purchaseTitle: "확장",
+                    restoreFocus: { _ in storagePriceFocused = true }, onPurchase: { _ in }))
         }
         .sheet(isPresented: $showsEnergyBoxInfo) {
             ShopEnergyBoxDetail(store: store, feedback: $purchaseFeedback)
@@ -206,7 +210,7 @@ struct ShopScreen: View {
                     purchaseFeedback = nil
                     showsEnergyBoxInfo = true
                 }
-                ShopStorageCard(store: store)
+                ShopStorageCard(store: store, expansion: storageExpansion, priceFocused: $storagePriceFocused)
                 cashTile(Self.supporter)
             }
             wideCashTile(Self.supply, summary: "30일 매일 보급")
@@ -545,43 +549,68 @@ private struct ShopStatusLabel: View {
 
 private struct ShopStorageCard: View {
     let store: GameStore
+    let expansion: StorageExpansionConfirmation
+    let priceFocused: AccessibilityFocusState<Bool>.Binding
     @State private var showsInfo = false
+    @State private var expandedInInfo = false
 
     var body: some View {
-        let capacity = store.game.storageCapacity
         ShopProductCard {
             ShopTileFace(title: "창고 칸 확장", informationLabel: "창고 칸 확장 정보",
                          info: { showsInfo = true }) {
-                storageArt.frame(width: 78, height: 78)
+                Image(decorative: "toy-planet-storage").resizable().scaledToFit()
+                    .frame(width: 78, height: 78)
             }
         } action: {
-            ShopStoragePriceButton(store: store) {}
+            ShopStoragePriceButton(store: store, expansion: expansion, priceFocused: priceFocused)
         }
-        .sheet(isPresented: $showsInfo) {
-            ShopDetail(title: "창고 칸 확장") {
-                storageArt.frame(width: 104, height: 104).frame(maxWidth: .infinity)
-                if let price = store.game.storageExpansionPrice {
-                    Text("창고를 한 칸 확장해요. \(capacity)칸 → \(capacity + 1)칸")
-                    let balance = price.currency == .credits ? store.game.station.credits : store.game.station.darkMatter
-                    Text("보유 \(price.currencyKind.name) \(balance.formatted())")
-                    if !store.game.canExpandStorage { Text("잔액 부족").font(.footnote.bold()) }
-                } else {
-                    Text("최대 용량 \(capacity)칸")
-                }
-                ShopStoragePriceButton(store: store) { showsInfo = false }
+        .sheet(isPresented: $showsInfo, onDismiss: {
+            if expandedInInfo {
+                expandedInInfo = false
+                priceFocused.wrappedValue = true
+            }
+        }) {
+            ShopStorageDetail(store: store) {
+                expandedInInfo = true
+                showsInfo = false
             }
         }
     }
+}
 
-    private var storageArt: some View {
-        Image(decorative: "toy-planet-storage").resizable().scaledToFit()
+private struct ShopStorageDetail: View {
+    let store: GameStore
+    let onPurchase: () -> Void
+    @State private var expansion = StorageExpansionConfirmation()
+    @AccessibilityFocusState private var priceFocused: Bool
+
+    var body: some View {
+        let capacity = store.game.storageCapacity
+        ShopDetail(title: "창고 칸 확장") {
+            Image(decorative: "toy-planet-storage").resizable().scaledToFit()
+                .frame(width: 104, height: 104).frame(maxWidth: .infinity)
+            if let price = store.game.storageExpansionPrice {
+                Text("창고를 한 칸 확장해요. \(capacity)칸 → \(capacity + 1)칸")
+                let balance = price.currency == .credits ? store.game.station.credits : store.game.station.darkMatter
+                Text("보유 \(price.currencyKind.name) \(balance.formatted())")
+                if !store.game.canExpandStorage { Text("잔액 부족").font(.footnote.bold()) }
+            } else {
+                Text("최대 용량 \(capacity)칸")
+            }
+            ShopStoragePriceButton(store: store, expansion: expansion, priceFocused: $priceFocused)
+        }
+        .modifier(StorageExpansionModal(store: store, confirmation: expansion, purchaseTitle: "확장",
+            restoreFocus: { openedSlot in
+                if openedSlot == nil { priceFocused = true }
+            },
+            onPurchase: { _ in onPurchase() }))
     }
 }
 
 private struct ShopStoragePriceButton: View {
     let store: GameStore
-    let onPurchase: () -> Void
-    @State private var expansion = StorageExpansionConfirmation()
+    let expansion: StorageExpansionConfirmation
+    let priceFocused: AccessibilityFocusState<Bool>.Binding
 
     var body: some View {
         if let price = store.game.storageExpansionPrice {
@@ -596,13 +625,11 @@ private struct ShopStoragePriceButton: View {
             }
             .disabled(!canExpand)
             .accessibilityLabel("한 칸 확장, \(price.shopLabel)\(canExpand ? "" : ", 잔액 부족")")
-            .modifier(StorageExpansionAlert(store: store, confirmation: expansion, purchaseTitle: "확장",
-                message: { quote in
-                    Text("\(quote.price.shopLabel)으로 창고를 \(quote.capacity + 1)칸으로 확장할까요?")
-                },
-                onPurchase: { _ in onPurchase() }))
+            .accessibilityFocused(priceFocused)
         } else {
             ShopStatusLabel(title: "최대 용량", symbol: .check, fill: .mint)
+                .accessibilityElement(children: .combine)
+                .accessibilityFocused(priceFocused)
         }
     }
 }

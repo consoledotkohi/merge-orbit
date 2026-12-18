@@ -5,10 +5,14 @@ struct StoragePopup: View {
     let store: GameStore
     let close: () -> Void
 
-    @AccessibilityFocusState private var titleFocused: Bool
+    @AccessibilityFocusState private var focus: Focus?
     @ScaledMetric(relativeTo: .caption2) private var priceSize: CGFloat = 12
     @State private var expansion = StorageExpansionConfirmation()
     @State private var showsBoardFull = false
+
+    private enum Focus: Hashable {
+        case title, expansion, openedSlot(Int)
+    }
 
     private struct DepositTarget: Hashable {
         let selectionRevision: Int
@@ -51,10 +55,14 @@ struct StoragePopup: View {
         .background { ModalBackdrop() }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
-        .onAppear { titleFocused = true }
-        .modifier(StorageExpansionAlert(store: store, confirmation: expansion, purchaseTitle: "구매",
-            message: { quote in
-                Text("금화 \(quote.price.amount.formatted())으로 창고를 \(quote.capacity + 1)칸으로 확장할까요?")
+        .onAppear { focus = .title }
+        .modifier(StorageExpansionModal(store: store, confirmation: expansion, purchaseTitle: "구매",
+            restoreFocus: { openedSlot in
+                if let openedSlot, openedSlot < game.storageCapacity {
+                    focus = .openedSlot(openedSlot)
+                } else {
+                    focus = game.storageExpansionPrice == nil ? .title : .expansion
+                }
             },
             onPurchase: { quote in
                 AccessibilityNotification.Announcement("창고가 \(quote.capacity + 1)칸으로 확장됐어요").post()
@@ -126,7 +134,7 @@ struct StoragePopup: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .accessibilityValue(storageStatus)
-                .accessibilityFocused($titleFocused)
+                .accessibilityFocused($focus, equals: .title)
             closeButton
         }
     }
@@ -193,6 +201,7 @@ struct StoragePopup: View {
             .disabled(!canExpand)
             .accessibilityLabel("\(index + 1)번 칸 확장, 금화 \(cost.formatted())\(shortage)")
             .accessibilityIdentifier("storage.expand")
+            .accessibilityFocused($focus, equals: .expansion)
         } else {
             inactiveCell(at: index, side: side, locked: true)
         }
@@ -211,6 +220,7 @@ struct StoragePopup: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(locked ? "\(index + 1)번 칸, 잠김" : "\(index + 1)번 칸, 비어 있음")
                 .accessibilityIdentifier(locked ? "storage.locked.\(index)" : "storage.empty.\(index)")
+                .accessibilityFocused($focus, equals: .openedSlot(index))
         }
         .frame(width: side, height: side)
     }
@@ -252,17 +262,15 @@ final class StorageExpansionConfirmation {
     }
 
     private(set) var pending: Quote?
-    var isPresented = false
     private weak var scene: UIWindowScene?
 
     func present(capacity: Int, price: StoragePrice) {
-        guard !isPresented, UIApplication.shared.applicationState == .active,
+        guard pending == nil, UIApplication.shared.applicationState == .active,
               let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: {
                   $0.activationState == .foregroundActive && $0.windows.contains(where: \.isKeyWindow)
               }) else { return }
         self.scene = scene
         pending = Quote(capacity: capacity, price: price)
-        isPresented = true
     }
 
     func invalidate(in deactivatingScene: UIScene) {
@@ -271,7 +279,6 @@ final class StorageExpansionConfirmation {
 
     func invalidate() {
         pending = nil
-        isPresented = false
         scene = nil
     }
 
@@ -287,24 +294,48 @@ final class StorageExpansionConfirmation {
               quote.price.currency == .credits, store.game.station.credits >= quote.price.amount else { return false }
         return store.expandStorage(quotedCapacity: quote.capacity)
     }
+
+    func isCurrent(_ quote: Quote) -> Bool {
+        pending?.id == quote.id && UIApplication.shared.applicationState == .active &&
+            scene?.activationState == .foregroundActive
+    }
 }
 
-struct StorageExpansionAlert: ViewModifier {
+struct StorageExpansionModal: ViewModifier {
     let store: GameStore
-    @Bindable var confirmation: StorageExpansionConfirmation
+    let confirmation: StorageExpansionConfirmation
     let purchaseTitle: String
-    let message: (StorageExpansionConfirmation.Quote) -> Text
+    let restoreFocus: (Int?) -> Void
     let onPurchase: (StorageExpansionConfirmation.Quote) -> Void
+    @AccessibilityFocusState private var titleFocused: Bool
+    @State private var needsFocusRestoration = false
+    @State private var openedSlot: Int?
 
     func body(content: Content) -> some View {
         content
-            .alert("창고 확장", isPresented: $confirmation.isPresented, presenting: confirmation.pending) { quote in
-                Button("취소", role: .cancel) { confirmation.cancel(quote) }
-                Button(purchaseTitle) {
-                    if confirmation.purchase(quote, in: store) { onPurchase(quote) }
+            .accessibilityHidden(confirmation.pending != nil)
+            .disabled(confirmation.pending != nil)
+            .allowsHitTesting(confirmation.pending == nil)
+            .overlay {
+                if let quote = confirmation.pending {
+                    ZStack {
+                        ModalBackdrop()
+                        popup(quote)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } message: { quote in
-                message(quote)
+            }
+            .interactiveDismissDisabled(confirmation.pending != nil)
+            .task(id: confirmation.pending?.id) {
+                if confirmation.pending != nil {
+                    needsFocusRestoration = true
+                    titleFocused = true
+                } else if needsFocusRestoration {
+                    titleFocused = false
+                    needsFocusRestoration = false
+                    restoreFocus(openedSlot)
+                    openedSlot = nil
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 confirmation.invalidate()
@@ -313,5 +344,44 @@ struct StorageExpansionAlert: ViewModifier {
                 if let scene = notification.object as? UIScene { confirmation.invalidate(in: scene) }
             }
             .onDisappear { confirmation.invalidate() }
+    }
+
+    private func popup(_ quote: StorageExpansionConfirmation.Quote) -> some View {
+        VStack(spacing: 9) {
+            ClayTitle(title: "창고 확장", font: .jua(.title3))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($titleFocused)
+            Text("\(quote.price.label)으로 창고를 \(quote.capacity + 1)칸으로 확장할까요?")
+                .font(.subheadline.monospacedDigit())
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            ClayConfirmationActions(
+                id: quote.id, isCurrent: { confirmation.isCurrent(quote) },
+                cancel: { confirmation.cancel(quote) },
+                confirm: {
+                    if confirmation.purchase(quote, in: store) {
+                        openedSlot = quote.capacity
+                        onPurchase(quote)
+                    }
+                }
+            ) {
+                Text("취소")
+            } confirmLabel: {
+                Text(purchaseTitle)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 368)
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .background { ClayPopupSurface(radius: 26) }
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { confirmation.cancel(quote) }
+        .onKeyPress(.escape) {
+            guard confirmation.isCurrent(quote) else { return .ignored }
+            confirmation.cancel(quote)
+            return .handled
+        }
     }
 }
