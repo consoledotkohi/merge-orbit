@@ -18,6 +18,14 @@ public enum ProduceResult: Equatable, Sendable {
     case notAGenerator
 }
 
+/** 셀 반환 생성기 탭 결과. 신규 생산품도 담을 수 있다 */
+public enum CellProduceResult: Equatable, Sendable {
+    case produced(Cell, at: BoardPosition)
+    case notEnoughEnergy
+    case boardFull
+    case notAGenerator
+}
+
 public struct GeneratorPurchaseQuote: Equatable, Sendable {
     public let generator: Generator
     public let price: StoragePrice
@@ -231,12 +239,52 @@ public struct MergeGame: Codable, Sendable {
         multiplier = options[(index + 1) % options.count]
     }
 
-    /** 기본 생성기 탭: 같은 아이템 옆의 빈칸에 우선 생산 */
+    /** 기본 생성기 탭: 같은 아이템 옆의 빈칸에 우선 생산. 기존 `Item` 결과와 난수 순서를 그대로 유지한다 */
     public mutating func tapGenerator<R: RandomNumberGenerator>(
         at position: BoardPosition,
         now: Date,
         using rng: inout R
     ) -> ProduceResult {
+        switch produce(at: position, now: now, usesHydroFarmLines: false, using: &rng) {
+        case .produced(.item(let item), let target): .produced(item, at: target)
+        // 수경 농장 계열 선택을 끈 경로는 항상 `.item`만 만든다.
+        case .produced: .notAGenerator
+        case .notEnoughEnergy: .notEnoughEnergy
+        case .boardFull: .boardFull
+        case .notAGenerator: .notAGenerator
+        }
+    }
+
+    /**
+     셀 반환 생산 API(앱 후속 연동용). 수경 농장은 첫 주문 묶음 이후부터 `HydroFarmProduction`으로
+     채소·과일 계열을 고르고, 그 밖의 생성기와 첫 묶음은 `tapGenerator`와 같은 결과·난수를 쓴다.
+     실패하면 보드·에너지·난수를 건드리지 않는다.
+     */
+    public mutating func tapGeneratorCell<R: RandomNumberGenerator>(
+        at position: BoardPosition,
+        now: Date,
+        using rng: inout R
+    ) -> CellProduceResult {
+        produce(at: position, now: now, usesHydroFarmLines: true, using: &rng)
+    }
+
+    public mutating func tapGeneratorCell(at position: BoardPosition, now: Date) -> CellProduceResult {
+        var rng = SystemRandomNumberGenerator()
+        return tapGeneratorCell(at: position, now: now, using: &rng)
+    }
+
+    /** 수경 농장 첫 주문 묶음 여부. 묶음 번호와 장 진행을 함께 대조한다 */
+    private var isFirstOrderBatch: Bool {
+        chapter == 1 && station.orderBatch.number == 1
+    }
+
+    /// 공통 생산 경로. 난수 순서: (튜토리얼이 아니면) 추가 단계 판정 → (수경 농장 첫 묶음 이후) 계열 선택.
+    private mutating func produce<R: RandomNumberGenerator>(
+        at position: BoardPosition,
+        now: Date,
+        usesHydroFarmLines: Bool,
+        using rng: inout R
+    ) -> CellProduceResult {
         guard case .generator(let generator) = board[position] else { return .notAGenerator }
         guard let fallback = board.nearestEmpty(to: position) else { return .boardFull }
         guard energy.spend(multiplier.energyCost, now: now) else { return .notEnoughEnergy }
@@ -249,10 +297,17 @@ public struct MergeGame: Codable, Sendable {
             level += 1
         }
         let item = Item(chain: generator.chain, level: min(level, generator.chain.maximumLevel))
-        let target = board.nearestEmpty(adjacentTo: item, toward: position) ?? fallback
-        board[target] = .item(item)
-        discovered.insert(item)
-        return .produced(item, at: target)
+        var cell = Cell.item(item)
+        if usesHydroFarmLines, generator.chain == .hydrofarm, !isFirstOrderBatch,
+           let result = HydroFarmProduction.produce(
+               stage: min(level, ProductionLine.maximumLevel), isFirstBatch: false, using: &rng) {
+            cell = result.cell
+        }
+        let target = board.nearestEmpty(adjacentTo: cell, toward: position) ?? fallback
+        board[target] = cell
+        // 도감은 기존 Item만 기록한다. 신규 생산품은 도감에 넣지 않는다.
+        if case .item(let produced) = cell { discovered.insert(produced) }
+        return .produced(cell, at: target)
     }
 
     public mutating func tapGenerator(at position: BoardPosition, now: Date) -> ProduceResult {

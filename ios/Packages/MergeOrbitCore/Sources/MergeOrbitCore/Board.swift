@@ -50,8 +50,13 @@ public struct Board: Hashable, Codable, Sendable {
 
     /** 같은 아이템과 변을 공유하는 빈칸 중 생산원에서 가장 가까운 칸. */
     public func nearestEmpty(adjacentTo item: Item, toward origin: BoardPosition) -> BoardPosition? {
+        nearestEmpty(adjacentTo: Cell.item(item), toward: origin)
+    }
+
+    /** 같은 칸(Cell)과 변을 공유하는 빈칸 중 생산원에서 가장 가까운 칸. */
+    public func nearestEmpty(adjacentTo cell: Cell, toward origin: BoardPosition) -> BoardPosition? {
         let neighbors = BoardLayout.allPositions
-            .filter { self[$0] == .item(item) }
+            .filter { self[$0] == cell }
             .flatMap(Self.neighbors)
         return nearestEmpty(to: origin, among: neighbors)
     }
