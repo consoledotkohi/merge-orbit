@@ -3,6 +3,11 @@ import Testing
 @testable import MergeOrbitCore
 
 struct KitchenBoardCellTests {
+    private static let extendedLegacyLines: [(ItemChain, ProductionLine)] = [
+        (.cometTank, .drink),
+        (.sporeFarm, .mushroom),
+    ]
+
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
     private func pos(_ column: Int, _ row: Int) -> BoardPosition { BoardPosition(column: column, row: row) }
@@ -142,20 +147,21 @@ struct KitchenBoardCellTests {
         #expect(MergeGame.merge(.kitchen(top), .kitchen(top)) == nil)
     }
 
-    @Test func drinksMergeAcrossTheLegacyBoundaryAndSurviveSaving() throws {
-        try #require(ItemChain.cometTank.maximumLevel == 8)
+    @Test(arguments: KitchenBoardCellTests.extendedLegacyLines)
+    func mergesAcrossTheLegacyBoundaryAndSurvivesSaving(chain: ItemChain, line: ProductionLine) throws {
+        try #require(chain.maximumLevel == 8)
         for level in 1..<8 {
-            let cell = Cell.item(Item(chain: .cometTank, level: level))
-            #expect(MergeGame.merge(cell, cell) == .item(Item(chain: .cometTank, level: level + 1)))
+            let cell = Cell.item(Item(chain: chain, level: level))
+            #expect(MergeGame.merge(cell, cell) == .item(Item(chain: chain, level: level + 1)))
         }
 
         let source = pos(3, 4)
         let target = pos(4, 4)
         let stored = pos(5, 4)
-        let legacy = Item(chain: .cometTank, level: 8)
+        let legacy = Item(chain: chain, level: 8)
         var input = Cell.item(legacy)
         for level in 9...12 {
-            let output = Cell.kitchen(try kitchen("drink-\(level)"))
+            let output = Cell.kitchen(try kitchen("\(line.rawValue)-\(level)"))
             var g = game([(source, input), (target, input), (stored, .item(legacy))])
             #expect(g.store(from: stored) == .success)
             g = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(g))
@@ -178,14 +184,16 @@ struct KitchenBoardCellTests {
         #expect(terminal.board == before)
     }
 
-    @Test func fullBoardRecognizesOnlyMergeableDrinkPairs() throws {
+    @Test(arguments: KitchenBoardCellTests.extendedLegacyLines)
+    func fullBoardRecognizesOnlyMergeablePairs(chain: ItemChain, line: ProductionLine) throws {
+        try #require(chain.maximumLevel == 8)
         var board = Board()
         for position in BoardLayout.allPositions { board[position] = .scrap }
         let source = pos(0, 0)
         let target = pos(1, 0)
-        let legacy = Cell.item(Item(chain: .cometTank, level: 8))
-        let next = Cell.kitchen(try kitchen("drink-9"))
-        let terminal = Cell.kitchen(try kitchen("drink-12"))
+        let legacy = Cell.item(Item(chain: chain, level: 8))
+        let next = Cell.kitchen(try kitchen("\(line.rawValue)-9"))
+        let terminal = Cell.kitchen(try kitchen("\(line.rawValue)-12"))
         board[source] = legacy
         board[target] = next
         #expect(board.isStuck)
