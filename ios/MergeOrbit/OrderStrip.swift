@@ -1131,7 +1131,7 @@ struct OrderRecipePopup: View {
     private static func stageGridSource(for line: ProductionLine) -> ItemChain? {
         switch line {
         case .drink, .iceCream: .cometTank
-        case .mushroom: .sporeFarm
+        case .mushroom, .dumpling: .sporeFarm
         default: nil
         }
     }
@@ -1313,9 +1313,10 @@ struct OrderRecipePopup: View {
                 probability = ""
             }
             detail = "\(availability)\n\(line.lineName) 계열\(probability)"
+        } else if chain == .sporeFarm, let line {
+            detail = " · \(line.lineName) 계열" + availability
         } else {
-            let family = chain == .sporeFarm ? " · \(ProductionLine.mushroom.lineName) 계열" : ""
-            detail = family + availability
+            detail = availability
         }
         return Text("생산원 · \(name)\(detail)")
             .font(.subheadline)
