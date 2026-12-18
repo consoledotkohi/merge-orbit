@@ -40,6 +40,7 @@ private struct OrderCounterLayout {
     var itemOffsetY: CGFloat {
         min((Self.touch - Self.artwork) / 2, Self.artworkOffset + artworkHeight * 20 / 220)
     }
+    var itemTop: CGFloat { (ticketHeight - Self.artwork) / 2 + itemOffsetY }
 }
 
 struct OrderStrip: View {
@@ -616,6 +617,21 @@ struct OrderStrip: View {
                     .offset(y: OrderCounterLayout.artworkOffset)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
+            }
+            .overlay(alignment: .topTrailing) {
+                if ready && !departing {
+                    let badgeSize: CGFloat = 16
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .black))
+                        .foregroundStyle(ToyPlanetSurface.ink)
+                        .frame(width: badgeSize, height: badgeSize)
+                        .background(ToyPlanetPanels.panelMint, in: Circle())
+                        .padding(.trailing, 6)
+                        .offset(y: layout.itemTop - badgeSize - 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.identity)
+                }
             }
         }
         .buttonStyle(ClayPressStyle(depth: 0))
