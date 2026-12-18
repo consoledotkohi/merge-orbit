@@ -436,6 +436,11 @@ struct CellContent: View {
                     Image("cell-scrap").resizable()
                 case .item(let item):
                     ItemArt(name: item.assetName)
+                        .overlay(alignment: .bottomTrailing) {
+                            if BoardEnergyBadge.targets.contains(item.assetName) {
+                                BoardEnergyBadge(side: side)
+                            }
+                        }
                 case .processed(let item):
                     ProcessedItemArt(item: item)
                 case .generator(let generator):
@@ -505,6 +510,22 @@ struct EnergyBoxArt: View {
     }
 }
 
+/// 생성기와 더블터치 재료 5종에만 쓰는 공통 번개 배지. 장식이라 AX·입력은 무시한다.
+private struct BoardEnergyBadge: View {
+    /// 우유, 새싹, 소고기, 황금 옥수수, 사과. comet-tank-3(물)·hydrofarm-5(베리)는 해당 없음.
+    static let targets: Set<String> = ["drink-3", "hydrofarm-2", "vegetable-2", "meat-3", "vegetable-5", "fruit-3"]
+    let side: CGFloat
+
+    var body: some View {
+        Image(decorative: "badge-generator-bolt")
+            .resizable()
+            .frame(width: side * 0.31, height: side * 0.31)
+            .padding(1)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
 private struct GeneratorView: View {
     let generator: Generator
     let side: CGFloat
@@ -512,9 +533,7 @@ private struct GeneratorView: View {
     var body: some View {
         ItemArt(name: "base-\(generator.chain.rawValue)")
             .overlay(alignment: .bottomTrailing) {
-                Image("badge-generator-bolt")
-                    .resizable()
-                    .frame(width: side * 0.36, height: side * 0.36)
+                BoardEnergyBadge(side: side)
             }
         .overlay(alignment: .topLeading) {
             if generator.level > 1 {
