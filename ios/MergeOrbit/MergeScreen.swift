@@ -590,9 +590,14 @@ private struct BottomBar: View {
     let isStorageHighlighted: Bool
     let cooldownFocus: AccessibilityFocusState<CooldownFocus?>.Binding
     let openCooldownConfirmation: (CooldownSkipQuote) -> Void
-    @State private var recipeItem: RecipeProduct?
+    @State private var recipe: RecipeDestination?
 
-    private struct RecipeProduct: Identifiable { let cell: Cell; var id: Cell { cell } }
+    private enum RecipeDestination: Hashable, Identifiable {
+        case machines
+        case product(Cell)
+
+        var id: Self { self }
+    }
 
     var body: some View {
         let side = layout.actionSide
@@ -616,14 +621,25 @@ private struct BottomBar: View {
             }
         }
         .buttonStyle(ClayPressStyle(depth: 0))
-        .onChange(of: recipeItem != nil) { _, open in
+        .onChange(of: recipe != nil) { _, open in
             if open { store.resetDoubleTouch() }
         }
-        .fullScreenCover(item: $recipeItem) { request in
-            OrderRecipePopup(root: request.cell, store: store, close: { recipeItem = nil })
-                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
-                .presentationBackground(.clear)
-                .interactiveDismissDisabled()
+        .fullScreenCover(item: $recipe) { destination in
+            Group {
+                switch destination {
+                case .machines:
+                    OrderRecipePopup(processing: store, close: { recipe = nil })
+                case .product(let cell):
+                    if case .processed = cell {
+                        OrderRecipePopup(root: cell, store: store, close: { recipe = nil })
+                    } else {
+                        OrderRecipePopup(root: cell, store: store, close: { recipe = nil })
+                            .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+                    }
+                }
+            }
+            .presentationBackground(.clear)
+            .interactiveDismissDisabled()
         }
     }
 
@@ -647,7 +663,7 @@ private struct BottomBar: View {
 
     private var greenhouse: some View {
         ToyPlanetButton(kind: .mixer, compact: layout.compact, iconOnly: true) {
-            recipeItem = RecipeProduct(cell: .processed(.tomatoBerryJuice))
+            recipe = .machines
         }
         .accessibilityIdentifier("merge-mixer")
     }
@@ -658,7 +674,7 @@ private struct BottomBar: View {
             let cell = store.selected.map { store.game.board[$0] }
             switch cell {
             case .item, .processed:
-                if let cell { recipeItem = RecipeProduct(cell: cell) }
+                if let cell { recipe = .product(cell) }
             default:
                 page = .catalog
             }

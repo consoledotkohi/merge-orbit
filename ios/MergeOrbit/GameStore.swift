@@ -368,22 +368,27 @@ final class GameStore {
         }
     }
 
-    // MARK: 온실 가공
+    // MARK: 가공
 
-    func greenhousePhase(at date: Date) -> Processing.Phase {
+    func processingPhase(for machine: ProcessingMachine, at date: Date) -> Processing.Phase {
         var snapshot = game
-        return snapshot.processingPhase(now: date)
+        return snapshot.processingPhase(for: machine, now: date)
     }
 
-    func greenhouseInputs(for item: ProcessedItem) -> [BoardPosition] {
-        item.ingredients.compactMap { ingredient in
-            BoardLayout.allPositions.first { game.board[$0] == .item(ingredient) }
+    private func processingInputs(for item: ProcessedItem) -> [BoardPosition] {
+        var inputs: [BoardPosition] = []
+        for ingredient in item.ingredients {
+            guard let position = BoardLayout.allPositions.first(where: {
+                !inputs.contains($0) && game.board[$0] == .item(ingredient)
+            }) else { return [] }
+            inputs.append(position)
         }
+        return inputs
     }
 
     @discardableResult
-    func startGreenhouseProcessing(_ item: ProcessedItem) -> Bool {
-        let inputs = greenhouseInputs(for: item)
+    func startProcessing(_ item: ProcessedItem) -> Bool {
+        let inputs = processingInputs(for: item)
         guard inputs.count == 2, game.startProcessing(inputs[0], inputs[1], now: .now) else { return false }
         for position in inputs {
             removePiece(pieceID(at: position))
@@ -395,10 +400,11 @@ final class GameStore {
     }
 
     @discardableResult
-    func cancelGreenhouseProcessing() -> Bool {
+    func cancelProcessing(_ item: ProcessedItem) -> Bool {
+        guard game.processingItem(for: item.machine) == item else { return false }
         let emptyBefore = BoardLayout.allPositions.filter { game.board[$0] == .empty }
         let storedBefore = game.storage.count
-        guard game.cancelProcessing(now: .now) else { return false }
+        guard game.cancelProcessing(for: item.machine, now: .now) else { return false }
         for position in emptyBefore where game.board[position] != .empty {
             addPiece(at: position, entrance: .pop)
         }
@@ -409,8 +415,121 @@ final class GameStore {
     }
 
     @discardableResult
-    func claimGreenhouseProcessing() -> ProcessingClaimResult {
-        let result = game.claimProcessing(now: .now)
+    func claimProcessing(_ item: ProcessedItem) -> ProcessingClaimResult {
+        guard game.processingItem(for: item.machine) == item else { return .notReady }
+        let result = game.claimProcessing(for: item.machine, now: .now)
+        if case .claimed(let position) = result {
+            addPiece(at: position, entrance: .pop)
+            save()
+            Haptics.drop()
+        }
+        return result
+    }
+
+    // MARK: 믹서 · ABC 주스·스무디
+
+    /// 믹서기 ABC 결과 두 가지. 코어가 지원하는 ID만 쓴다.
+    static let kitchenRecipes: [KitchenBoardItem] = KitchenInputs.supportedOutputIDs.compactMap(KitchenBoardItem.init(id:))
+
+    /// 기기 하나의 현재 작업. 믹서기는 ABC > 기존 작업 > 대기 순서로 한 번만 판정한다.
+    /// 읽기 전용 사본으로 시간을 갱신하므로 뷰를 그리는 중에 `game`을 바꾸지 않는다.
+    func processingJob(for machine: ProcessingMachine, at date: Date) -> ProcessingJob {
+        if machine == .mixer {
+            var snapshot = game
+            if let phase = snapshot.kitchenProcessingPhase(now: date),
+               let item = KitchenBoardItem(id: phase.outputID) {
+                return .kitchen(item, phase)
+            }
+        }
+        if let item = game.processingItem(for: machine) {
+            return .legacy(item, processingPhase(for: machine, at: date))
+        }
+        return .idle
+    }
+
+    func boardCount(of cell: Cell) -> Int {
+        switch cell {
+        case .item(let item): game.board.count(of: item)
+        case .processed(let item): game.board.count(of: item)
+        case .converted(let item): game.board.count(of: item)
+        case .kitchen(let item): game.board.count(of: item)
+        default: 0
+        }
+    }
+
+    /// 조합이 요구하는 칸을 종류별 수량으로 묶는다. 조합표 순서.
+    func kitchenRequirements(for item: KitchenBoardItem) -> [(cell: Cell, quantity: Int)] {
+        var groups: [(cell: Cell, quantity: Int)] = []
+        for cell in KitchenInputs.requiredCells(for: item.id) ?? [] {
+            if let index = groups.firstIndex(where: { $0.cell == cell }) {
+                groups[index].quantity += 1
+            } else {
+                groups.append((cell, 1))
+            }
+        }
+        return groups
+    }
+
+    /// 새로 노출할 수 있는지: 믹서기가 해금됐고 보드에 신규 생산품 재료(사과·당근)가 모두 있을 때만 참이다.
+    func isKitchenRecipeAvailable(_ item: KitchenBoardItem) -> Bool {
+        guard game.isKitchenProcessingUnlocked(item.id) else { return false }
+        return kitchenRequirements(for: item).allSatisfy { group in
+            guard case .kitchen(let ingredient) = group.cell, ingredient.production != nil else { return true }
+            return game.board.count(of: ingredient) > 0
+        }
+    }
+
+    /// 목록에 보일 ABC 조합. 진행 중이거나 완성된 작업은 재료가 사라져도 항상 보인다.
+    func isKitchenRecipeVisible(_ item: KitchenBoardItem) -> Bool {
+        game.kitchenProcessingOutputID() == item.id || isKitchenRecipeAvailable(item)
+    }
+
+    var visibleKitchenRecipes: [KitchenBoardItem] { Self.kitchenRecipes.filter(isKitchenRecipeVisible) }
+
+    func kitchenInputs(for item: KitchenBoardItem) -> [BoardPosition] {
+        var inputs: [BoardPosition] = []
+        for cell in KitchenInputs.requiredCells(for: item.id) ?? [] {
+            guard let position = BoardLayout.allPositions.first(where: {
+                !inputs.contains($0) && game.board[$0] == cell
+            }) else { return [] }
+            inputs.append(position)
+        }
+        return inputs
+    }
+
+    @discardableResult
+    func startKitchenProcessing(_ item: KitchenBoardItem) -> Bool {
+        guard isKitchenRecipeAvailable(item) else { return false }
+        let inputs = kitchenInputs(for: item)
+        guard !inputs.isEmpty, game.startKitchenProcessing(item.id, at: inputs, now: .now) else { return false }
+        for position in inputs {
+            removePiece(pieceID(at: position))
+            if selected == position { selected = nil }
+        }
+        save()
+        Haptics.drop()
+        return true
+    }
+
+    @discardableResult
+    func cancelKitchenProcessing(_ item: KitchenBoardItem) -> Bool {
+        guard game.kitchenProcessingOutputID() == item.id else { return false }
+        let emptyBefore = BoardLayout.allPositions.filter { game.board[$0] == .empty }
+        let storedBefore = game.storage.count
+        guard game.cancelProcessing(for: .mixer, now: .now) else { return false }
+        for position in emptyBefore where game.board[position] != .empty {
+            addPiece(at: position, entrance: .pop)
+        }
+        if storedBefore != game.storage.count { storageBumpToken += 1 }
+        save()
+        Haptics.drop()
+        return true
+    }
+
+    @discardableResult
+    func claimKitchenProcessing(_ item: KitchenBoardItem) -> ProcessingClaimResult {
+        guard game.kitchenProcessingOutputID() == item.id else { return .notReady }
+        let result = game.claimProcessing(for: .mixer, now: .now)
         if case .claimed(let position) = result {
             addPiece(at: position, entrance: .pop)
             save()
@@ -966,6 +1085,11 @@ final class GameStore {
         var current: ConvertedIngredient? = result
         while let ingredient = current {
             if game.station.orders.contains(where: { $0.requiredCells.contains(.converted(ingredient)) }) { return true }
+            // ABC 재료는 지금 시작할 수 있는 조합이 실제로 소비할 때만 연결한다.
+            if Self.kitchenRecipes.contains(where: { recipe in
+                isKitchenRecipeAvailable(recipe)
+                    && (KitchenInputs.requiredCells(for: recipe.id) ?? []).contains(.converted(ingredient))
+            }) { return true }
             current = ingredient.merged
         }
         return false

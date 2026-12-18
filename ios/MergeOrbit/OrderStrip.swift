@@ -1000,7 +1000,7 @@ enum OrderRecipe {
 }
 
 private struct OrderPopup<Content: View>: View {
-    var scrollID: [Cell] = []
+    var scrollID: AnyHashable = 0
     var back: (() -> Void)?
     let title: Text
     var titleFocus: AccessibilityFocusState<Bool>.Binding?
@@ -1079,6 +1079,12 @@ struct OrderRecipePopup: View {
     let recipe: (Item) -> OrderRecipe
     let choices: [Choice]
     private let store: GameStore?
+    private let opensMachines: Bool
+
+    private enum Destination: Hashable {
+        case machine(ProcessingMachine)
+        case product(Cell)
+    }
 
     init(root: Item, generatorChains: Set<ItemChain>, close: @escaping () -> Void,
          recipe: @escaping (Item) -> OrderRecipe = { _ in .catalog }) {
@@ -1088,6 +1094,7 @@ struct OrderRecipePopup: View {
         self.recipe = recipe
         choices = []
         store = nil
+        opensMachines = false
     }
 
     init(root: Cell, store: GameStore, close: @escaping () -> Void, choices: [Choice] = []) {
@@ -1097,6 +1104,17 @@ struct OrderRecipePopup: View {
         self.choices = choices
         self.store = store
         recipe = { _ in .catalog }
+        opensMachines = false
+    }
+
+    init(processing store: GameStore, close: @escaping () -> Void) {
+        root = .empty
+        generatorChains = store.game.board.generatorChains
+        self.close = close
+        recipe = { _ in .catalog }
+        choices = []
+        self.store = store
+        opensMachines = true
     }
 
     struct Choice: Identifiable {
@@ -1106,13 +1124,18 @@ struct OrderRecipePopup: View {
     }
 
     @AccessibilityFocusState private var titleFocused: Bool
-    @State private var path: [Cell] = []
+    @State private var path: [Destination] = []
 
-    private var product: Cell { path.last ?? root }
+    private var product: Cell {
+        if case .product(let cell) = path.last { return cell }
+        return root
+    }
     private var choosing: Bool { !choices.isEmpty && path.isEmpty }
 
     private var title: String {
         if choosing { return "제작법을 볼 품목" }
+        if case .machine(let machine) = path.last { return machine.displayName }
+        if opensMachines && path.isEmpty { return "가공 기기" }
         if case .item(let item) = product {
             if case .processing(let machine, _, _) = recipe(item) { return machine }
             return itemTitle(item)
@@ -1121,13 +1144,17 @@ struct OrderRecipePopup: View {
     }
 
     var body: some View {
-        OrderPopup(scrollID: path, back: path.isEmpty ? nil : { path.removeLast() },
+        OrderPopup(scrollID: AnyHashable(path), back: path.isEmpty ? nil : { path.removeLast() },
                    title: Text(title), titleFocus: $titleFocused, close: close) {
             VStack(spacing: 12) {
                 if choosing {
                     ForEach(choices) { choice in
                         productButton(choice.cell, detail: choice.detail)
                     }
+                } else if let store, opensMachines, path.isEmpty {
+                    ProcessingMachineGrid(store: store) { path.append(.machine($0)) }
+                } else if let store, case .machine(let machine) = path.last {
+                    machineRecipes(machine, store: store)
                 } else {
                     recipeContent
                 }
@@ -1156,10 +1183,56 @@ struct OrderRecipePopup: View {
             }
         case .processed(let item):
             if let store {
-                GreenhouseProcessingView(store: store, item: item) { path.append(.item($0)) }
+                GreenhouseProcessingView(
+                    store: store, item: item,
+                    openIngredient: { path.append(.product(.item($0))) },
+                    openActiveRecipe: { path.append(.product(.processed($0))) },
+                    openKitchenRecipe: { path.append(.product(.kitchen($0))) }
+                )
+                .id(item)
+            }
+        case .kitchen(let item):
+            if let store {
+                KitchenMixerRecipeView(
+                    store: store, item: item,
+                    openIngredient: { path.append(.product(.item($0))) },
+                    openActiveRecipe: { path.append(.product($0)) }
+                )
+                .id(item)
             }
         default:
             EmptyView()
+        }
+    }
+
+    private func machineRecipes(_ machine: ProcessingMachine, store: GameStore) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            let active = store.game.processingItem(for: machine)
+            let phase = store.processingPhase(for: machine, at: clock.date)
+            let job = store.processingJob(for: machine, at: clock.date)
+            VStack(spacing: 8) {
+                ForEach(ProcessedItem.allCases.filter { $0.machine == machine }, id: \.self) { item in
+                    let detail: String? = if item == active {
+                        ProcessingPresentation.phaseText(phase)
+                    } else if !store.game.isProcessingUnlocked(item) {
+                        ProcessingPresentation.unlockText(for: item)
+                    } else {
+                        nil
+                    }
+                    productButton(.processed(item), detail: detail)
+                }
+                if machine == .mixer {
+                    // 신규 ABC는 필요한 신규 생산품이 보드에 있거나 작업이 진행 중일 때만 보인다.
+                    ForEach(store.visibleKitchenRecipes, id: \.id) { item in
+                        let detail: String? = if case .kitchen(let running, _) = job, running == item {
+                            job.phaseText
+                        } else {
+                            nil
+                        }
+                        productButton(.kitchen(item), detail: detail)
+                    }
+                }
+            }
         }
     }
 
@@ -1207,7 +1280,7 @@ struct OrderRecipePopup: View {
     }
 
     private func productButton(_ cell: Cell, detail: String? = nil) -> some View {
-        Button { path.append(cell) } label: {
+        Button { path.append(.product(cell)) } label: {
             productRow(cell, detail: detail, symbol: "chevron.right")
         }
         .buttonStyle(ClayPressStyle(depth: 0))
@@ -1288,7 +1361,7 @@ private extension Cell {
     }
 }
 
-private struct OrderProductArt: View {
+struct OrderProductArt: View {
     let cell: Cell
 
     var body: some View {
