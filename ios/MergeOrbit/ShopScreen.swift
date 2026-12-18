@@ -33,6 +33,7 @@ struct ShopScreen: View {
     var cosmeticID: String? = nil
     @State private var visibleSection: Tab = .convenience
     @State private var requestedSection: Tab?
+    @State private var shelfScroll = ShopShelfScroll()
     @State private var entered = false
     @State private var preview: CosmeticItem?
     @State private var showsEnergyBoxInfo = false
@@ -41,6 +42,7 @@ struct ShopScreen: View {
     @State private var storageExpansion = StorageExpansionConfirmation()
     @AccessibilityFocusState private var storagePriceFocused: Bool
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -91,9 +93,6 @@ struct ShopScreen: View {
                             if let section = Self.sections.last(where: { (offsets[$0] ?? .infinity) <= 8 }) {
                                 visibleSection = section
                             }
-                            if let requestedSection, let top = offsets[requestedSection], abs(top) <= 8 {
-                                self.requestedSection = nil
-                            }
                         }
                     }
                     .task { @MainActor in
@@ -116,6 +115,10 @@ struct ShopScreen: View {
         .frame(maxWidth: .infinity)
         .background { ClaySky() }
         .preferredColorScheme(.light)
+        .onDisappear(perform: cancelShelfJump)
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { cancelShelfJump() }
+        }
     }
 
     private func header(width: CGFloat) -> some View {
@@ -167,25 +170,29 @@ struct ShopScreen: View {
     private func observeShelfDrag<Content: View>(_ content: Content) -> some View {
         if #available(iOS 18, *) {
             content.onScrollPhaseChange { _, phase in
-                if phase == .tracking || phase == .interacting { requestedSection = nil }
+                if phase == .tracking || phase == .interacting { cancelShelfJump() }
             }
         } else {
-            content.simultaneousGesture(DragGesture().onChanged { _ in requestedSection = nil })
+            content.simultaneousGesture(DragGesture().onChanged { _ in cancelShelfJump() })
         }
     }
 
+    private func cancelShelfJump() {
+        shelfScroll.cancel()
+        requestedSection = nil
+    }
+
     private func jump(to section: Tab, using proxy: ScrollViewProxy, animated: Bool) {
-        guard animated else {
-            requestedSection = nil
-            visibleSection = section
-            proxy.scrollTo(section, anchor: .top)
-            return
-        }
-        // The scroll view can keep moving after SwiftUI's animation completion.
-        // Release the requested selection when its shelf arrives or a drag takes over.
         requestedSection = section
-        withAnimation(.easeInOut(duration: 0.28)) {
+        let started = shelfScroll.move(to: section, animated: animated) { arrived in
+            if arrived { visibleSection = section }
+            requestedSection = nil
+        }
+        if !started {
+            // The initial route can run before the scroll view has mounted.
             proxy.scrollTo(section, anchor: .top)
+            visibleSection = section
+            requestedSection = nil
         }
     }
 
@@ -214,6 +221,7 @@ struct ShopScreen: View {
                     value: [section: geometry.frame(in: .named(Self.scrollSpace)).minY])
             }
         }
+        .background { ShopShelfAnchor(section: section, scroll: shelfScroll) }
         .id(section)
     }
 
@@ -306,6 +314,112 @@ struct ShopScreen: View {
                             price: pack.1, icon: "toy-planet-hud-darkmatter", lines: ["첫 구매 2배"],
                             matterCount: index + 1)
         }
+}
+
+@MainActor
+private final class ShopShelfScroll: NSObject {
+    var anchors: [ShopScreen.Tab: UIView] = [:]
+
+    private struct Motion {
+        let scrollView: UIScrollView
+        let start: CGPoint
+        let destination: CGPoint
+        let startTime: CFTimeInterval
+        let completion: (Bool) -> Void
+    }
+
+    private var motion: Motion?
+    private var displayLink: CADisplayLink?
+
+    func cancel() {
+        displayLink?.invalidate()
+        displayLink = nil
+        motion = nil
+    }
+
+    func move(to section: ShopScreen.Tab, animated: Bool, completion: @escaping (Bool) -> Void) -> Bool {
+        cancel()
+        guard let anchor = anchors[section], anchor.window != nil else { return false }
+        var ancestor = anchor.superview
+        while let view = ancestor, !(view is UIScrollView) {
+            ancestor = view.superview
+        }
+        guard let scrollView = ancestor as? UIScrollView else { return false }
+
+        // Stop native deceleration before taking ownership of the offset.
+        if #available(iOS 17.4, *) {
+            scrollView.stopScrollingAndZooming()
+        }
+        let start = scrollView.contentOffset
+        let inset = scrollView.adjustedContentInset
+        let top = -inset.top
+        let bottom = max(top, scrollView.contentSize.height - scrollView.bounds.height + inset.bottom)
+        let anchorY = anchor.convert(CGPoint.zero, to: scrollView).y - inset.top
+        let destination = CGPoint(x: start.x, y: min(max(anchorY, top), bottom))
+        if !animated || start == destination {
+            scrollView.setContentOffset(destination, animated: false)
+            completion(true)
+            return true
+        }
+
+        // A single display link owns the motion, so replacing a request also replaces
+        // its offset updates and its completion.
+        motion = Motion(scrollView: scrollView, start: start, destination: destination,
+                        startTime: CACurrentMediaTime(), completion: completion)
+        let link = CADisplayLink(target: self, selector: #selector(advance(_:)))
+        displayLink = link
+        link.add(to: .main, forMode: .common)
+        return true
+    }
+
+    @objc private func advance(_ link: CADisplayLink) {
+        guard let motion else {
+            cancel()
+            return
+        }
+        guard motion.scrollView.window != nil, !motion.scrollView.isDragging else {
+            cancel()
+            motion.completion(false)
+            return
+        }
+        let progress = min(1, max(0, (link.timestamp - motion.startTime) / 0.28))
+        let eased = progress * progress * (3 - 2 * progress)
+        let offset = CGPoint(x: motion.destination.x,
+                             y: motion.start.y + (motion.destination.y - motion.start.y) * eased)
+        motion.scrollView.setContentOffset(offset, animated: false)
+        if progress == 1 {
+            cancel()
+            motion.completion(true)
+        }
+    }
+}
+
+private struct ShopShelfAnchor: UIViewRepresentable {
+    let section: ShopScreen.Tab
+    let scroll: ShopShelfScroll
+
+    final class Marker: UIView {
+        var section: ShopScreen.Tab?
+        weak var scroll: ShopShelfScroll?
+    }
+
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.isUserInteractionEnabled = false
+        marker.accessibilityElementsHidden = true
+        marker.section = section
+        marker.scroll = scroll
+        scroll.anchors[section] = marker
+        return marker
+    }
+
+    func updateUIView(_ uiView: Marker, context: Context) {}
+
+    static func dismantleUIView(_ uiView: Marker, coordinator: ()) {
+        guard let section = uiView.section, let scroll = uiView.scroll,
+              scroll.anchors[section] === uiView else { return }
+        scroll.anchors[section] = nil
+    }
 }
 
 private struct ShopSectionOffsets: PreferenceKey {
