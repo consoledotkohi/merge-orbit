@@ -592,6 +592,27 @@ public struct MergeGame: Codable, Sendable {
         station.selectProfilePortrait(portrait)
     }
 
+    // MARK: 판매
+
+    public static func salePrice(for cell: Cell) -> Int? {
+        switch cell {
+        case .item(let item) where item != .lighthouseEmber: return 1
+        case .processed, .converted, .kitchen: return 1
+        case .item, .empty, .scrap, .generator, .ranch, .special, .energyBox, .energyPiece: return nil
+        }
+    }
+
+    @discardableResult
+    public mutating func sell(at position: BoardPosition, expected: Cell) -> Bool {
+        guard BoardLayout.contains(position), board[position] == expected,
+              let price = Self.salePrice(for: expected),
+              !station.credits.addingReportingOverflow(price).overflow else { return false }
+        station.credit(.credits(price))
+        board[position] = .empty
+        placePendingRanch()
+        return true
+    }
+
     // MARK: 보관함
 
     public static let maximumStorageCapacity = 20
