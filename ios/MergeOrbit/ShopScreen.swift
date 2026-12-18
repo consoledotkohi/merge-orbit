@@ -34,13 +34,33 @@ struct ShopScreen: View {
     @State private var visibleSection: Tab = .convenience
     @State private var entered = false
     @State private var preview: CosmeticItem?
-    @State private var buying: CosmeticItem?
+    @State private var showsEnergyBoxInfo = false
+    @State private var purchaseFeedback: ShopPurchaseFeedback?
     @State private var cashDetail: ShopCashProduct?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        ShopPurchaseHost(store: store, route: .shelves,
+                         isPresented: preview == nil && cashDetail == nil && !showsEnergyBoxInfo,
+                         feedback: $purchaseFeedback) { purchase in
+            shelves(purchase)
+        }
+        .sheet(isPresented: $showsEnergyBoxInfo) {
+            ShopEnergyBoxDetail(store: store, feedback: $purchaseFeedback)
+        }
+        .sheet(item: $preview) {
+            CosmeticPreview(item: $0, store: store)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
+        .sheet(item: $cashDetail) {
+            ShopCashDetail(product: $0)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+        }
+    }
+
+    private func shelves(_ purchase: ShopPurchaseControls) -> some View {
         GeometryReader { viewport in
             let columns = textSize.isAccessibilitySize ? 1 : viewport.size.width >= 340 ? 3 : 2
             ScrollViewReader { proxy in
@@ -50,8 +70,8 @@ struct ShopScreen: View {
                     GeometryReader { shelves in
                         ScrollView {
                             VStack(spacing: 18) {
-                                shelf(.convenience) { conveniences(columns: columns) }
-                                shelf(.cosmetic) { cosmetics(columns: columns) }
+                                shelf(.convenience) { conveniences(columns: columns, purchase: purchase) }
+                                shelf(.cosmetic) { cosmetics(columns: columns, purchase: purchase) }
                                 shelf(.darkMatter) { darkMatter(columns: columns) }
                                 shelf(.season, minHeight: max(0, shelves.size.height - 24)) {
                                     SeasonPassTab(store: store)
@@ -88,15 +108,6 @@ struct ShopScreen: View {
         .frame(maxWidth: .infinity)
         .background { ClaySky() }
         .preferredColorScheme(.light)
-        .sheet(item: $preview) {
-            CosmeticPreview(item: $0, store: store)
-                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
-        }
-        .sheet(item: $cashDetail) {
-            ShopCashDetail(product: $0)
-                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
-        }
-        .cosmeticPurchase($buying, store: store, usesShopTerms: true)
     }
 
     private func header(width: CGFloat) -> some View {
@@ -175,23 +186,26 @@ struct ShopScreen: View {
         .id(section)
     }
 
-    private func cosmetics(columns: Int) -> some View {
+    private func cosmetics(columns: Int, purchase: ShopPurchaseControls) -> some View {
         let items = CosmeticKind.allCases.flatMap { kind in
             CosmeticCatalog.all.filter { $0.kind == kind }
         }
         return ShopProductRows(columns: columns) {
             ForEach(items, id: \.id) { item in
-                CosmeticTile(item: item, store: store, preview: { preview = $0 }, buy: { buying = $0 },
+                CosmeticTile(item: item, store: store, preview: { preview = $0 }, shopPurchase: purchase,
                              shopStyle: true)
                     .id(item.id)
             }
         }
     }
 
-    private func conveniences(columns: Int) -> some View {
+    private func conveniences(columns: Int, purchase: ShopPurchaseControls) -> some View {
         VStack(spacing: 8) {
             ShopProductRows(columns: columns) {
-                ShopEnergyBoxCard(store: store)
+                ShopEnergyBoxCard(store: store, purchase: purchase) {
+                    purchaseFeedback = nil
+                    showsEnergyBoxInfo = true
+                }
                 ShopStorageCard(store: store)
                 cashTile(Self.supporter)
             }
@@ -428,91 +442,66 @@ private struct ShopTileFace<Art: View>: View {
 
 private struct ShopEnergyBoxCard: View {
     let store: GameStore
-    @State private var pending: EnergyPurchaseQuote?
-    @State private var confirmsPurchase = false
-    @State private var showsInfo = false
-    @State private var feedback: String?
-
-    private static let description = "보드 빈칸에 상자 1개가 놓여요. 12번 탭해 꺼낸 +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!"
+    let purchase: ShopPurchaseControls
+    let info: () -> Void
 
     var body: some View {
-        let quote = store.energyBoxQuote
         ShopProductCard {
-            ShopTileFace(title: "에너지 상자", informationLabel: "에너지 상자 정보",
-                         info: { showsInfo = true }) {
+            ShopTileFace(title: "에너지 상자", informationLabel: "에너지 상자 정보", info: info) {
                 EnergyBoxArt().frame(width: 78, height: 78)
             }
-            if let feedback {
-                Text(feedback).font(.caption2.bold())
-                    .onAppear { AccessibilityNotification.Announcement(feedback).post() }
+            if let feedback = purchase.feedback, feedback.product == .energyBox {
+                Text(feedback.text).font(.caption2.bold())
             }
         } action: {
-            priceButton(quote, action: {
-                feedback = nil
-                pending = quote
-                confirmsPurchase = true
-            })
+            ShopEnergyBoxPrice(quote: store.energyBoxQuote, purchase: purchase)
         }
-        .sheet(isPresented: $showsInfo) {
+    }
+}
+
+private struct ShopEnergyBoxDetail: View {
+    let store: GameStore
+    @Binding var feedback: ShopPurchaseFeedback?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ShopPurchaseHost(store: store, route: .energyBoxDetail, onEnergyBoxPurchase: { dismiss() }, feedback: $feedback) { purchase in
+            let quote = store.energyBoxQuote
             ShopDetail(title: "에너지 상자") {
                 EnergyBoxArt().frame(width: 110, height: 110).frame(maxWidth: .infinity)
                     .accessibilityHidden(true)
-                Text(Self.description)
+                Text("보드 빈칸에 상자 1개가 놓여요. 12번 탭해 꺼낸 +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!")
                 Text("오늘 구매 \(quote.usedToday)회 · 매일 05:00 초기화")
                     .font(.footnote)
-                if let block = quote.block { Text(message(for: block)).font(.footnote.bold()) }
-                priceButton(quote) {
-                    feedback = nil
-                    pending = quote
-                    confirmsPurchase = true
+                if let text = purchase.feedback?.text ?? quote.block.map(energyBoxMessage) {
+                    Text(text).font(.footnote.bold())
                 }
-                .alert("에너지 상자 구매", isPresented: $confirmsPurchase, presenting: pending,
-                       actions: confirm, message: quoteMessage)
+                ShopEnergyBoxPrice(quote: quote, purchase: purchase)
             }
         }
-        .alert("에너지 상자 구매", isPresented: Binding(
-            get: { confirmsPurchase && !showsInfo },
-            set: { if !$0 { confirmsPurchase = false } }
-        ), presenting: pending, actions: confirm, message: quoteMessage)
+        .presentationBackground { ClaySky().accessibilityHidden(true) }
     }
+}
 
-    private func priceButton(_ quote: EnergyPurchaseQuote, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+private struct ShopEnergyBoxPrice: View {
+    let quote: EnergyPurchaseQuote
+    let purchase: ShopPurchaseControls
+
+    var body: some View {
+        purchase.priceButton(.energyBox(quote), available: quote.isAvailable) {
             CurrencyAmount(currency: .darkMatter, amount: quote.cost)
         }
-        .buttonStyle(ClayActionStyle(tone: .currencyPrice))
-        .disabled(!quote.isAvailable)
         .accessibilityLabel("에너지 상자 구매, 다이아 \(quote.cost)개")
-        .accessibilityHint(quote.block.map(message(for:)) ?? "")
+        .accessibilityHint(quote.block.map(energyBoxMessage) ?? "")
     }
+}
 
-    @ViewBuilder
-    private func confirm(_ quote: EnergyPurchaseQuote) -> some View {
-        Button("취소", role: .cancel) { pending = nil }
-        Button("구매") {
-            pending = nil
-            switch store.buyEnergyBox(quote: quote) {
-            case .success:
-                feedback = "보드에 에너지 상자를 놓았어요."
-                showsInfo = false
-            case .failure(let block):
-                feedback = message(for: block)
-                showsInfo = false
-            }
-        }
-    }
-
-    private func quoteMessage(_ quote: EnergyPurchaseQuote) -> Text {
-        Text("오늘 \(quote.usedToday + 1)번째 구매예요. 다이아 \(quote.cost)개를 사용해 상자를 받을까요? +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!")
-    }
-
-    private func message(for block: EnergyRefillBlock) -> String {
-        switch block {
-        case .boardFull: "보드에 빈칸이 필요해요."
-        case .notEnoughDarkMatter: "다이아가 부족해요."
-        case .costChanged: "구매 조건이 바뀌었어요. 가격과 횟수를 다시 확인해 주세요."
-        default: "지금은 구매할 수 없어요."
-        }
+private func energyBoxMessage(_ block: EnergyRefillBlock) -> String {
+    switch block {
+    case .boardFull: "보드에 빈칸이 필요해요."
+    case .notEnoughDarkMatter: "다이아가 부족해요."
+    case .costChanged: "구매 조건이 바뀌었어요. 가격과 횟수를 다시 확인해 주세요."
+    default: "지금은 구매할 수 없어요."
     }
 }
 
@@ -755,6 +744,7 @@ struct CosmeticTile: View {
     let store: GameStore
     var preview: ((CosmeticItem) -> Void)?
     var buy: ((CosmeticItem) -> Void)?
+    fileprivate var shopPurchase: ShopPurchaseControls?
     var shopStyle = false
 
     var body: some View {
@@ -764,6 +754,7 @@ struct CosmeticTile: View {
                              info: { preview?(item) }) {
                     item.icon.frame(width: 80, height: 80)
                 }
+                shopPurchase?.cosmeticFeedback(for: item.id)
             } action: {
                 action(for: item)
             }
@@ -832,17 +823,20 @@ struct CosmeticTile: View {
             }
         } else if let price = item.price {
             let affordable = store.game.station.canBuy(item)
-            Button { buy?(item) } label: {
-                if shopStyle {
+            if shopStyle, let shopPurchase {
+                shopPurchase.priceButton(.cosmetic(item, price), available: affordable) {
                     ShopPriceLabel(price: price)
-                } else {
+                }
+                .accessibilityLabel("\(spokenName) 사기, \(price.shopLabel)\(affordable ? "" : ", 잔액 부족")")
+            } else {
+                Button { buy?(item) } label: {
                     CurrencyAmount(currency: price.currencyKind, amount: price.amount,
                                    iconSize: 16, spacing: 3)
                 }
+                .cosmeticAction(shopStyle: shopStyle, tone: .currencyPrice, legacy: affordable ? .green : .grey)
+                .disabled(!affordable)
+                .accessibilityLabel("\(spokenName) 사기, \(price.label)\(affordable ? "" : ", 잔액 부족")")
             }
-            .cosmeticAction(shopStyle: shopStyle, tone: .currencyPrice, legacy: affordable ? .green : .grey)
-            .disabled(!affordable)
-            .accessibilityLabel("\(spokenName) 사기, \(shopStyle ? price.shopLabel : price.label)\(affordable ? "" : ", 잔액 부족")")
         } else if shopStyle {
             ShopStatusLabel(title: item.note.isEmpty ? "잠김" : item.note, symbol: .lock,
                             fill: .locked)
@@ -873,29 +867,298 @@ private extension View {
     }
 }
 
-/** 게임 재화 구매 확인. 확인한 가격 그대로 산다 */
-private struct CosmeticPurchase: ViewModifier {
-    @Binding var item: CosmeticItem?
-    let store: GameStore
-    let usesShopTerms: Bool
+private enum ShopPurchaseRoute: Hashable {
+    case shelves, energyBoxDetail, cosmeticPreview(String)
 
-    func body(content: Content) -> some View {
-        content.alert("꾸미기 사기", isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }),
-                      presenting: item) { item in
-            Button("사기") {
-                store.buyCosmetic(item)
-                self.item = nil
-            }
-            Button("취소", role: .cancel) { self.item = nil }
-        } message: { item in
-            Text("\(item.kind.title) \(item.name)을(를) \(item.price.map { usesShopTerms ? $0.shopLabel : $0.label } ?? "")(으)로 살까요?")
+    func offers(_ product: ShopPurchaseProduct) -> Bool {
+        switch (self, product) {
+        case (.shelves, _), (.energyBoxDetail, .energyBox): true
+        case (.cosmeticPreview(let shown), .cosmetic(let id)): shown == id
+        default: false
         }
     }
 }
 
-extension View {
-    func cosmeticPurchase(_ item: Binding<CosmeticItem?>, store: GameStore, usesShopTerms: Bool = false) -> some View {
-        modifier(CosmeticPurchase(item: item, store: store, usesShopTerms: usesShopTerms))
+private enum ShopPurchaseProduct: Hashable {
+    case energyBox, cosmetic(String)
+}
+
+private enum ShopPurchaseFocus: Hashable {
+    case content, confirmation, price(ShopPurchaseProduct)
+}
+
+private enum ShopPurchaseOffer {
+    case energyBox(EnergyPurchaseQuote)
+    case cosmetic(CosmeticItem, StoragePrice)
+
+    enum PriceID: Hashable {
+        case energyBox(cost: Int, used: Int, reset: Date)
+        case cosmetic(String, StoragePrice)
+    }
+
+    var product: ShopPurchaseProduct {
+        switch self {
+        case .energyBox: .energyBox
+        case .cosmetic(let item, _): .cosmetic(item.id)
+        }
+    }
+
+    var priceID: PriceID {
+        switch self {
+        case .energyBox(let quote): .energyBox(cost: quote.cost, used: quote.usedToday, reset: quote.nextReset)
+        case .cosmetic(let item, let price): .cosmetic(item.id, price)
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .energyBox: "에너지 상자 구매"
+        case .cosmetic: "꾸미기 사기"
+        }
+    }
+
+    var action: String {
+        switch self {
+        case .energyBox: "구매"
+        case .cosmetic: "사기"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .energyBox(let quote):
+            "오늘 \(quote.usedToday + 1)번째 구매예요. 다이아 \(quote.cost)개를 사용해 상자를 받을까요? +1 조각 8개와 +2 조각 4개를 끝까지 합치면 에너지 100!"
+        case .cosmetic(let item, let price):
+            "\(item.kind.title) \(item.name)을(를) \(price.shopLabel)(으)로 살까요?"
+        }
+    }
+}
+
+private struct ShopPurchaseFeedback: Equatable {
+    let product: ShopPurchaseProduct
+    let text: String
+}
+
+@MainActor
+private struct ShopPurchaseControls {
+    let route: ShopPurchaseRoute
+    let focus: AccessibilityFocusState<ShopPurchaseFocus?>.Binding
+    let feedback: ShopPurchaseFeedback?
+    let canOpen: (ShopPurchaseOffer) -> Bool
+    let open: (ShopPurchaseOffer) -> Void
+
+    private struct PriceAction: Hashable {
+        let route: ShopPurchaseRoute
+        let price: ShopPurchaseOffer.PriceID
+    }
+
+    func priceButton<Label: View>(
+        _ offer: ShopPurchaseOffer, available: Bool, @ViewBuilder label: @escaping () -> Label
+    ) -> some View {
+        BoundedClayAction(actionID: PriceAction(route: route, price: offer.priceID),
+                          style: .init(tone: .currencyPrice), isCurrent: { canOpen(offer) },
+                          action: { open(offer) }, label: label)
+            .disabled(!available)
+            .accessibilityFocused(focus, equals: .price(offer.product))
+    }
+
+    @ViewBuilder
+    func cosmeticFeedback(for id: String) -> some View {
+        if let feedback, feedback.product == .cosmetic(id) {
+            Text(feedback.text).font(.caption2.bold())
+        }
+    }
+}
+
+private struct ShopPurchaseHost<Content: View>: View {
+    let store: GameStore
+    let route: ShopPurchaseRoute
+    var isPresented = true
+    var onEnergyBoxPurchase: (() -> Void)?
+    @Binding var feedback: ShopPurchaseFeedback?
+    @ViewBuilder let content: (ShopPurchaseControls) -> Content
+
+    @Environment(\.scenePhase) private var scenePhase
+    @AccessibilityFocusState private var focus: ShopPurchaseFocus?
+    @State private var confirmation: ClayConfirmation<Request>?
+    @State private var suspended = false
+    @State private var returnFocus: ShopPurchaseFocus?
+
+    private struct Request {
+        let route: ShopPurchaseRoute
+        let offer: ShopPurchaseOffer
+    }
+
+    private enum Validation: Equatable {
+        case available
+        case invalid(String?)
+    }
+
+    private var acceptsInput: Bool {
+        isPresented && !suspended && scenePhase == .active && UIApplication.shared.applicationState == .active
+    }
+
+    var body: some View {
+        content(ShopPurchaseControls(route: route, focus: $focus, feedback: feedback,
+                                     canOpen: canOpen, open: open))
+            .accessibilityFocused($focus, equals: .content)
+            .accessibilityHidden(confirmation != nil)
+            .disabled(confirmation != nil)
+            .allowsHitTesting(confirmation == nil)
+            .overlay {
+                if let confirmation {
+                    ZStack {
+                        ModalBackdrop()
+                        popup(confirmation)
+                    }
+                }
+            }
+            .interactiveDismissDisabled(confirmation != nil)
+            .task(id: confirmation?.id) {
+                if confirmation != nil {
+                    focus = .confirmation
+                } else if let returnFocus {
+                    focus = returnFocus
+                    self.returnFocus = nil
+                }
+            }
+            .onChange(of: confirmation.map { validate($0.value, boxQuote: store.energyBoxQuote) }) { _, status in
+                guard let confirmation, case .invalid(let message) = status else { return }
+                dismiss(confirmation, feedback: message)
+            }
+            .onChange(of: route) { _, _ in invalidate() }
+            .onChange(of: isPresented) { _, presented in
+                if !presented { invalidate() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                suspended = phase != .active
+                if suspended { invalidate() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                suspended = true
+                invalidate()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                suspended = false
+            }
+    }
+
+    private func popup(_ current: ClayConfirmation<Request>) -> some View {
+        let offer = current.value.offer
+        return VStack(spacing: 9) {
+            ClayTitle(title: offer.title, font: .jua(.title3))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($focus, equals: .confirmation)
+            Text(offer.message)
+                .font(.subheadline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            ClayConfirmationActions(
+                id: current.id,
+                isCurrent: { isCurrent(current) },
+                cancel: { dismiss(current) },
+                confirm: { submit(current) }
+            ) {
+                Text("취소")
+            } confirmLabel: {
+                Text(offer.action)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: 368)
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .background { ClayPopupSurface(radius: 26) }
+        .shadow(color: ToyPlanetSurface.ink.opacity(0.28), radius: 12, y: 6)
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) {
+            if isCurrent(current) { dismiss(current) }
+        }
+        .onKeyPress(.escape) {
+            guard isCurrent(current) else { return .ignored }
+            dismiss(current)
+            return .handled
+        }
+    }
+
+    private func canOpen(_ offer: ShopPurchaseOffer) -> Bool {
+        acceptsInput && confirmation == nil &&
+            validate(Request(route: route, offer: offer),
+                     boxQuote: store.game.energyBoxPurchaseQuote(now: .now)) == .available
+    }
+
+    private func open(_ offer: ShopPurchaseOffer) {
+        guard canOpen(offer) else { return }
+        feedback = nil
+        confirmation = ClayConfirmation(value: Request(route: route, offer: offer))
+    }
+
+    private func validate(_ request: Request, boxQuote: @autoclosure () -> EnergyPurchaseQuote) -> Validation {
+        guard request.route == route, route.offers(request.offer.product) else { return .invalid(nil) }
+        switch request.offer {
+        case .energyBox(let quoted):
+            let latest = boxQuote()
+            guard ShopPurchaseOffer.energyBox(latest).priceID == ShopPurchaseOffer.energyBox(quoted).priceID else {
+                return .invalid(energyBoxMessage(.costChanged))
+            }
+            if let block = latest.block { return .invalid(energyBoxMessage(block)) }
+        case .cosmetic(let item, let quoted):
+            let station = store.game.station
+            guard let latest = CosmeticCatalog.item(item.id), latest.price == quoted,
+                  !station.wardrobe.owns(item.id) else { return .invalid(nil) }
+            guard station.canBuy(latest) else {
+                return .invalid(quoted.currency == .credits ? "금화가 부족해요" : "다이아가 부족해요")
+            }
+        }
+        return .available
+    }
+
+    private func isCurrent(_ current: ClayConfirmation<Request>) -> Bool {
+        acceptsInput && confirmation?.id == current.id && current.value.route == route
+    }
+
+    private func invalidate() {
+        if let confirmation { dismiss(confirmation) }
+    }
+
+    private func dismiss(_ current: ClayConfirmation<Request>, feedback message: String? = nil) {
+        guard confirmation?.id == current.id else { return }
+        let product = current.value.offer.product
+        if case .cosmetic(let id) = product, store.game.station.wardrobe.owns(id) || !route.offers(product) {
+            returnFocus = .content
+        } else {
+            returnFocus = .price(product)
+        }
+        confirmation = nil
+        if let message { show(message, for: product) }
+    }
+
+    private func submit(_ current: ClayConfirmation<Request>) {
+        guard isCurrent(current) else { return }
+        switch validate(current.value, boxQuote: store.game.energyBoxPurchaseQuote(now: .now)) {
+        case .invalid(let message):
+            dismiss(current, feedback: message)
+        case .available:
+            dismiss(current)
+            switch current.value.offer {
+            case .energyBox(let quote):
+                switch store.buyEnergyBox(quote: quote) {
+                case .success:
+                    show("보드에 에너지 상자를 놓았어요.", for: .energyBox)
+                    onEnergyBoxPurchase?()
+                case .failure(let block):
+                    show(energyBoxMessage(block), for: .energyBox)
+                }
+            case .cosmetic(let item, _):
+                store.buyCosmetic(item)
+            }
+        }
+    }
+
+    private func show(_ message: String, for product: ShopPurchaseProduct) {
+        feedback = ShopPurchaseFeedback(product: product, text: message)
+        AccessibilityNotification.Announcement(message).post()
     }
 }
 
@@ -913,13 +1176,21 @@ private struct ShopEquipLabel: View {
 private struct CosmeticPreview: View {
     let item: CosmeticItem
     let store: GameStore
-    @State private var buying: CosmeticItem?
     @State private var detent: PresentationDetent = .large
+    @State private var feedback: ShopPurchaseFeedback?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        ShopPurchaseHost(store: store, route: .cosmeticPreview(item.id), feedback: $feedback) { purchase in
+            detail(purchase)
+        }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationBackground { ClaySky().accessibilityHidden(true) }
+    }
+
+    private func detail(_ purchase: ShopPurchaseControls) -> some View {
         let wardrobe = store.game.station.wardrobe
-        VStack(spacing: 8) {
+        return VStack(spacing: 8) {
             ClayPopupHeader(close: CloseButton(size: .compact) { dismiss() }) {
                 ClayTitle(title: item.name, font: .jua(.title3))
             }
@@ -951,27 +1222,21 @@ private struct CosmeticPreview: View {
                         }
                     } else if let price = item.price {
                         let affordable = store.game.station.canBuy(item)
-                        Button {
-                            buying = item
-                        } label: {
+                        purchase.priceButton(.cosmetic(item, price), available: affordable) {
                             ShopPriceLabel(price: price)
                         }
-                        .buttonStyle(ClayActionStyle(tone: .currencyPrice))
-                        .disabled(!affordable)
                         .accessibilityLabel("사기, \(price.shopLabel)\(affordable ? "" : ", 잔액 부족")")
                     } else {
                         ShopStatusLabel(title: item.note.isEmpty ? "잠김" : item.note, symbol: .lock,
                                         fill: .locked)
                     }
+                    purchase.cosmeticFeedback(for: item.id)
                 }
                 .clayCard()
             }
         }
         .padding(16)
         .foregroundStyle(ToyPlanetSurface.ink)
-        .presentationDetents([.medium, .large], selection: $detent)
-        .presentationBackground { ClaySky().accessibilityHidden(true) }
-        .cosmeticPurchase($buying, store: store, usesShopTerms: true)
     }
 }
 
