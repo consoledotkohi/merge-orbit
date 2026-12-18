@@ -273,6 +273,7 @@ public struct MergeGame: Codable, Sendable {
 
     /**
      수경 농장은 첫 주문 묶음 이후부터 채소·과일을, 별빛 목장은 매번 조류·육류를 고른다.
+     얼음 혜성 탱크는 해금 장부터 생산할 때마다 음료·아이스크림을 고른다.
      보드가 가득 찼거나 에너지가 부족하면 생산 비용이나 난수를 소비하지 않는다.
      */
     public mutating func tapGeneratorCell<R: RandomNumberGenerator>(
@@ -333,6 +334,13 @@ public struct MergeGame: Codable, Sendable {
                let result = HydroFarmProduction.produce(
                    stage: min(level, ProductionLine.maximumLevel), isFirstBatch: false, using: &rng) {
                 cell = result.cell
+            } else if usesNewProductionLines, generator.chain == .cometTank,
+                      chapter >= generator.chain.unlockChapter {
+                let line = CometTankProduction.chooseLine(using: &rng)
+                guard let output = Cell(ingredientID: "\(line.rawValue)-\(item.level)") else {
+                    return .notAGenerator
+                }
+                cell = output
             } else {
                 cell = .item(item)
             }
