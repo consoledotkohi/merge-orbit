@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import MergeOrbitCore
 
 private enum ProfileColor {
@@ -103,7 +104,7 @@ struct ProfileSheet: View {
                     case .guests: GuestList(store: store, selected: $guest)
                     case .wardrobe:
                         openButton("옷장 열기", target: EntryTarget(entry: .wardrobe, tab: .wardrobe))
-                    case .settings: SettingsPanel()
+                    case .settings: SettingsPanel(store: store)
                     }
                 }
                 .padding(.bottom, 12)
@@ -593,10 +594,13 @@ struct Hearts: View {
 // MARK: - 설정
 
 private struct SettingsPanel: View {
+    let store: GameStore
+    @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var notificationTextSize = DynamicTypeSize.large
     @AppStorage(Settings.musicKey) private var music = 0.7
     @AppStorage(Settings.effectsKey) private var effects = 0.85
     @AppStorage(Settings.hapticsKey) private var haptics = true
-    @AppStorage(Settings.notificationsKey) private var notifications = true
     private let volumeAccent = Color(red: 255 / 255, green: 209 / 255, blue: 232 / 255)
     private let controlTrack = Color(red: 120 / 255, green: 93 / 255, blue: 140 / 255)
     private let toggleAccent = Color(red: 56 / 255, green: 131 / 255, blue: 105 / 255)
@@ -614,9 +618,8 @@ private struct SettingsPanel: View {
                     .onChange(of: effects) { Sound.shared.volume = Float(effects) }
             }
             row("진동", controlHasLabel: true) { settingToggle("진동", isOn: $haptics) }
-            let notificationsStatus = "설정만 저장돼요. 발송은 준비 중이에요."
-            row("알림", controlHasLabel: true, status: notificationsStatus) {
-                settingToggle("알림", isOn: $notifications, status: notificationsStatus)
+            if let alerts = store.localAlerts {
+                notificationRows(alerts)
             }
             row("언어") { value("한국어") }
             row("계정 연결") { value("준비 중") }
@@ -631,6 +634,100 @@ private struct SettingsPanel: View {
         .padding(.horizontal, 16)
         .background { ClaySurface(radius: 18) }
         .padding(.horizontal, 6)
+    }
+
+    private func notificationRows(_ alerts: LocalGameAlerts) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("알림")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 12)
+            notificationNote("세 알림을 합쳐 하루 최대 한 번 알려요. 하루는 오전 5시에 시작해요.")
+                .padding(.top, 4)
+            notificationRow("에너지 가득", kind: .energyFull, alerts: alerts)
+            notificationRow("특수 생성기 완료", kind: .specialGeneratorReady, alerts: alerts)
+            notificationRow("시즌 시작", kind: .seasonStart, alerts: alerts,
+                            status: alerts.confirmedSeasonStartsAt == nil ? "일정 미정" : nil)
+            if alerts.requestingKind != nil {
+                notificationNote("알림 권한을 확인하고 있어요.")
+                    .padding(.vertical, 12)
+            } else if alerts.authorization == .blocked {
+                notificationNote("기기에서 알림이 차단됐어요. 앱에서 켜 둔 알림은 기기에서 허용할 때까지 발송되지 않아요.")
+                    .padding(.top, 12)
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                } label: {
+                    notificationAction("기기 설정 열기")
+                }
+                .buttonStyle(.plain)
+                Divider().overlay(ProfileColor.lavender)
+            } else if alerts.permissionCheckFailed && alerts.authorization == .notDetermined {
+                notificationNote("권한을 확인하지 못했어요. 알림을 다시 켜 주세요.")
+                    .padding(.vertical, 12)
+            }
+            if alerts.schedulingFailed {
+                notificationNote("알림을 예약하지 못했어요.")
+                    .padding(.top, 12)
+                Button {
+                    alerts.retryScheduling()
+                } label: {
+                    notificationAction("알림 예약 다시 시도")
+                }
+                .buttonStyle(.plain)
+                Divider().overlay(ProfileColor.lavender)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dynamicTypeSize(notificationTextSize)
+        .transaction {
+            if reduceMotion {
+                $0.disablesAnimations = true
+                $0.animation = nil
+            }
+        }
+        .onAppear {
+            updateNotificationTextSize()
+            store.refreshLocalAlerts()
+        }
+        .onChange(of: alerts.permissionProblem) { _, problem in
+            if let problem, UIAccessibility.isVoiceOverRunning {
+                AccessibilityNotification.Announcement(problem.message).post()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIContentSizeCategory.didChangeNotification)) { _ in
+            updateNotificationTextSize()
+        }
+    }
+
+    private func updateNotificationTextSize() {
+        notificationTextSize = DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large
+    }
+
+    private func notificationNote(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(captionInk)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func notificationAction(_ title: String) -> some View {
+        Text(title)
+            .font(.body.weight(.semibold))
+            .underline()
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+    }
+
+    private func notificationRow(_ title: String, kind: LocalGameAlerts.Kind, alerts: LocalGameAlerts,
+                                 status: String? = nil) -> some View {
+        let enabled = Binding(get: { alerts.isEnabled(kind) }, set: { alerts.setEnabled($0, for: kind) })
+        return row(title, controlHasLabel: true, status: status, readsStatus: true) {
+            settingToggle(title, isOn: enabled)
+                .disabled(alerts.requestingKind != nil && !enabled.wrappedValue)
+        }
     }
 
     private func volumeSlider(_ title: String, value: Binding<Double>, status: String = "") -> some View {
@@ -685,7 +782,7 @@ private struct SettingsPanel: View {
     }
 
     private func row(
-        _ title: String, controlHasLabel: Bool = false, status: String? = nil,
+        _ title: String, controlHasLabel: Bool = false, status: String? = nil, readsStatus: Bool = false,
         @ViewBuilder control: () -> some View
     ) -> some View {
         let heading = VStack(alignment: .leading, spacing: 4) {
@@ -697,7 +794,7 @@ private struct SettingsPanel: View {
                     .font(.caption)
                     .foregroundStyle(captionInk)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
+                    .accessibilityHidden(!readsStatus)
             }
         }
         return VStack(spacing: 0) {

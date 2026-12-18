@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 import MergeOrbitCore
 
 /** 보드 위의 말 하나. 칸이 아니라 말에 id를 붙여서 이동, 자리 바꾸기, 정리가 미끄러지듯 움직이게 한다 */
@@ -69,6 +70,7 @@ struct CooldownSkipQuote: Equatable {
 @Observable
 final class GameStore {
     private(set) var game: MergeGame
+    private(set) var localAlerts: LocalGameAlerts?
     private(set) var now: Date
     private var armedEnergyPieceID: Int?
     private(set) var selectionRevision = 0
@@ -188,6 +190,20 @@ final class GameStore {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.resume() }
         }
+        if saveURL == Self.defaultSaveURL {
+            localAlerts = LocalGameAlerts()
+            refreshLocalAlerts()
+            for event in [UIApplication.didBecomeActiveNotification,
+                          UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange] {
+                NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refreshLocalAlerts() }
+                }
+            }
+        }
+    }
+
+    func refreshLocalAlerts(force: Bool = true) {
+        localAlerts?.update(game: isSaveBlocked ? nil : game, force: force)
     }
 
     var pieceList: [Piece] { pieces.values.sorted { $0.id < $1.id } }
@@ -205,6 +221,7 @@ final class GameStore {
             showToast("기존 저장을 불러오지 못했어요. 이번 플레이는 저장되지 않아요.", duration: .seconds(5))
         }
         now = .now
+        localAlerts?.checkDue(at: now)
         var energy = game.energy
         energy.regenerate(now: now)
         if energy.current != game.energy.current || now >= game.station.nextReset {
@@ -775,6 +792,7 @@ final class GameStore {
         now = .now
         game.resume(now: now)
         save()
+        refreshLocalAlerts()
     }
 
     /** store.now 기준으로 회복과 05시 갱신을 가정한 수단별 상태. 1초 틱마다 다시 읽으면 된다 */
@@ -1188,6 +1206,7 @@ final class GameStore {
             }
         }
         writeSave()
+        refreshLocalAlerts(force: false)
     }
 
     func presentRanchPlacementNotice() {
@@ -1217,6 +1236,390 @@ final class GameStore {
 
     nonisolated static var defaultSaveURL: URL {
         URL.applicationSupportDirectory.appending(path: "merge-game.json")
+    }
+}
+
+@MainActor
+@Observable
+final class LocalGameAlerts {
+    typealias Kind = NotificationPolicy.Plan.Kind
+
+    enum Authorization: Equatable, Sendable {
+        case checking, notDetermined, allowed, blocked
+    }
+
+    private struct Reservation: Codable, Equatable {
+        let token: UUID
+        let kind: String
+        let candidateAt: Date
+        let fireAt: Date
+        let expiresAt: Date
+
+        var isValid: Bool {
+            Kind(rawValue: kind) != nil && LocalGameAlerts.validDate(candidateAt)
+                && candidateAt <= fireAt && fireAt.timeIntervalSince(candidateAt) < 1
+                && LocalGameAlerts.validDate(expiresAt) && fireAt < expiresAt
+        }
+
+        func matches(_ plan: NotificationPolicy.Plan) -> Bool {
+            kind == plan.kind.rawValue && abs(candidateAt.timeIntervalSince(plan.fireAt)) < 0.001
+                && expiresAt == plan.expiresAt
+        }
+    }
+
+    private struct History: Codable, Equatable {
+        var consent = NotificationConsent()
+        var reservation: Reservation?
+        var lastDeliveredAt: Date?
+        var lastUnconfirmedAt: Date?
+        var schedulingFailed: Bool?
+
+        var isValid: Bool {
+            (reservation?.isValid ?? true)
+                && (lastDeliveredAt.map(LocalGameAlerts.validDate) ?? true)
+                && (lastUnconfirmedAt.map(LocalGameAlerts.validDate) ?? true)
+        }
+    }
+
+    private static let requestID = "merge-orbit.local.game-alert"
+    private static let historyKey = "settings.localGameAlerts.v1"
+    private let center = UNUserNotificationCenter.current()
+    private var history: History
+    private var candidates: NotificationCandidates?
+    private var revision = 0
+    private var needsSync = false
+    private var isSyncing = false
+    private var cancellationPending = false
+    private(set) var authorization: Authorization = .checking
+    private(set) var requestingKind: Kind?
+    private(set) var permissionCheckFailed = false
+    private(set) var permissionProblem: PermissionProblem?
+    var schedulingFailed: Bool { history.schedulingFailed == true }
+
+    struct PermissionProblem: Equatable {
+        let id = UUID()
+        let message: String
+    }
+
+    // 확정된 시즌 시작 시각을 공급하는 경로가 생기면 이 값과 예약 정책을 함께 갱신한다.
+    let confirmedSeasonStartsAt: Date? = nil
+
+    init() {
+        let stored = UserDefaults.standard.object(forKey: Self.historyKey)
+        if let data = stored as? Data,
+           let decoded = try? JSONDecoder().decode(History.self, from: data), decoded.isValid {
+            history = decoded
+        } else {
+            history = History(lastUnconfirmedAt: stored == nil ? nil : .now)
+            if stored != nil { persist(history) }
+        }
+    }
+
+    func isEnabled(_ kind: Kind) -> Bool {
+        history.consent[keyPath: consentKey(for: kind)]
+    }
+
+    func setEnabled(_ enabled: Bool, for kind: Kind) {
+        guard enabled != isEnabled(kind) else { return }
+        let key = consentKey(for: kind)
+        if !enabled {
+            var updated = history
+            updated.consent[keyPath: key] = false
+            if updated.consent == NotificationConsent() { updated.schedulingFailed = nil }
+            persist(updated)
+            if history.reservation?.kind == kind.rawValue { cancelPending() }
+            invalidate()
+            return
+        }
+
+        guard requestingKind == nil else { return }
+        requestingKind = kind
+        permissionCheckFailed = false
+        invalidate()
+        Task {
+            var access = await readAuthorization()
+            if access == .notDetermined {
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
+                access = await readAuthorization()
+            }
+            authorization = access
+            permissionCheckFailed = access == .notDetermined
+            if access == .allowed {
+                var updated = history
+                updated.consent[keyPath: key] = true
+                persist(updated)
+            } else if access == .blocked {
+                permissionProblem = PermissionProblem(message: "기기에서 알림이 차단됐어요.")
+            } else {
+                permissionProblem = PermissionProblem(message: "알림 권한을 확인하지 못했어요.")
+            }
+            requestingKind = nil
+            invalidate()
+        }
+    }
+
+    func retryScheduling() {
+        guard schedulingFailed else { return }
+        var updated = history
+        updated.schedulingFailed = nil
+        persist(updated)
+        invalidate()
+    }
+
+    func update(game: MergeGame?, force: Bool) {
+        let updated = game?.notificationCandidates(now: .now)
+        guard force || updated != candidates else { return }
+        candidates = updated
+        if let reservation = history.reservation, reservation.fireAt > .now,
+           !stillMatches(reservation) {
+            cancelPending()
+        }
+        invalidate()
+    }
+
+    func checkDue(at now: Date) {
+        guard !isSyncing, cancellationPending || history.reservation.map({ $0.fireAt <= now }) == true
+        else { return }
+        invalidate()
+    }
+
+    private func consentKey(for kind: Kind) -> WritableKeyPath<NotificationConsent, Bool> {
+        switch kind {
+        case .energyFull: \.energyFull
+        case .specialGeneratorReady: \.specialGeneratorReady
+        case .seasonStart: \.seasonStart
+        }
+    }
+
+    private nonisolated static func validDate(_ date: Date) -> Bool {
+        let seconds = date.timeIntervalSince1970
+        return seconds >= 0 && seconds <= 32_503_680_000
+    }
+
+    private func persist(_ updated: History) {
+        guard let data = try? JSONEncoder().encode(updated) else { return }
+        UserDefaults.standard.set(data, forKey: Self.historyKey)
+        history = updated
+    }
+
+    private func invalidate() {
+        revision &+= 1
+        needsSync = true
+        guard !isSyncing else { return }
+        isSyncing = true
+        Task {
+            while needsSync {
+                needsSync = false
+                await reconcile(revision: revision)
+            }
+            isSyncing = false
+        }
+    }
+
+    private func readAuthorization() async -> Authorization {
+        await withCheckedContinuation { continuation in
+            center.getNotificationSettings { settings in
+                let access: Authorization
+                switch settings.authorizationStatus {
+                case .notDetermined: access = .notDetermined
+                case .authorized where settings.alertSetting == .enabled
+                    || settings.notificationCenterSetting == .enabled:
+                    access = .allowed
+                default: access = .blocked
+                }
+                continuation.resume(returning: access)
+            }
+        }
+    }
+
+    private struct Pending: Sendable {
+        let token: UUID?
+        let fireAt: Date?
+    }
+
+    private func pendingRequest() async -> Pending? {
+        let id = Self.requestID
+        return await withCheckedContinuation { continuation in
+            center.getPendingNotificationRequests { requests in
+                let pending = requests.first { $0.identifier == id }.map { request in
+                    Pending(
+                        token: (request.content.userInfo["reservation"] as? String).flatMap(UUID.init(uuidString:)),
+                        fireAt: (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate()
+                    )
+                }
+                continuation.resume(returning: pending)
+            }
+        }
+    }
+
+    private struct Delivery: Sendable {
+        let date: Date
+        let token: UUID?
+    }
+
+    private func deliveredAlerts() async -> [Delivery] {
+        let id = Self.requestID
+        return await withCheckedContinuation { continuation in
+            center.getDeliveredNotifications { notifications in
+                let deliveries = notifications.compactMap { notification -> Delivery? in
+                    guard notification.request.identifier == id,
+                          Self.validDate(notification.date) else { return nil }
+                    let token = (notification.request.content.userInfo["reservation"] as? String)
+                        .flatMap(UUID.init(uuidString:))
+                    return Delivery(date: notification.date, token: token)
+                }
+                continuation.resume(returning: deliveries)
+            }
+        }
+    }
+
+    private func cancelPending() {
+        cancellationPending = true
+        center.removePendingNotificationRequests(withIdentifiers: [Self.requestID])
+    }
+
+    private func reconcile(revision started: Int) async {
+        let access = await readAuthorization()
+        guard started == revision else { return }
+        if requestingKind == nil { authorization = access }
+
+        let pending = await pendingRequest()
+        let deliveries = await deliveredAlerts()
+        guard started == revision else { return }
+
+        let now = Date.now
+        let timeZone = TimeZone.current
+        var updated = history
+        for delivery in deliveries where updated.lastDeliveredAt.map({ $0 < delivery.date }) ?? true {
+            updated.lastDeliveredAt = delivery.date
+        }
+
+        if let pending, pending.token == nil || pending.token != updated.reservation?.token {
+            // 예약 원장과 연결할 수 없는 앱 소유 요청을 발견하면 오늘은 보수적으로 막는다.
+            updated.lastUnconfirmedAt = max(updated.lastUnconfirmedAt ?? now, now)
+            persist(updated)
+            await cancelAndRecheck(revision: started)
+            return
+        }
+
+        if pending == nil {
+            cancellationPending = false
+            if let reservation = updated.reservation {
+                if reservation.fireAt <= now && !deliveries.contains(where: { $0.token == reservation.token }) {
+                    let previous = updated.lastUnconfirmedAt ?? reservation.fireAt
+                    updated.lastUnconfirmedAt = max(previous, reservation.fireAt)
+                }
+                updated.reservation = nil
+            }
+        } else if let reservation = updated.reservation, reservation.fireAt <= now,
+                  !deliveries.contains(where: { $0.token == reservation.token }) {
+            // 기한이 지난 요청이 아직 OS에 남아 있으면 취소와 지연 발송이 겹칠 수 있다.
+            updated.lastUnconfirmedAt = max(updated.lastUnconfirmedAt ?? now, now)
+        }
+        if updated != history { persist(updated) }
+
+        let plan = nextPlan(access: access, now: now, timeZone: timeZone)
+        if let pending {
+            if !cancellationPending, let plan, let reservation = history.reservation,
+               reservation.matches(plan), reservation.fireAt == pending.fireAt,
+               reservation.fireAt > now, reservation.expiresAt > now {
+                return
+            }
+            await cancelAndRecheck(revision: started)
+            return
+        }
+
+        guard let plan, !schedulingFailed else { return }
+        await schedule(plan, now: now, revision: started)
+    }
+
+    private func cancelAndRecheck(revision started: Int) async {
+        cancelPending()
+        if await pendingRequest() == nil, started == revision {
+            needsSync = true
+        }
+    }
+
+    private func stillMatches(_ reservation: Reservation) -> Bool {
+        guard let plan = nextPlan(access: authorization, now: .now, timeZone: .current)
+        else { return false }
+        return reservation.matches(plan)
+    }
+
+    private func nextPlan(access: Authorization, now: Date, timeZone: TimeZone) -> NotificationPolicy.Plan? {
+        guard let candidates, access == .allowed else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        // 미확인 예약은 정책의 실제 발송 이력에 넣지 않고 별도로 한도를 적용한다.
+        var candidateAfter = now
+        if let unconfirmed = history.lastUnconfirmedAt {
+            guard unconfirmed <= now else { return nil }
+            let reset = StationProgress.nextReset(after: unconfirmed, calendar: calendar)
+            let justBeforeReset = Date(timeIntervalSinceReferenceDate: reset.timeIntervalSinceReferenceDate.nextDown)
+            candidateAfter = max(now, justBeforeReset)
+        }
+        if let delivered = history.lastDeliveredAt, delivered > now { return nil }
+        while let plan = NotificationPolicy.nextPlan(
+            candidates: candidates,
+            confirmedSeasonStartsAt: confirmedSeasonStartsAt,
+            consent: history.consent,
+            osAllowsNotifications: true,
+            lastDeliveredAt: history.lastDeliveredAt,
+            now: candidateAfter,
+            timeZone: timeZone
+        ) {
+            if roundedFireDate(for: plan) < plan.expiresAt { return plan }
+            // 같은 시각의 후보에는 같은 만료 시각이 적용된다.
+            candidateAfter = plan.fireAt
+        }
+        return nil
+    }
+
+    private func roundedFireDate(for plan: NotificationPolicy.Plan) -> Date {
+        Date(timeIntervalSinceReferenceDate: plan.fireAt.timeIntervalSinceReferenceDate.rounded(.up))
+    }
+
+    private func schedule(_ plan: NotificationPolicy.Plan, now: Date, revision started: Int) async {
+        let fireAt = roundedFireDate(for: plan)
+        guard fireAt < plan.expiresAt, fireAt > now else { return }
+        let reservation = Reservation(token: UUID(), kind: plan.kind.rawValue, candidateAt: plan.fireAt,
+                                      fireAt: fireAt, expiresAt: plan.expiresAt)
+        guard reservation.isValid else { return }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+        var date = calendar.dateComponents(fields, from: fireAt)
+        date.calendar = calendar
+        date.timeZone = calendar.timeZone
+        let trigger = UNCalendarNotificationTrigger(dateMatching: date, repeats: false)
+        guard trigger.nextTriggerDate() == fireAt else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "머지 오빗"
+        switch plan.kind {
+        case .energyFull: content.body = "에너지가 가득 찼어요."
+        case .specialGeneratorReady: content.body = "특수 생성기를 다시 사용할 수 있어요."
+        case .seasonStart: content.body = "새 시즌이 시작됐어요."
+        }
+        content.sound = .default
+        content.userInfo = ["reservation": reservation.token.uuidString]
+
+        var updated = history
+        updated.reservation = reservation
+        persist(updated)
+        guard history.reservation == reservation else { return }
+        let request = UNNotificationRequest(identifier: Self.requestID, content: content, trigger: trigger)
+        do {
+            try await center.add(request)
+            if cancellationPending || (started != revision && !stillMatches(reservation)) { cancelPending() }
+        } catch {
+            guard history.reservation?.token == reservation.token else { return }
+            var updated = history
+            updated.reservation = nil
+            updated.schedulingFailed = updated.consent == NotificationConsent() ? nil : true
+            persist(updated)
+        }
     }
 }
 
