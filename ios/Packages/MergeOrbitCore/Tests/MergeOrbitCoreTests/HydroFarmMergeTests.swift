@@ -42,8 +42,33 @@ struct HydroFarmMergeTests {
         let last = Self.lastOpenVegetable
         #expect(MergeGame.merge(last, last) == nil)
         let keys = HydroFarmStages.bundledArtKeys
-        #expect(!keys.contains("vegetable-10"))
+        #expect((10...12).allSatisfy { keys.contains("vegetable-\($0)") })
+        #expect(HydroFarmStages.openCount(line: .vegetable, availableArtKeys: keys) == ProductionLine.maximumLevel)
+        #expect(last == Self.cell("vegetable-12"))
         #expect(HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) == 5)
+    }
+
+    /// 채소 1~12단계를 실제 합치기로 전수 확인한다(고정 7단계 표본과 별개).
+    @Test func vegetableOneThroughElevenMergeToNextAndTwelveBlocked() {
+        for level in 1...11 {
+            let current = Self.cell("vegetable-\(level)")
+            #expect(MergeGame.merge(current, current) == Self.cell("vegetable-\(level + 1)"), "채소 \(level)단계")
+        }
+        let top = Self.cell("vegetable-12")
+        #expect(MergeGame.merge(top, top) == nil)
+        #expect(MergeGame.merge(Self.cell("vegetable-11"), top) == nil)
+    }
+
+    @Test func highVegetableDragSurvivesRoundTripAndKeepsMerging() throws {
+        try Self.play(Self.cell("vegetable-10"), first: Self.cell("vegetable-11"), second: Self.cell("vegetable-12"))
+    }
+
+    @Test func fruitPathUnchangedByVegetableTwelve() {
+        let keys = HydroFarmStages.bundledArtKeys
+        #expect(HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) == 5)
+        #expect(MergeGame.merge(Self.cell("fruit-3"), Self.cell("fruit-3")) == Self.cell("fruit-4"))
+        #expect(MergeGame.merge(Self.cell("fruit-4"), Self.cell("fruit-4")) == Self.legacy(5))
+        #expect(!keys.contains("fruit-6"))
     }
 
     @Test func moonberryFallsBackToLegacySixOnlyWhileFruitSixClosed() {
