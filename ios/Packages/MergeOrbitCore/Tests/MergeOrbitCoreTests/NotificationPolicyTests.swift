@@ -117,6 +117,70 @@ struct NotificationPolicyTests {
         #expect(plan(input, now: invalid) == nil)
     }
 
+    @Test func roundingPastExpiryKeepsNextCandidate() throws {
+        let reset = date("2026-12-19T05:00:00Z")
+        let beforeReset = reset - 0.25
+        let afterReset = reset + 0.25
+        let input = candidates(energy: beforeReset, generators: [beforeReset, afterReset])
+
+        let raw = try #require(plan(input, now: reset - 60))
+        #expect(raw.fireAt == beforeReset)
+        #expect(NotificationPolicy.roundedFireDate(for: raw) == reset)
+        #expect(raw.expiresAt == reset)
+
+        let selected = try #require(schedulablePlan(input, now: reset - 60))
+        #expect(selected.kind == .specialGeneratorReady)
+        #expect(selected.fireAt == afterReset)
+        #expect(NotificationPolicy.roundedFireDate(for: selected) == reset + 1)
+    }
+
+    @Test func roundingPastExpiryLeavesNoPlanWhenAllCandidatesExpire() {
+        let reset = date("2026-12-19T05:00:00Z")
+        let input = candidates(energy: reset - 0.5, generators: [reset - 0.25])
+
+        #expect(schedulablePlan(input, season: reset - 0.125, now: reset - 60) == nil)
+    }
+
+    @Test func confirmedAndUnconfirmedLimitsBothAllowTheExactReset() throws {
+        let reset = date("2026-12-19T05:00:00Z")
+        let nextReset = date("2026-12-20T05:00:00Z")
+        let beforeReset = reset - 120
+        let now = reset + 60
+        let input = candidates(energy: now + 60, generators: [nextReset])
+
+        let confirmed = try #require(schedulablePlan(input, now: now, delivered: reset, unconfirmed: beforeReset))
+        let unconfirmed = try #require(schedulablePlan(input, now: now, delivered: beforeReset, unconfirmed: reset))
+        #expect(confirmed == unconfirmed)
+        #expect(confirmed.kind == .specialGeneratorReady)
+        #expect(confirmed.fireAt == nextReset)
+        #expect(NotificationPolicy.roundedFireDate(for: confirmed) == nextReset)
+        #expect(confirmed.expiresAt == date("2026-12-21T05:00:00Z"))
+    }
+
+    @Test func schedulingRecalculatesBothLimitsInTheCurrentTimeZone() throws {
+        let seoul = try #require(TimeZone(identifier: "Asia/Seoul"))
+        let now = date("2026-12-19T05:10:00Z")
+        let delivered = date("2026-12-19T04:30:00Z")
+        let unconfirmed = date("2026-12-19T04:45:00Z")
+        let seoulReset = date("2026-12-19T20:00:00Z")
+        let input = candidates(energy: now + 60, generators: [seoulReset])
+
+        #expect(schedulablePlan(input, now: now, delivered: delivered, unconfirmed: unconfirmed)?.fireAt == now + 60)
+        #expect(schedulablePlan(input, now: now, delivered: delivered, unconfirmed: unconfirmed, zone: seoul)?.fireAt == seoulReset)
+    }
+
+    @Test func schedulingChecksBothHistoryDatesAgainstTheActualClock() {
+        let reset = date("2026-12-19T05:00:00Z")
+        let now = reset - 60
+        let earlier = now - 1
+        let later = now + 1
+        let input = candidates(energy: reset)
+
+        #expect(schedulablePlan(input, now: now, delivered: later, unconfirmed: earlier) == nil)
+        #expect(schedulablePlan(input, now: now, delivered: earlier, unconfirmed: later) == nil)
+        #expect(schedulablePlan(input, now: later, delivered: earlier, unconfirmed: later)?.fireAt == reset)
+    }
+
     private func date(_ iso: String) -> Date {
         ISO8601DateFormatter().date(from: iso)!
     }
@@ -145,6 +209,26 @@ struct NotificationPolicyTests {
             consent: consent ?? all,
             osAllowsNotifications: allowed,
             lastDeliveredAt: delivered,
+            now: now,
+            timeZone: zone ?? utc
+        )
+    }
+
+    private func schedulablePlan(
+        _ candidates: NotificationCandidates,
+        season: Date? = nil,
+        now: Date,
+        delivered: Date? = nil,
+        unconfirmed: Date? = nil,
+        zone: TimeZone? = nil
+    ) -> NotificationPolicy.Plan? {
+        NotificationPolicy.nextSchedulablePlan(
+            candidates: candidates,
+            confirmedSeasonStartsAt: season,
+            consent: all,
+            osAllowsNotifications: true,
+            lastDeliveredAt: delivered,
+            lastUnconfirmedAt: unconfirmed,
             now: now,
             timeZone: zone ?? utc
         )

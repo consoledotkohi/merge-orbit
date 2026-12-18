@@ -1547,40 +1547,21 @@ final class LocalGameAlerts {
     }
 
     private func nextPlan(access: Authorization, now: Date, timeZone: TimeZone) -> NotificationPolicy.Plan? {
-        guard let candidates, access == .allowed else { return nil }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        // 미확인 예약은 정책의 실제 발송 이력에 넣지 않고 별도로 한도를 적용한다.
-        var candidateAfter = now
-        if let unconfirmed = history.lastUnconfirmedAt {
-            guard unconfirmed <= now else { return nil }
-            let reset = StationProgress.nextReset(after: unconfirmed, calendar: calendar)
-            let justBeforeReset = Date(timeIntervalSinceReferenceDate: reset.timeIntervalSinceReferenceDate.nextDown)
-            candidateAfter = max(now, justBeforeReset)
-        }
-        if let delivered = history.lastDeliveredAt, delivered > now { return nil }
-        while let plan = NotificationPolicy.nextPlan(
+        guard let candidates else { return nil }
+        return NotificationPolicy.nextSchedulablePlan(
             candidates: candidates,
             confirmedSeasonStartsAt: confirmedSeasonStartsAt,
             consent: history.consent,
-            osAllowsNotifications: true,
+            osAllowsNotifications: access == .allowed,
             lastDeliveredAt: history.lastDeliveredAt,
-            now: candidateAfter,
+            lastUnconfirmedAt: history.lastUnconfirmedAt,
+            now: now,
             timeZone: timeZone
-        ) {
-            if roundedFireDate(for: plan) < plan.expiresAt { return plan }
-            // 같은 시각의 후보에는 같은 만료 시각이 적용된다.
-            candidateAfter = plan.fireAt
-        }
-        return nil
-    }
-
-    private func roundedFireDate(for plan: NotificationPolicy.Plan) -> Date {
-        Date(timeIntervalSinceReferenceDate: plan.fireAt.timeIntervalSinceReferenceDate.rounded(.up))
+        )
     }
 
     private func schedule(_ plan: NotificationPolicy.Plan, now: Date, revision started: Int) async {
-        let fireAt = roundedFireDate(for: plan)
+        let fireAt = NotificationPolicy.roundedFireDate(for: plan)
         guard fireAt < plan.expiresAt, fireAt > now else { return }
         let reservation = Reservation(token: UUID(), kind: plan.kind.rawValue, candidateAt: plan.fireAt,
                                       fireAt: fireAt, expiresAt: plan.expiresAt)

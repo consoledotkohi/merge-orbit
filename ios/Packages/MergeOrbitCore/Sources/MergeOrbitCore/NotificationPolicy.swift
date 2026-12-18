@@ -83,4 +83,50 @@ public enum NotificationPolicy {
         guard expiresAt > earliest.date else { return nil }
         return Plan(kind: earliest.kind, fireAt: earliest.date, expiresAt: expiresAt)
     }
+
+    /// 확인·미확인 발송 이력과 초 단위 예약 시각을 적용한 예약 목표를 계산한다.
+    public static func nextSchedulablePlan(
+        candidates: NotificationCandidates,
+        confirmedSeasonStartsAt: Date? = nil,
+        consent: NotificationConsent,
+        osAllowsNotifications: Bool,
+        lastDeliveredAt: Date?,
+        lastUnconfirmedAt: Date?,
+        now: Date,
+        timeZone: TimeZone
+    ) -> Plan? {
+        guard osAllowsNotifications, now.timeIntervalSinceReferenceDate.isFinite else { return nil }
+        if let lastDeliveredAt, lastDeliveredAt > now { return nil }
+
+        var candidateAfter = now
+        if let lastUnconfirmedAt {
+            guard lastUnconfirmedAt.timeIntervalSinceReferenceDate.isFinite,
+                  lastUnconfirmedAt <= now else { return nil }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = timeZone
+            // 미확인 예약의 한도는 별도로 적용하며, 정확히 05시인 후보를 포함한다.
+            let reset = StationProgress.nextReset(after: lastUnconfirmedAt, calendar: calendar)
+            let justBeforeReset = Date(timeIntervalSinceReferenceDate: reset.timeIntervalSinceReferenceDate.nextDown)
+            candidateAfter = max(now, justBeforeReset)
+        }
+
+        while let plan = nextPlan(
+            candidates: candidates,
+            confirmedSeasonStartsAt: confirmedSeasonStartsAt,
+            consent: consent,
+            osAllowsNotifications: true,
+            lastDeliveredAt: lastDeliveredAt,
+            now: candidateAfter,
+            timeZone: timeZone
+        ) {
+            if roundedFireDate(for: plan) < plan.expiresAt { return plan }
+            // 같은 시각의 후보에는 같은 만료 시각이 적용된다.
+            candidateAfter = plan.fireAt
+        }
+        return nil
+    }
+
+    public static func roundedFireDate(for plan: Plan) -> Date {
+        Date(timeIntervalSinceReferenceDate: plan.fireAt.timeIntervalSinceReferenceDate.rounded(.up))
+    }
 }
