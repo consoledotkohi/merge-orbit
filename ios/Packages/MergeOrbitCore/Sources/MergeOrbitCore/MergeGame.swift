@@ -125,6 +125,24 @@ public struct MergeGame: Codable, Sendable {
         }
     }
 
+    /**
+     더블터치 변환: 유효한 칸의 현재 내용이 `expected`와 같을 때만 제자리에서 가공 재료로 바꾼다.
+     에너지는 성공 1회에 1만 쓰고(배수 무관), 실패하면 보드와 에너지는 그대로다.
+     에너지 부족 판정에서만 기존 자연 회복 계산이 반영된다.
+     */
+    public mutating func doubleTouch(
+        at position: BoardPosition, expected: Cell, now: Date
+    ) -> DoubleTouchConversionResult {
+        guard BoardLayout.contains(position) else { return .invalidPosition }
+        let current = board[position]
+        guard current == expected else { return .staleInput }
+        if case .converted = current { return .alreadyConverted }
+        guard let result = current.doubleTouchResult else { return .notConvertible }
+        guard energy.spend(DoubleTouchConversion.energyCost, now: now) else { return .notEnoughEnergy }
+        board[position] = .converted(result)
+        return .converted(from: current, to: result, at: position)
+    }
+
     /** 두 칸을 합친 결과. 합칠 수 없으면 nil */
     public static func merge(_ a: Cell, _ b: Cell) -> Cell? {
         switch (a, b) {

@@ -93,3 +93,32 @@ public enum IngredientConversion {
         first == second ? first.merged : nil
     }
 }
+
+/// 보드 칸의 더블터치 판정. 기존 `Item`은 `ProductionCatalog.legacyItems` 대응표로만 새 품목에 연결한다.
+/// 에셋 이름이나 숫자 단계로 추측하지 않으므로 구 물병(`comet-tank-3` = `drink-2`) 같은 칸은 변환되지 않는다.
+extension Cell {
+    /// 이 칸이 더블터치로 바뀔 가공 재료. 대상이 아니거나 이미 가공된 칸이면 nil.
+    public var doubleTouchResult: ConvertedIngredient? {
+        guard case .item(let item) = self,
+              let id = ProductionCatalog.id(forLegacy: item),
+              case .converted(let result)? = BoardIngredient(key: id)?.doubleTouchResult
+        else { return nil }
+        return result
+    }
+}
+
+/// `MergeGame.doubleTouch` 결과. 성공이 아니면 보드·에너지·저장은 그대로다.
+public enum DoubleTouchConversionResult: Equatable, Sendable {
+    case converted(from: Cell, to: ConvertedIngredient, at: BoardPosition)
+    case invalidPosition
+    /// 입력이 가리킨 원본과 지금 칸이 다르다. 두 번째 호출과 오래된 입력이 여기에 속한다.
+    case staleInput
+    case alreadyConverted
+    case notConvertible
+    case notEnoughEnergy
+}
+
+public enum DoubleTouchConversion {
+    /// 성공 1회당 고정 에너지. 곱하기 배수와 무관하다.
+    public static let energyCost = 1
+}
