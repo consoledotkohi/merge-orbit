@@ -12,6 +12,9 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public let item: Item
     private var additionalItems: [Item]?
     public private(set) var processedItem: ProcessedItem?
+    /// 일반 주문에 함께 요구하는 ABC 음료 결과 ID(`KitchenInputs.supportedOutputIDs`). 이전 저장에는 없다.
+    /// 기존 `processedItem`·추가 품목·특수 주문과 함께 쓸 수 없고, 아직 발급 경로는 없다.
+    public private(set) var kitchenOutputID: String?
     fileprivate var processingStarted: Bool?
     public let isDaily: Bool
     public let freeReplacementAt: Date
@@ -25,8 +28,10 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
 
     init(id: Int, item: Item, additionalItems: [Item] = [], isDaily: Bool,
          freeReplacementAt: Date, expressUntil: Date? = nil, preferencesUnlocked: Bool = false,
-         visitor: GuestSpecies? = nil, isFinale: Bool = false, processedItem: ProcessedItem? = nil) {
+         visitor: GuestSpecies? = nil, isFinale: Bool = false, processedItem: ProcessedItem? = nil,
+         kitchenOutputID: String? = nil) {
         self.processedItem = processedItem
+        self.kitchenOutputID = kitchenOutputID
         self.finale = isFinale ? true : nil
         self.visitor = visitor
         self.id = id
@@ -45,6 +50,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         item = try values.decode(Item.self, forKey: .item)
         additionalItems = try values.decodeIfPresent([Item].self, forKey: .additionalItems)
         processedItem = try values.decodeIfPresent(ProcessedItem.self, forKey: .processedItem)
+        kitchenOutputID = try values.decodeIfPresent(String.self, forKey: .kitchenOutputID)
         processingStarted = try values.decodeIfPresent(Bool.self, forKey: .processingStarted)
         isDaily = try values.decode(Bool.self, forKey: .isDaily)
         freeReplacementAt = try values.decode(Date.self, forKey: .freeReplacementAt)
@@ -53,6 +59,15 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         visitor = try values.decodeIfPresent(GuestSpecies.self, forKey: .visitor)
         finale = try values.decodeIfPresent(Bool.self, forKey: .finale)
         keepsLegacyDailyRequest = try values.decodeIfPresent(Bool.self, forKey: .keepsLegacyDailyRequest)
+        if kitchenOutputID != nil {
+            let valid = KitchenInputs.requiredCells(for: kitchenOutputID ?? "") != nil
+                && processedItem == nil && (additionalItems?.isEmpty ?? true)
+                && !isFinale && visitor == nil && !isDaily && expressUntil == nil
+            guard valid else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .kitchenOutputID, in: values, debugDescription: "주문의 주방 음료 요구가 올바르지 않음")
+            }
+        }
         if !isFinale, processedItem == nil, (additionalItems?.count ?? 0) >= 3 {
             keepsLegacyDailyRequest = true
         }
@@ -60,6 +75,12 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
 
     private mutating func limitRequirements() {
+        // 음료 요구는 일반 주문에서 단독 요구로만 유지한다. 맞지 않으면 버린다.
+        if kitchenOutputID != nil, isFinale || visitor != nil || processedItem != nil || isDaily || expressUntil != nil
+            || !(additionalItems?.isEmpty ?? true)
+            || KitchenInputs.requiredCells(for: kitchenOutputID ?? "") == nil {
+            kitchenOutputID = nil
+        }
         if isFinale {
             processedItem = nil
             additionalItems = item == .lighthouseEmber ? nil : [.lighthouseEmber]
@@ -71,10 +92,11 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
 
     func withDailyStatus(_ isDaily: Bool) -> Self {
+        if kitchenOutputID != nil { return self } // 음료 주문은 일일 주문이 될 수 없다.
         var updated = Self(id: id, item: item, additionalItems: additionalItems ?? [], isDaily: isDaily,
                            freeReplacementAt: freeReplacementAt, expressUntil: expressUntil,
                            preferencesUnlocked: preferencesUnlocked == true, visitor: visitor, isFinale: isFinale,
-                           processedItem: processedItem)
+                           processedItem: processedItem, kitchenOutputID: kitchenOutputID)
         updated.processingStarted = processingStarted
         updated.keepsLegacyDailyRequest = keepsLegacyDailyRequest
         return updated
@@ -82,10 +104,13 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
 
     public var items: [Item] { [item] + (additionalItems ?? []) }
     public var requiredCells: [Cell] {
-        items.map(Cell.item) + (processedItem.map { [.processed($0)] } ?? [])
+        items.map(Cell.item) + (processedItem.map { [.processed($0)] } ?? []) + (kitchenCell.map { [$0] } ?? [])
     }
 
-    public var isMixed: Bool { processedItem != nil || additionalItems?.contains { $0.chain != item.chain } == true }
+    /// 요구하는 ABC 음료가 놓이는 보드 칸. 요구가 없으면 nil.
+    public var kitchenCell: Cell? { kitchenOutputID.flatMap { Cell(ingredientID: $0) } }
+
+    public var isMixed: Bool { processedItem != nil || kitchenOutputID != nil || additionalItems?.contains { $0.chain != item.chain } == true }
 
     /// 요구 순서대로 각 칸을 한 번씩만 배정한다. 창고 물건은 납품하지 않는다.
     public func positions(on board: Board) -> [BoardPosition]? {
@@ -140,7 +165,10 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
 
     /** 주문 아이템 가치 합. 가치 = 2^(단계-1) */
-    public var value: Int { Self.value(of: items) + (processedItem?.value ?? 0) }
+    public var value: Int { Self.value(of: items) + (processedItem?.value ?? 0) + kitchenValue }
+
+    /// 음료 요구의 값. `RecipePlanner.catalogUnitValue`(원재료 환산, 변환 에너지 제외) 기준이다.
+    private var kitchenValue: Int { kitchenOutputID.flatMap { try? RecipePlanner.catalogUnitValue(of: $0) } ?? 0 }
 
     static func value(of items: [Item]) -> Int {
         items.reduce(0) { $0 + (1 << ($1.level - 1)) }
@@ -769,7 +797,9 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     private var dailyOrderIndex: Int? {
         if let daily = orders.firstIndex(where: \.isDaily) { return daily }
-        let regular = orders.indices.filter { !orders[$0].isFinale && orders[$0].processedItem == nil }
+        let regular = orders.indices.filter {
+            !orders[$0].isFinale && orders[$0].processedItem == nil && orders[$0].kitchenOutputID == nil
+        }
         guard let slots = batch?.slots else { return regular.first }
         return regular.first { slots[$0] == 2 } ?? regular.first { slots[$0] > 2 } ?? regular.first
     }
@@ -942,8 +972,21 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
     }
 
+    mutating func markProcessingStarted(forKitchen outputID: String) {
+        for index in orders.indices where orders[index].kitchenOutputID == outputID {
+            orders[index].processingStarted = true
+        }
+    }
+
     func replacementCost(id: Int, board: Board, now: Date, processingInUse: Bool) -> Int? {
         guard let order = orders.first(where: { $0.id == id }), !order.isFinale else { return nil }
+        // 음료 주문도 기존 가공 주문처럼 마지막 한 건·미시작·동일 작업 없음·완제품 없음일 때만 무료 교체한다.
+        if let drink = order.kitchenOutputID, let cell = order.kitchenCell {
+            guard orders.count == 1, order.processingStarted != true, !processingInUse,
+                  !BoardLayout.allPositions.contains(where: { board[$0] == cell }),
+                  KitchenInputs.supportedOutputIDs.contains(drink) else { return nil }
+            return 0
+        }
         guard let output = order.processedItem else { return order.replacementCost(at: now) }
         guard orders.count == 1, order.processingStarted != true, !processingInUse,
               board.count(of: output) == 0 else { return nil }
@@ -966,7 +1009,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         issue(slot: batch?.slots[slot] ?? slot, replacing: slot, board: board,
               chapter: chapter, now: now, isDaily: orders[slot].isDaily,
               freeWithFullStorage: price == 0 && storageFull,
-              easierTail: easierTail || orders[slot].processedItem != nil)
+              easierTail: easierTail || orders[slot].processedItem != nil
+                  || orders[slot].kitchenOutputID != nil)
         return true
     }
 

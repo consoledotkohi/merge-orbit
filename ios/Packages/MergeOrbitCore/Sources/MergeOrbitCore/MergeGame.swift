@@ -614,6 +614,7 @@ public struct MergeGame: Codable, Sendable {
         var slot = self[processing: machine]
         guard slot.startKitchen(outputID, at: positions, board: &board, at: now) else { return false }
         self[processing: machine] = slot
+        station.markProcessingStarted(forKitchen: outputID)
         return true
     }
 
@@ -862,7 +863,9 @@ extension MergeGame {
     }
 
     private func isProcessingOrder(id: Int) -> Bool {
-        guard let output = station.orders.first(where: { $0.id == id })?.processedItem else { return false }
+        guard let order = station.orders.first(where: { $0.id == id }) else { return false }
+        if let drink = order.kitchenOutputID { return kitchenProcessingOutputID() == drink }
+        guard let output = order.processedItem else { return false }
         return processingItem(for: output.machine) == output
     }
 }
