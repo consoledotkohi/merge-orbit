@@ -110,14 +110,24 @@ public struct Processing: Codable, Equatable, Sendable {
     }
 
     private struct Job: Codable, Equatable, Sendable {
-        var output: ProcessedItem? // Legacy jobs without an output are tomato berry juice.
+        var output: ProcessedItem? // Legacy jobs without an output or kitchen inputs are tomato berry juice.
+        /// 12단계 믹서 신규 조합(ABC)이 소비한 입력. 있으면 `output`은 항상 nil이다.
+        var kitchen: KitchenInputs?
         var remaining: TimeInterval
         var observedAt: Date
 
-        var item: ProcessedItem { output ?? .tomatoBerryJuice }
+        /// 기존 8종 가공품. 주방 조합 작업이면 nil.
+        var item: ProcessedItem? { kitchen == nil ? (output ?? .tomatoBerryJuice) : nil }
 
         private enum CodingKeys: String, CodingKey {
-            case output, remaining, observedAt
+            case output, kitchen, remaining, observedAt
+        }
+
+        init(kitchen: KitchenInputs, remaining: TimeInterval, observedAt: Date) {
+            self.output = nil
+            self.kitchen = kitchen
+            self.remaining = remaining
+            self.observedAt = observedAt
         }
 
         init(output: ProcessedItem, remaining: TimeInterval, observedAt: Date) {
@@ -132,6 +142,11 @@ public struct Processing: Codable, Equatable, Sendable {
                 let item = try values.decode(ProcessedItem.self, forKey: .output)
                 output = item == .tomatoBerryJuice ? nil : item
             }
+            kitchen = try values.decodeIfPresent(KitchenInputs.self, forKey: .kitchen)
+            if kitchen != nil, values.contains(.output) {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .kitchen, in: values, debugDescription: "Kitchen job cannot have a legacy output")
+            }
             remaining = try values.decode(TimeInterval.self, forKey: .remaining)
             observedAt = try values.decode(Date.self, forKey: .observedAt)
         }
@@ -140,11 +155,26 @@ public struct Processing: Codable, Equatable, Sendable {
     private var job: Job?
     private var hasCompletedFirstBatch = false
 
+    /// 주방 조합(ABC 주스·스무디) 진행 상태. 기존 `Phase`에 케이스를 더하지 않으려 따로 둔다.
+    public enum KitchenPhase: Equatable, Sendable {
+        case running(outputID: String, remaining: TimeInterval)
+        case ready(outputID: String)
+
+        public var outputID: String {
+            switch self {
+            case .running(let id, _), .ready(let id): id
+            }
+        }
+    }
+
     public init() {}
 
     public var nextDuration: TimeInterval { hasCompletedFirstBatch ? 45 : 15 }
 
     static let standardDuration: TimeInterval = 45
+
+    /// 주방 조합 작업 길이. 최초 토마토 주스 15초 규칙과 무관하게 항상 45초다.
+    public static let kitchenDuration: TimeInterval = standardDuration
 
     func nextDuration(for machine: ProcessingMachine) -> TimeInterval {
         machine == .mixer ? nextDuration : Self.standardDuration
@@ -152,13 +182,30 @@ public struct Processing: Codable, Equatable, Sendable {
 
     var item: ProcessedItem? { job?.item }
 
+    var kitchenOutputID: String? { job?.kitchen?.outputID }
+
+    /// 주방 조합 작업이 없으면 nil. 시간 갱신은 `update(at:)`가 맡는다.
+    public var kitchenPhase: KitchenPhase? {
+        guard let job, let kitchen = job.kitchen else { return nil }
+        return job.remaining > 0
+            ? .running(outputID: kitchen.outputID, remaining: job.remaining)
+            : .ready(outputID: kitchen.outputID)
+    }
+
     func belongs(to machine: ProcessingMachine) -> Bool {
+        if job?.kitchen != nil { return machine == .mixer }
+        return belongsLegacy(to: machine)
+    }
+
+    private func belongsLegacy(to machine: ProcessingMachine) -> Bool {
         (item?.machine ?? machine) == machine && (machine == .mixer || !hasCompletedFirstBatch)
     }
 
     public var phase: Phase {
         guard let job else { return .idle }
-        return job.remaining > 0 ? .running(remaining: job.remaining) : .ready(job.item)
+        if job.remaining > 0 { return .running(remaining: job.remaining) }
+        // 주방 조합 작업은 ProcessedItem이 아니므로 기존 호출자에게는 0초 진행으로만 보인다. `kitchenPhase`를 쓴다.
+        return job.item.map(Phase.ready) ?? .running(remaining: 0)
     }
 
     /// Call after checking the greenhouse unlock. Revalidates both cells at confirmation.
@@ -168,6 +215,18 @@ public struct Processing: Codable, Equatable, Sendable {
     ) -> Bool {
         guard ProcessedItem.recipe(at: first, and: second, on: board) == .tomatoBerryJuice else { return false }
         return start(.tomatoBerryJuice, first, second, board: &board, at: now)
+    }
+
+    /// ABC 주스·스무디 시작. 슬롯이 비었고 시각이 유한하며, 위치의 칸이 조합과 정확히 맞을 때만 한꺼번에 소비한다.
+    /// 하나라도 맞지 않으면 보드와 슬롯은 그대로다. 해금 확인은 호출자 몫이다.
+    mutating func startKitchen(
+        _ outputID: String, at positions: [BoardPosition], board: inout Board, at now: Date
+    ) -> Bool {
+        guard job == nil, now.timeIntervalSinceReferenceDate.isFinite,
+              let inputs = KitchenInputs.consume(outputID: outputID, at: positions, from: &board)
+        else { return false }
+        job = Job(kitchen: inputs, remaining: Self.kitchenDuration, observedAt: now)
+        return true
     }
 
     // The caller has already matched these board cells against the recipe.
@@ -199,7 +258,13 @@ public struct Processing: Codable, Equatable, Sendable {
     ) -> Bool {
         update(at: now)
         guard let job, job.remaining > 0 else { return false }
-        let ingredients = job.item.ingredients
+        if let kitchen = job.kitchen {
+            guard kitchen.restore(board: &board, storage: &storage, freeStorageSlots: freeStorageSlots) else { return false }
+            self.job = nil
+            return true
+        }
+        guard let item = job.item else { return false }
+        let ingredients = item.ingredients
         let destinations = BoardLayout.allPositions.filter { board[$0] == .empty }.prefix(ingredients.count)
         guard max(0, freeStorageSlots) >= ingredients.count - destinations.count else { return false }
 
@@ -225,12 +290,21 @@ public struct Processing: Codable, Equatable, Sendable {
 
     mutating func claim(board: inout Board, at now: Date) -> ProcessingClaimResult {
         update(at: now)
-        guard case .ready(let output) = phase else { return .notReady }
+        guard let job, job.remaining <= 0 else { return .notReady }
+        let cell: Cell
+        if let kitchen = job.kitchen {
+            guard let output = Cell(ingredientID: kitchen.outputID) else { return .notReady }
+            cell = output
+        } else if let item = job.item {
+            cell = .processed(item)
+        } else {
+            return .notReady
+        }
         guard let position = BoardLayout.allPositions.first(where: { board[$0] == .empty }) else {
             return .boardFull
         }
-        board[position] = .processed(output)
-        job = nil
+        board[position] = cell
+        self.job = nil
         return .claimed(at: position)
     }
 
@@ -244,7 +318,7 @@ public struct Processing: Codable, Equatable, Sendable {
         hasCompletedFirstBatch = try values.decodeIfPresent(Bool.self, forKey: .hasCompletedFirstBatch) ?? false
         if let job {
             guard job.observedAt.timeIntervalSinceReferenceDate.isFinite,
-                  (0...nextDuration(for: job.item.machine)).contains(job.remaining),
+                  (0...(job.item.map { nextDuration(for: $0.machine) } ?? Self.kitchenDuration)).contains(job.remaining),
                   job.remaining > 0 || job.item != .tomatoBerryJuice || hasCompletedFirstBatch
             else {
                 throw DecodingError.dataCorruptedError(forKey: .job, in: values, debugDescription: "Invalid processing job")

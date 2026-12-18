@@ -577,6 +577,46 @@ public struct MergeGame: Codable, Sendable {
         return true
     }
 
+    // MARK: 가공 · 주방 조합 (ABC 주스·스무디)
+
+    /// 주방 조합 작업 길이(초). 최초 토마토 주스 15초 규칙과 무관하다.
+    public static let kitchenProcessingDuration: TimeInterval = Processing.kitchenDuration
+
+    /// 지금 시작할 수 있는 주방 조합 ID. 믹서기 해금(온실)만 확인한다.
+    public func isKitchenProcessingUnlocked(_ outputID: String) -> Bool {
+        KitchenInputs.supportedOutputIDs.contains(outputID)
+            && station.projects.completed(ProcessingMachine.mixer.unlockBuildingID)
+    }
+
+    /// 실행 중이거나 완성된 주방 조합의 결과 ID. 기존 8종 작업이나 빈 슬롯이면 nil.
+    public func kitchenProcessingOutputID(for machine: ProcessingMachine = .mixer) -> String? {
+        self[processing: machine].kitchenOutputID
+    }
+
+    /// 남은 시간과 결과 ID를 갱신해 돌려준다. 주방 조합 작업이 아니면 nil.
+    public mutating func kitchenProcessingPhase(
+        for machine: ProcessingMachine = .mixer, now: Date
+    ) -> Processing.KitchenPhase? {
+        var slot = self[processing: machine]
+        slot.update(at: now)
+        self[processing: machine] = slot
+        return slot.kitchenPhase
+    }
+
+    /// 믹서기(해금됨, 슬롯 비어 있음)에서 3~4개 칸을 한꺼번에 소비해 ABC 주스·스무디를 시작한다.
+    /// 잘못된 ID·재료·위치·시각, 다른 기기, 진행 중인 작업이 있으면 아무것도 바꾸지 않고 false.
+    /// 주문 발급·진행 표시는 건드리지 않는다.
+    @discardableResult
+    public mutating func startKitchenProcessing(
+        _ outputID: String, at positions: [BoardPosition], on machine: ProcessingMachine = .mixer, now: Date
+    ) -> Bool {
+        guard machine == .mixer, isKitchenProcessingUnlocked(outputID) else { return false }
+        var slot = self[processing: machine]
+        guard slot.startKitchen(outputID, at: positions, board: &board, at: now) else { return false }
+        self[processing: machine] = slot
+        return true
+    }
+
     @discardableResult
     public mutating func cancelProcessing(now: Date) -> Bool {
         cancelProcessing(for: .mixer, now: now)
