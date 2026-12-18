@@ -4,6 +4,7 @@ import MergeOrbitCore
 
 struct StationHUD: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var scenePhase
     let store: GameStore
     let width: CGFloat
     var spacing: CGFloat = 4
@@ -17,6 +18,13 @@ struct StationHUD: View {
     var onCreditsCenterChange: ((CGPoint) -> Void)? = nil
 
     private var hasMultiplier: Bool { showsMultiplier && store.game.availableMultipliers.count > 1 }
+
+    private var acceptsEnergyInput: Bool {
+        scenePhase == .active && UIApplication.shared.applicationState == .active
+            && !store.isEnergyPanelOpen && !store.isStorageOpen
+            && store.starlightLensPosition == nil && store.cutscene == nil
+            && store.levelUp == nil && store.affinityNotice == nil
+    }
 
     var body: some View {
         let reservedControls = (hasMultiplier ? 1 : 0) + (onClose == nil ? 0 : 1)
@@ -35,42 +43,12 @@ struct StationHUD: View {
             .accessibilityLabel("레벨 \(store.game.station.level)")
             .accessibilityValue("\(store.game.station.profilePortrait.name), 경험치 \(store.game.station.experience) / \(store.game.station.experiencePerLevel)")
 
-            // M2 에너지 칸 + M2a 배수 토글
-            HStack(spacing: 0) {
-                control(onEnergy) {
-                    Chip(
-                        icon: .energy,
-                        value: store.game.energy.current,
-                        width: layout.counterWidth,
-                        iconSlot: layout.iconSlot,
-                        dimmed: store.game.energy.current == 0,
-                        next: store.game.energy.timeUntilNext(now: store.now),
-                        showsFace: false
-                    )
-                    .pulse(reduced ? 0 : store.energyBumpToken)
+            energyControls(layout)
+                .background {
+                    Capsule()
+                        .fill(HUDIcon.energy.face)
+                        .frame(height: Chip.faceHeight)
                 }
-                .accessibilityLabel("에너지 \(store.game.energy.current), 최대 \(Energy.capacity)")
-                .accessibilityHint(onEnergy == nil ? "" : "에너지 충전 열기")
-                if hasMultiplier {
-                    Button { store.cycleMultiplier() } label: {
-                        Text("×\(store.game.multiplier.rawValue)")
-                            .font(Font(Chip.numberFont))
-                            .foregroundStyle(ToyPlanetSurface.ink)
-                            .frame(width: 34, height: 28)
-                            .background { ClaySurface(radius: 12, tone: .selected, elevation: .low) }
-                            .offset(y: -0.5)
-                            .frame(width: Chip.touchSide, height: Chip.touchSide)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("생산 배수")
-                    .accessibilityValue("\(store.game.multiplier.rawValue)배")
-                }
-            }
-            .background {
-                Capsule()
-                    .fill(HUDIcon.energy.face)
-                    .frame(height: Chip.faceHeight)
-            }
 
             Chip(icon: .credits, value: credits, width: layout.balanceWidth, iconSlot: layout.iconSlot)
                 .background {
@@ -96,6 +74,71 @@ struct StationHUD: View {
             }
         }
         .buttonStyle(ClayPressStyle(depth: 0))
+    }
+
+    private enum EnergyAction: Hashable {
+        case panel(width: CGFloat, hasMultiplier: Bool)
+        case multiplier(width: CGFloat, options: [EnergyMultiplier], value: EnergyMultiplier)
+    }
+
+    private func energyControls(_ layout: HUDChipLayout) -> some View {
+        let options = store.game.availableMultipliers
+        let value = store.game.multiplier
+        let showsToggle = hasMultiplier
+        // Use only width left over after reserving the existing artwork slot and three digits.
+        let minimumEnergyWidth = max(Chip.touchSide, layout.iconSlot + Chip.horizontalChrome + HUDChipLayout.counterDigits)
+        let gap = showsToggle ? min(8, max(0, layout.counterWidth - minimumEnergyWidth)) : 0
+        let energyWidth = layout.counterWidth - gap
+
+        return HStack(spacing: gap) {
+            let chip = Chip(
+                icon: .energy,
+                value: store.game.energy.current,
+                width: energyWidth,
+                iconSlot: layout.iconSlot,
+                dimmed: store.game.energy.current == 0,
+                next: store.game.energy.timeUntilNext(now: store.now),
+                showsFace: false
+            )
+            .pulse(reduced ? 0 : store.energyBumpToken)
+            Group {
+                if let onEnergy {
+                    BoundedButton(actionID: EnergyAction.panel(width: energyWidth, hasMultiplier: showsToggle),
+                                  style: ClayPressStyle(depth: 0),
+                                  isCurrent: { acceptsEnergyInput && hasMultiplier == showsToggle },
+                                  action: onEnergy) {
+                        chip
+                    }
+                } else {
+                    chip.accessibilityElement(children: .ignore)
+                }
+            }
+            .accessibilityLabel("에너지 \(store.game.energy.current), 최대 \(Energy.capacity)")
+            .accessibilityHint(onEnergy == nil ? "" : "에너지 충전 열기")
+
+            if showsToggle {
+                BoundedButton(actionID: EnergyAction.multiplier(width: energyWidth, options: options, value: value),
+                              style: ClayPressStyle(depth: 0),
+                              isCurrent: {
+                                  acceptsEnergyInput && hasMultiplier
+                                      && store.game.availableMultipliers == options && store.game.multiplier == value
+                              },
+                              action: { store.cycleMultiplier() }) {
+                    Text("×\(value.rawValue)")
+                        .font(Font(Chip.numberFont))
+                        .foregroundStyle(ToyPlanetSurface.ink)
+                        .frame(width: 34, height: 28)
+                        .background {
+                            ClaySurface(radius: 12, tone: value == .x1 ? .gray : .selected, elevation: .low)
+                        }
+                        .offset(y: -0.5)
+                        .frame(width: Chip.touchSide, height: Chip.touchSide)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("생산 배수")
+                .accessibilityValue("\(value.rawValue)배")
+            }
+        }
     }
 
     @ViewBuilder
