@@ -80,16 +80,16 @@ struct HydroFarmStagesTests {
         #expect(HydroFarmStages.entries(line: .drink, availableArtKeys: Self.all).isEmpty)
     }
 
-    @Test func legacyUnmappedAndNonHydroDelegate() {
+    @Test func legacySixToEightAreFruitStagesAndNonHydroDelegates() {
         let keys = Self.all
-        let legacy = Cell.item(Item(chain: .hydrofarm, level: 6))
-        #expect(HydroFarmStages.classify(legacy) == .legacyUnmapped(Item(chain: .hydrofarm, level: 6)))
-        #expect(HydroFarmStages.classify(legacy).delegatesToLegacy)
-        #expect(HydroFarmStages.mergeOutcome(legacy, legacy, availableArtKeys: keys) == .notApplicable)
         for level in 6...8 {
             let cell = Cell.item(Item(chain: .hydrofarm, level: level))
-            #expect(HydroFarmStages.mergedCell(of: cell, availableArtKeys: keys) == nil)
-            #expect(HydroFarmStages.classify(cell).delegatesToLegacy)
+            #expect(HydroFarmStages.entry(of: cell)?.id == "fruit-\(level)")
+            #expect(!HydroFarmStages.classify(cell).delegatesToLegacy)
+            // 합치기 결과는 7·8이면 기존 `.item`, 9부터는 `.kitchen`이다(이중 표현 없음).
+            let expected = Cell(ingredientID: "fruit-\(level + 1)")
+            #expect(HydroFarmStages.mergedCell(of: cell, availableArtKeys: keys) == expected)
+            #expect(HydroFarmStages.mergeOutcome(cell, cell, availableArtKeys: keys) == .merged(expected!))
         }
         let mushroom = Cell.item(Item(chain: .sporeFarm, level: 2))
         #expect(HydroFarmStages.classify(mushroom) == .notTarget)
@@ -109,5 +109,6 @@ struct HydroFarmStagesTests {
         #expect(HydroFarmStages.entry(of: .item(Item(chain: .hydrofarm, level: 5)))?.id == "fruit-5")
         #expect(HydroFarmStages.entry(of: .item(Item(chain: .hydrofarm, level: 4)))?.id == "vegetable-4")
         #expect(HydroFarmStages.entry(of: Self.cell("fruit-12"))?.id == "fruit-12")
+        #expect(HydroFarmStages.entry(of: .item(Item(chain: .hydrofarm, level: 8)))?.id == "fruit-8")
     }
 }

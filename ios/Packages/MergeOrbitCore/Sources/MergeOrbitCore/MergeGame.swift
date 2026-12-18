@@ -159,10 +159,6 @@ public struct MergeGame: Codable, Sendable {
         case .merged(let cell):
             return cell
         case .blocked:
-            // 구 최종장·도감·주문 유지: 달빛 베리(수경 5)는 새 과일 다음 단계가 없을 때만 기존 6단계로 합친다.
-            if case .item(let x) = a, x == Item(chain: .hydrofarm, level: 5), a == b {
-                return x.merged.map(Cell.item)
-            }
             return nil
         case .notApplicable:
             break

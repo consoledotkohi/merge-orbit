@@ -7,7 +7,7 @@ import Foundation
  - 한 계열은 1단계부터 연속으로 원화가 있는 단계까지만 열린다. 중간이 비면 그 앞에서 멈추고, 그 뒤 원화는 무시한다.
  - 상한은 하드코딩하지 않는다. 열린 단계 수는 키 집합이 정하며 최대는 `ProductionLine.maximumLevel`이다.
  - 칸 판정은 `Cell.item`(기존 수경 1~5)과 `Cell.kitchen`(신규 채소·과일)만 대상이다.
-   기존 수경 6~8(대응표에 없음)과 수경 외 칸은 새 판정 비대상이라 `.notTarget`으로 돌려 기존 합치기에 위임한다.
+   기존 수경 6~8은 과일 6~8로 대응돼 새 판정 대상이다. 수경 외 칸은 새 판정 비대상이라 `.notTarget`으로 돌려 기존 합치기에 위임한다.
  - 앱 제작법과 실제 합치기가 같은 규칙을 쓰도록 `entries`·`mergeOutcome`을 공유한다.
  출처: 옵시디언 「생산기 12단계와 가공 조합 제안」, 「생산기 원화 대조표 12단계」.
  */
@@ -16,10 +16,11 @@ public enum HydroFarmStages {
     public static let lines: [ProductionLine] = HydroFarmProduction.lines
 
     /// 앱에 실제 원화가 들어 있는 키. 제작법 화면과 후속 실제 합치기가 같은 집합을 쓰도록 여기에만 선언한다.
-    /// 채소 1~4단계는 기존 `hydrofarm-1~4`, 과일 5단계는 `hydrofarm-5`(`ProductionEntry.artKey`).
+    /// 채소 1~4단계는 기존 `hydrofarm-1~4`, 과일 5단계는 `hydrofarm-5`, 과일 6~8은 기존 `Item` 수경 6~8에 대응해 `fruit-6~8`(`ProductionEntry.artKey`).
     public static let bundledArtKeys: Set<String> = [
         "hydrofarm-1", "hydrofarm-2", "hydrofarm-3", "hydrofarm-4", "hydrofarm-5",
         "fruit-1", "fruit-2", "fruit-3", "fruit-4",
+        "fruit-6", "fruit-7", "fruit-8", "fruit-9", "fruit-10", "fruit-11", "fruit-12",
         "vegetable-5", "vegetable-6", "vegetable-7", "vegetable-8", "vegetable-9",
         "vegetable-10", "vegetable-11", "vegetable-12",
     ]
@@ -28,7 +29,7 @@ public enum HydroFarmStages {
     public enum Classification: Hashable, Sendable {
         /// 수경 채소·과일 품목. 새 판정 대상.
         case stage(ProductionEntry)
-        /// 대응표에 없는 기존 수경 아이템(6~8단계). 기존 합치기에 위임.
+        /// 대응표에 없는 기존 수경 아이템. 현재 6~8단계가 모두 과일 6~8에 대응돼 실제로는 나오지 않는다. 기존 합치기에 위임.
         case legacyUnmapped(Item)
         /// 수경 외 칸. 기존 합치기에 위임.
         case notTarget
@@ -49,7 +50,7 @@ public enum HydroFarmStages {
     public enum MergeOutcome: Hashable, Sendable {
         /// 합쳐져 이 칸이 된다.
         case merged(Cell)
-        /// 같은 수경 품목이지만 다음 단계가 열려 있지 않아(또는 12단계라) 합칠 수 없다.
+        /// 같은 수경 품목이지만 다음 단계가 열려 있지 않아(또는 12단계라) 합칠 수 없다. 기존 합치기로 우회하지 않는다.
         case blocked
         /// 새 판정 대상이 아니거나 서로 다른 품목. 기존 합치기에 위임.
         case notApplicable

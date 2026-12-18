@@ -484,11 +484,10 @@ struct KitchenMixerRecipeView: View {
     }
 }
 
-/// 수경 농장 채소·과일 재료 제작법. 선택한 계열의 열린 단계만 보여 주고 현재 단계를 표시한다.
+/// 수경 농장 채소·과일 재료 제작법. 기존 수경 아이템(1~8)과 신규 채소·과일 모두 `HydroFarmStages.entry`로 같은 화면을 쓴다.
+/// 선택한 계열의 열린 단계만 보여 주고 현재 단계를 표시한다.
 struct HydroFarmIngredientRecipeView: View {
     let entry: ProductionEntry
-    /// 기존 수경 6~8처럼 이 계열 안에 없는 칸을 볼 때는 현재 표시를 끈다.
-    var marksCurrent = true
 
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -501,14 +500,16 @@ struct HydroFarmIngredientRecipeView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text("\(entry.line.generatorName) · 첫 묶음 이후 채소·과일 무작위")
+            // 현재 단계 숫자는 눈에 보이는 문구에만 붙인다. VoiceOver의 현재 단계는 아래 칸 하나만 읽는다.
+            Text("\(entry.line.generatorName) · 첫 묶음 이후 채소·과일 무작위 · 현재 \(entry.level)단계")
+                .accessibilityLabel("\(entry.line.generatorName) · 첫 묶음 이후 채소·과일 무작위")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: columnCount)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(stages, id: \.id) { stage in
-                    let current = marksCurrent && stage == entry
+                    let current = stage == entry
                     Color.clear.aspectRatio(1, contentMode: .fit)
                         .overlay { ItemArt(name: stage.artKey).frame(width: 44, height: 44) }
                         .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
@@ -520,68 +521,6 @@ struct HydroFarmIngredientRecipeView: View {
                 }
             }
             .frame(maxWidth: CGFloat(columnCount) * tile + CGFloat(columnCount - 1) * 8)
-        }
-    }
-}
-
-/// 기존 수경 농장 아이템(1~8) 제작법: 1~4는 채소 단계, 5~8은 과일 경로 뒤에 기존 6~8이 이어진다.
-/// 합치기 안내는 `MergeGame.merge`를 기준으로 하므로 단계 목록은 `HydroFarmStages`와 기존 6~8 카탈로그만 쓴다.
-struct HydroFarmLegacyRecipeView: View {
-    private let entry: ProductionEntry?
-    private let legacy: Item?
-
-    /// 기존 수경 아이템 1~8.
-    init(item: Item) {
-        legacy = item
-        entry = ProductionCatalog.id(forLegacy: item).flatMap(ProductionCatalog.entry(id:))
-    }
-
-    /// 신규 수경 채소·과일 칸. 과일은 기존 수경과 같은 단계 목록(과일 1~5 + 기존 6~8)을 본다.
-    init(entry: ProductionEntry) {
-        legacy = nil
-        self.entry = entry
-    }
-
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    /// 기존 6~8단계(수경 대응표에 없는 이어지는 단계). 5단계(달빛 베리)까지는 과일 경로가 맡는다.
-    private var tail: [Item] {
-        let isFruitPath = entry?.line == .fruit || (legacy?.level ?? 0) >= 6
-        guard isFruitPath else { return [] }
-        return (6...ItemChain.hydrofarm.maximumLevel).map { Item(chain: .hydrofarm, level: $0) }
-    }
-
-    private var columnCount: Int { textSize.isAccessibilitySize ? 2 : 4 }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            if let entry {
-                HydroFarmIngredientRecipeView(entry: entry)
-            } else if let fruit = HydroFarmStages.entries(line: .fruit, availableArtKeys: HydroFarmStages.bundledArtKeys).last {
-                // 기존 6~8단계: 과일 경로는 현재 표시 없이 보여 주고 아래 이어지는 단계에서 표시한다.
-                HydroFarmIngredientRecipeView(entry: fruit, marksCurrent: false)
-            }
-            if !tail.isEmpty {
-                Text("달빛 베리 다음 단계")
-                    .font(.subheadline)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: columnCount)
-                LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(tail, id: \.level) { stage in
-                        let current = stage == legacy
-                        Color.clear.aspectRatio(1, contentMode: .fit)
-                            .overlay { ItemArt(name: stage.assetName).frame(width: 44, height: 44) }
-                            .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
-                                      borderWidth: current ? 3 : 0)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("과일 \(stage.level)단계 \(stage.name)")
-                            .accessibilityValue(current ? "현재 단계" : "")
-                            .accessibilityAddTraits(current ? .isSelected : [])
-                    }
-                }
-                .frame(maxWidth: CGFloat(columnCount) * 64 + CGFloat(columnCount - 1) * 8)
-            }
         }
     }
 }

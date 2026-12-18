@@ -52,6 +52,10 @@ struct ProductionCatalogTests {
         #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 5)) == "fruit-5")
         #expect(ProductionCatalog.id(forLegacy: Item(chain: .cometTank, level: 1)) == "drink-1")
         #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 4)) == "vegetable-4")
+        #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 6)) == "fruit-6")
+        #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 7)) == "fruit-7")
+        #expect(ProductionCatalog.id(forLegacy: Item(chain: .hydrofarm, level: 8)) == "fruit-8")
+        #expect(ProductionCatalog.legacyItem(forID: "fruit-9") == nil)
         #expect(ProductionCatalog.legacyItem(forID: "drink-3") == nil)
         #expect(ProductionCatalog.legacyItem(forID: "vegetable-5") == nil)
     }
@@ -60,8 +64,6 @@ struct ProductionCatalogTests {
         let unmatched: [Item] = [
             Item(chain: .cometTank, level: 2), Item(chain: .cometTank, level: 6),
             Item(chain: .cometTank, level: 7), Item(chain: .cometTank, level: 8),
-            Item(chain: .hydrofarm, level: 6), Item(chain: .hydrofarm, level: 7),
-            Item(chain: .hydrofarm, level: 8),
         ] + (1...8).map { Item(chain: .miner, level: $0) }
           + (1...5).map { Item(chain: .starlight, level: $0) }
         for item in unmatched {
@@ -75,7 +77,7 @@ struct ProductionCatalogTests {
             #expect(ProductionCatalog.namesByID[id] == item.name, "\(item.assetName) -> \(id)")
             #expect(ProductionCatalog.legacyItem(forID: id) == item)
         }
-        #expect(ProductionCatalog.legacyItems.count == 41)
+        #expect(ProductionCatalog.legacyItems.count == 44)
     }
 
     @Test func artKeyReusesExistingAssetsOnlyForMappedItems() {
@@ -90,6 +92,12 @@ struct ProductionCatalogTests {
         #expect(ProductionCatalog.entry(id: "drink-2")?.artKey == "comet-tank-3")
         #expect(ProductionCatalog.entry(id: "fruit-5")?.artKey == "hydrofarm-5")
         #expect(ProductionCatalog.entry(id: "poultry-1")?.artKey == "poultry-1")
+        // 수경 6~8은 과일 6~8 원화를 쓰고, 이름도 카탈로그와 같다.
+        #expect((6...8).map { Item(chain: .hydrofarm, level: $0).assetName } == ["fruit-6", "fruit-7", "fruit-8"])
+        #expect((6...8).map { Item(chain: .hydrofarm, level: $0).name } == ["망고", "고리별 멜론", "별빛 파인애플"])
+        #expect((1...5).map { Item(chain: .hydrofarm, level: $0).assetName }
+                == ["hydrofarm-1", "hydrofarm-2", "hydrofarm-3", "hydrofarm-4", "hydrofarm-5"])
+        #expect((6...8).allSatisfy { ProductionCatalog.entry(id: "fruit-\($0)")?.artKey == "fruit-\($0)" })
     }
 
     @Test func existingChainsAreUntouched() {

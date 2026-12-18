@@ -45,7 +45,7 @@ struct HydroFarmMergeTests {
         #expect((10...12).allSatisfy { keys.contains("vegetable-\($0)") })
         #expect(HydroFarmStages.openCount(line: .vegetable, availableArtKeys: keys) == ProductionLine.maximumLevel)
         #expect(last == Self.cell("vegetable-12"))
-        #expect(HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) == 5)
+        #expect(HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) == ProductionLine.maximumLevel)
     }
 
     /// 채소 1~12단계를 실제 합치기로 전수 확인한다(고정 7단계 표본과 별개).
@@ -65,22 +65,77 @@ struct HydroFarmMergeTests {
 
     @Test func fruitPathUnchangedByVegetableTwelve() {
         let keys = HydroFarmStages.bundledArtKeys
-        #expect(HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) == 5)
+        #expect(HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) == 12)
         #expect(MergeGame.merge(Self.cell("fruit-3"), Self.cell("fruit-3")) == Self.cell("fruit-4"))
         #expect(MergeGame.merge(Self.cell("fruit-4"), Self.cell("fruit-4")) == Self.legacy(5))
-        #expect(!keys.contains("fruit-6"))
+        #expect((6...12).allSatisfy { keys.contains(Self.artKey(of: "fruit-\($0)")) })
     }
 
-    @Test func moonberryFallsBackToLegacySixOnlyWhileFruitSixClosed() {
-        #expect(!HydroFarmStages.bundledArtKeys.contains("fruit-6"))
+    private static func artKey(of id: String) -> String { ProductionCatalog.entry(id: id)!.artKey }
+
+    @Test func moonberryMergesToFruitSixAsLegacyItem() {
         let berry = Self.legacy(5)
         #expect(MergeGame.merge(berry, berry) == Self.legacy(6))
+        #expect(MergeGame.merge(berry, berry) == Self.cell("fruit-6"))
     }
 
-    @Test func legacySixSevenEightKeepOldChain() {
+    @Test func legacySixSevenEightFollowFruitChainAndEightLeavesLegacyCell() {
         #expect(MergeGame.merge(Self.legacy(6), Self.legacy(6)) == Self.legacy(7))
         #expect(MergeGame.merge(Self.legacy(7), Self.legacy(7)) == Self.legacy(8))
-        #expect(MergeGame.merge(Self.legacy(8), Self.legacy(8)) == nil)
+        #expect(MergeGame.merge(Self.legacy(8), Self.legacy(8)) == Self.cell("fruit-9"))
+        guard case .kitchen = Self.cell("fruit-9") else { Issue.record("과일 9는 .kitchen"); return }
+    }
+
+    /// 과일 1~12를 실제 합치기로 전수 확인한다. 5~8은 기존 `.item`, 나머지는 `.kitchen`이며 12는 막힌다.
+    @Test func fruitOneThroughElevenMergeToNextAndTwelveBlocked() {
+        for level in 1...11 {
+            let current = Self.cell("fruit-\(level)")
+            #expect(MergeGame.merge(current, current) == Self.cell("fruit-\(level + 1)"), "과일 \(level)단계")
+            if (5...8).contains(level + 1) {
+                #expect(Self.cell("fruit-\(level + 1)") == Self.legacy(level + 1), "과일 \(level + 1) 기존 표현")
+            }
+        }
+        let top = Self.cell("fruit-12")
+        #expect(MergeGame.merge(top, top) == nil)
+        #expect(MergeGame.merge(Self.cell("fruit-11"), top) == nil)
+        #expect(MergeGame.merge(Self.cell("fruit-9"), Self.cell("fruit-10")) == nil)
+    }
+
+    /// 과일 1→9를 실제 드래그로 올리며 단계마다 저장 왕복해도 같은 보드·도감이 남고 합치기가 이어진다.
+    @Test func fruitDragRoundTripThroughNineStages() throws {
+        func reload(_ game: MergeGame) throws -> MergeGame {
+            try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+        }
+        for level in 1...8 {
+            var board = Board()
+            board[Self.pos(3, 3)] = Self.cell("fruit-\(level)")
+            board[Self.pos(4, 3)] = Self.cell("fruit-\(level)")
+            var game = MergeGame(board: board, energy: Energy(now: Date(timeIntervalSince1970: 0)))
+            game = try reload(game)
+            let result = game.drag(from: Self.pos(3, 3), to: Self.pos(4, 3))
+            #expect(result == .merged(into: Self.cell("fruit-\(level + 1)"), at: Self.pos(4, 3), clearedScrap: []),
+                    "과일 \(level)")
+            let restored = try reload(game)
+            #expect(restored.board == game.board && restored.discovered == game.discovered)
+            #expect(restored.board[Self.pos(4, 3)] == Self.cell("fruit-\(level + 1)"))
+            if (5...8).contains(level + 1) {
+                #expect(restored.discovered.contains(Item(chain: .hydrofarm, level: level + 1)))
+            }
+        }
+    }
+
+    /// 기존 저장 JSON(키 형식 고정)을 읽어 합치기를 이어 가고, 다시 저장해도 같은 키 형식이다.
+    @Test func existingSaveJSONKeysAreFixed() throws {
+        let item = Item(chain: .hydrofarm, level: 6)
+        let encoded = try #require(String(data: JSONEncoder().encode(item), encoding: .utf8))
+        #expect(encoded == #"{"chain":"hydrofarm","level":6}"# || encoded == #"{"level":6,"chain":"hydrofarm"}"#)
+        let decoded = try JSONDecoder().decode(Item.self, from: Data(#"{"chain":"hydrofarm","level":7}"#.utf8))
+        #expect(decoded == Item(chain: .hydrofarm, level: 7))
+        let cell = try JSONDecoder().decode(Cell.self, from: JSONEncoder().encode(Cell.item(decoded)))
+        #expect(MergeGame.merge(cell, cell) == Self.legacy(8))
+        // 현행 게임은 과일 6~8을 `.kitchen`으로 만들지 않고 저장도 거부한다(이중 표현 금지).
+        #expect(KitchenBoardItem(id: "fruit-6") == nil && KitchenBoardItem(id: "fruit-8") == nil)
+        #expect(KitchenBoardItem(id: "fruit-9") != nil)
     }
 
     @Test func earlyStagesAndOtherCellsUnchanged() {
@@ -98,6 +153,7 @@ struct HydroFarmMergeTests {
         #expect(MergeGame.merge(Self.legacy(4), Self.cell("vegetable-5")) == nil)
         #expect(MergeGame.merge(Self.cell("vegetable-5"), Self.cell("fruit-5")) == nil)
         #expect(MergeGame.merge(Self.legacy(5), Self.cell("vegetable-7")) == nil)
+        #expect(MergeGame.merge(Self.legacy(6), Self.legacy(7)) == nil)
     }
 
     @Test func dragMergesAndClearsAdjacentScrap() {

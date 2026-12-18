@@ -1181,8 +1181,8 @@ struct OrderRecipePopup: View {
             switch recipe(item) {
             case .catalog:
                 source(for: item.chain)
-                if item.chain == .hydrofarm {
-                    HydroFarmLegacyRecipeView(item: item)
+                if item.chain == .hydrofarm, let entry = HydroFarmStages.entry(of: product) {
+                    HydroFarmIngredientRecipeView(entry: entry)
                 } else {
                     stages(for: item)
                 }
@@ -1207,7 +1207,7 @@ struct OrderRecipePopup: View {
             }
         case .kitchen(let item):
             if let entry = HydroFarmStages.entry(of: product) {
-                HydroFarmLegacyRecipeView(entry: entry)
+                HydroFarmIngredientRecipeView(entry: entry)
             } else if let store {
                 KitchenMixerRecipeView(
                     store: store, item: item,

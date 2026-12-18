@@ -36,7 +36,14 @@ struct BoardIngredientTests {
             #expect(BoardIngredient(key: legacy.assetName)?.id == mappedID, "\(mappedID)")
             count += 1
         }
-        #expect(count == 24)
+        // 기존 24키 + 수경 6~8이 fruit-6~8로 같아진 3키.
+        #expect(count == 27)
+        for level in 6...8 {
+            let item = Item(chain: .hydrofarm, level: level)
+            #expect(item.assetName == "fruit-\(level)", "\(level)")
+            #expect(ProductionCatalog.id(forLegacy: item) == "fruit-\(level)", "\(level)")
+            #expect(BoardIngredient(key: "fruit-\(level)")?.id == "fruit-\(level)", "\(level)")
+        }
         for chain in ["cargo-dock", "plasma", "relic"] {
             for level in 1...8 { #expect(BoardIngredient(key: "\(chain)-\(level)") != nil) }
             // 9~12단계는 기존 키가 없는 신규 정식 ID다.

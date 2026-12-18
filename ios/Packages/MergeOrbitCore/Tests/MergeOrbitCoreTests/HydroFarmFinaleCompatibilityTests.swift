@@ -2,11 +2,11 @@ import Foundation
 import Testing
 @testable import MergeOrbitCore
 
-/// 과일 6단계 개방 전, 구 저장 진행이 달빛 베리 합치기로 그대로 이어지는지 보는 연결 회귀.
+/// 구 저장 진행이 달빛 베리 합치기(과일 6~8로 대응된 기존 수경 6~8)로 그대로 이어지는지 보는 연결 회귀.
 /// 달빛 베리 8개를 실제 드래그로 구 수경 6→7→8까지 합치고(단계마다 저장 왕복),
 /// 구 최종장 주문(수경 8단계 + 등대의 불씨) 납품과 도감 발견, 미수령 구역 보상 보존을 한 흐름으로 확인한다.
 /// 합치기 규칙, 도감 보상 계산, 최종장 발급은 각 단위 테스트가 맡고 여기서는 이음새만 본다.
-/// 과일 6단계가 열리면 베리 합치기가 구 6단계를 만들지 않으므로 이 테스트는 의도적으로 실패해 보존 방식을 다시 정하게 한다.
+/// 수경 6~8은 `ProductionCatalog.legacyItems`로 과일 6~8에 대응하므로 합치기 결과 칸은 그대로 기존 `.item`이다.
 struct HydroFarmFinaleCompatibilityTests {
     private let now = Date(timeIntervalSince1970: 1_780_000_000)
     private let initialEnergy = 100
@@ -64,7 +64,8 @@ struct HydroFarmFinaleCompatibilityTests {
     }
 
     @Test func moonberryDragsReachLegacyEightAndKeepFinaleDeliveryAndPendingRewards() throws {
-        #expect(!HydroFarmStages.bundledArtKeys.contains("fruit-6"), "과일 6단계 개방 전 보호 회귀")
+        #expect(HydroFarmStages.bundledArtKeys.contains("fruit-6"))
+        #expect((6...8).allSatisfy { Cell(ingredientID: "fruit-\($0)") == .item(legacy($0)) }, "기존 표현만 사용")
         let saved = try oldSave()
         var game = saved.game
         let b = saved.berries, ember = saved.ember
