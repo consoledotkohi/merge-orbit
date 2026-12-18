@@ -101,6 +101,8 @@ struct BoardView: View {
     }
 
     @State private var dragState: DragState?
+    /** 이번 터치가 탭 허용 거리(5pt)를 한 번이라도 넘었는지. 원위치로 돌아와 놓아도 탭이 아니다 */
+    @State private var exceededTapDistance = false
     @GestureState private var isTouchActive = false
     @State private var boardOrigin: CGPoint = .zero
 
@@ -128,9 +130,14 @@ struct BoardView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("\(position.row + 1)행 \(position.column + 1)열, \(cellDescription(cell))"))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-                .accessibilityHint(energyHint(for: cell, isSelected: isSelected))
-                .accessibilityAction { store.tap(position) }
+                .accessibilityHint(energyHint(for: cell, isSelected: isSelected, position: position))
+                .accessibilityAction { store.tap(position, doubleTouch: false) }
                 .accessibilityActions {
+                    if isSelected, let result = store.accessibilityDoubleTouchResult(at: position) {
+                        Button("변환 결과 \(result.displayName), 에너지 \(DoubleTouchConversion.energyCost)개 사용") {
+                            store.convertWithAccessibility(at: position, expected: cell)
+                        }
+                    }
                     if let source = store.selected, source != position,
                        case .processed = store.game.board[source],
                        cell == .empty || cell.isMovable {
@@ -168,12 +175,19 @@ struct BoardView: View {
         .coordinateSpace(name: "board")
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { boardOrigin = $0 }
         .onChange(of: isTouchActive) { _, active in
-            if !active { clearDrag() }
+            if !active {
+                exceededTapDistance = false
+                clearDrag()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             clearDrag()
         }
-        .onDisappear { clearDrag() }
+        .onDisappear {
+            exceededTapDistance = false
+            store.resetDoubleTouch()
+            clearDrag()
+        }
         .padding(BoardGrid.rim)
         .background { ClayBoardTray() }
     }
@@ -227,12 +241,14 @@ struct BoardView: View {
         }
     }
 
-    private func energyHint(for cell: Cell, isSelected: Bool) -> String {
+    private func energyHint(for cell: Cell, isSelected: Bool, position: BoardPosition) -> String {
         switch cell {
         case .processed where !isSelected: "활성화해서 가공품을 선택해요"
         case .converted where !isSelected: "활성화해서 가공 재료를 선택해요"
         case .converted(let item):
             BoardIngredient.converted(item).mergedResult.map { "합치면 \($0.displayName)" } ?? ""
+        case .item where isSelected && store.accessibilityDoubleTouchResult(at: position) != nil:
+            "동작 목록에서 가공 재료로 변환할 수 있어요"
         case .energyBox: "활성화하면 에너지 조각을 꺼내요"
         case .energyPiece:
             isSelected && store.isEnergyPieceArmed ? "활성화하면 에너지를 받아요" : "활성화해서 조각을 선택해요"
@@ -244,6 +260,7 @@ struct BoardView: View {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("board"))
             .updating($isTouchActive) { _, active, _ in active = true }
             .onChanged { value in
+                if hypot(value.translation.width, value.translation.height) >= 5 { exceededTapDistance = true }
                 guard UIApplication.shared.applicationState == .active,
                       store.game.board[position].isMovable else { return }
                 guard dragState?.from == position ||
@@ -265,9 +282,11 @@ struct BoardView: View {
             }
             .onEnded { value in
                 guard dragState == nil || dragState?.from == position else { return }
+                let travelled = exceededTapDistance
+                exceededTapDistance = false
                 defer { clearDrag() }
                 guard UIApplication.shared.applicationState == .active else { return }
-                if dragState == nil && hypot(value.translation.width, value.translation.height) < 5 {
+                if dragState == nil && !travelled && hypot(value.translation.width, value.translation.height) < 5 {
                     store.tap(position)
                     return
                 }

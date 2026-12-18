@@ -71,6 +71,11 @@ struct MergeScreen: View {
         .onChange(of: canInspectCredits) { _, available in
             if !available { showsCredits = false }
         }
+        // 모달·비활성·이탈 중에는 더블 터치 첫 탭 기록을 이어 가지 않는다.
+        .onChange(of: boardInputPaused) { _, paused in
+            if paused { store.resetDoubleTouch() }
+        }
+        .onDisappear { store.resetDoubleTouch() }
         .onChange(of: showsCredits) { _, visible in
             if !visible { creditsFocus = canInspectCredits ? .chip : nil }
         }
@@ -339,6 +344,13 @@ struct MergeScreen: View {
             && store.levelUp == nil && store.affinityNotice == nil
     }
 
+    private var boardInputPaused: Bool {
+        scenePhase != .active || page != nil || store.isEnergyPanelOpen || store.isStorageOpen
+            || store.starlightLensPosition != nil || store.cooldownPosition != nil || store.cutscene != nil
+            || store.levelUp != nil || store.affinityNotice != nil
+            || receipt != nil || batchBonus != nil || cooldownConfirmation != nil
+    }
+
     private var currentCooldownQuote: CooldownSkipQuote? {
         guard let confirmation = cooldownConfirmation, acceptsCooldownInput else { return nil }
         return store.cooldownSkipQuote(for: confirmation.value.route, at: store.now)
@@ -604,6 +616,9 @@ private struct BottomBar: View {
             }
         }
         .buttonStyle(ClayPressStyle(depth: 0))
+        .onChange(of: recipeItem != nil) { _, open in
+            if open { store.resetDoubleTouch() }
+        }
         .fullScreenCover(item: $recipeItem) { request in
             OrderRecipePopup(root: request.cell, store: store, close: { recipeItem = nil })
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)

@@ -72,9 +72,13 @@ final class GameStore {
     private(set) var now: Date
     private var armedEnergyPieceID: Int?
     private(set) var selectionRevision = 0
+    /** 더블 터치 첫 탭 기록. 선택 변경, 드래그 시작, 보드 저장, 모달·비활성·이탈 때 비운다 */
+    private var doubleTouchInput = DoubleTouchInput()
+    private var keepsDoubleTouchInput = false
     var selected: BoardPosition? {
         didSet {
             if selected != oldValue {
+                if !keepsDoubleTouchInput { doubleTouchInput.reset() }
                 selectionRevision += 1
                 selectedMergePieceID = nil
                 armedEnergyPieceID = nil
@@ -207,8 +211,29 @@ final class GameStore {
         }
     }
 
-    func tap(_ position: BoardPosition) {
-        switch game.board[position] {
+    /** `doubleTouch`가 false면(VoiceOver 기본 활성화 등) 선택만 하고 변환은 하지 않는다 */
+    func tap(_ position: BoardPosition, doubleTouch: Bool = true,
+             time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        let cell = game.board[position]
+        let isIngredient: Bool
+        switch cell {
+        case .item, .processed, .converted: isIngredient = true
+        default: isIngredient = false
+        }
+        if doubleTouch && isIngredient {
+            // 선택 상태는 이 탭을 처리하기 전 값이다. 두 번째 탭이 요청이 되면 선택은 그대로 둔다.
+            if let request = doubleTouchInput.tap(at: position, cell: cell, wasSelected: selected == position,
+                                                  time: time) {
+                performDoubleTouch(at: request.position, expected: request.expected)
+                return
+            }
+        } else {
+            doubleTouchInput.reset()
+        }
+        // 이 탭이 만든 첫 탭 기록은 선택 변경으로 지우지 않는다.
+        keepsDoubleTouchInput = doubleTouch && isIngredient
+        defer { keepsDoubleTouchInput = false }
+        switch cell {
         case .energyBox:
             selected = position
             openEnergyBox(at: position)
@@ -232,6 +257,7 @@ final class GameStore {
     }
 
     func beginBoardPickup(at position: BoardPosition) {
+        doubleTouchInput.reset()
         guard let id = pieceID(at: position) else { return }
         finishEntrance(for: id)
         effects.removeAll()
@@ -925,6 +951,65 @@ final class GameStore {
         }
     }
 
+    // MARK: 더블 터치 변환
+
+    /** 사용 중인 더블 터치 첫 탭 기록을 비운다. 모달, 비활성, 화면 이탈 때 화면이 부른다 */
+    func resetDoubleTouch() { doubleTouchInput.reset() }
+
+    /**
+     변환 결과가 지금 플레이 가능한 소비처로 이어지는지. 활성 주문이 그 재료(또는 합치기로 이어지는 결과)를
+     요구할 때만 참이다. 기획 카탈로그에 이름이 있다는 이유만으로는 참이 되지 않는다.
+     */
+    func isDoubleTouchConnected(_ result: ConvertedIngredient) -> Bool {
+        var current: ConvertedIngredient? = result
+        while let ingredient = current {
+            if game.station.orders.contains(where: { $0.requiredCells.contains(.converted(ingredient)) }) { return true }
+            current = ingredient.merged
+        }
+        return false
+    }
+
+    /** 이 칸이 선택돼 있고 연결된 변환 대상이면 변환 결과. VoiceOver 변환 액션의 노출 조건이다 */
+    func accessibilityDoubleTouchResult(at position: BoardPosition) -> ConvertedIngredient? {
+        guard selected == position, let result = game.board[position].doubleTouchResult,
+              isDoubleTouchConnected(result) else { return nil }
+        return result
+    }
+
+    /** VoiceOver의 명시적 변환 액션. 노출 당시의 원본 칸을 넘기며 터치와 같은 실행 경로를 쓴다 */
+    func convertWithAccessibility(at position: BoardPosition, expected: Cell) {
+        performDoubleTouch(at: position, expected: expected)
+    }
+
+    private func performDoubleTouch(at position: BoardPosition, expected: Cell) {
+        doubleTouchInput.reset()
+        // 선택·칸·원본이 모두 맞을 때만 진행한다. 어긋나면 아무것도 바꾸지 않는다.
+        guard selected == position, game.board[position] == expected,
+              let result = expected.doubleTouchResult else { return }
+        let id = pieceID(at: position)
+        // 소비처가 없는 재료는 에너지도 보드도 건드리지 않고 선택을 유지한다.
+        guard isDoubleTouchConnected(result) else {
+            if toast != "아직 사용할 수 없는 재료예요" { showToast("아직 사용할 수 없는 재료예요") }
+            return
+        }
+        switch game.doubleTouch(at: position, expected: expected, now: .now) {
+        case .converted(_, _, let convertedAt):
+            if let id {
+                pieces[id]?.cell = game.board[convertedAt]
+                bump(&squishTokens, id)
+            }
+            energyBumpToken += 1
+            Haptics.produce()
+            save()
+        case .notEnoughEnergy:
+            if let id { bump(&shakeTokens, id) }
+            Haptics.error()
+            showToast("에너지가 부족해요")
+        case .invalidPosition, .staleInput, .alreadyConverted, .notConvertible:
+            break
+        }
+    }
+
     private func showToast(_ message: String, duration: Duration = .seconds(1.6)) {
         toast = message
         toastTask?.cancel()
@@ -946,6 +1031,7 @@ final class GameStore {
     }
 
     private func save() {
+        doubleTouchInput.reset()
         if !game.pendingSpecials.isEmpty {
             for position in game.placePendingSpecials(allowStarlightLens: true) {
                 addPiece(at: position, entrance: .pop)
