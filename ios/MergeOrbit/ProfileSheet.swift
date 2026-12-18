@@ -12,6 +12,13 @@ private enum ProfileColor {
 struct ProfileSheet: View {
     enum Tab: Hashable { case catalog, guests, wardrobe, settings }
 
+    private enum Entry: Hashable { case catalog, wardrobe, portrait }
+
+    private struct EntryTarget: Hashable {
+        let entry: Entry
+        let tab: Tab
+    }
+
     let store: GameStore
     @State private var tab: Tab
 
@@ -23,7 +30,10 @@ struct ProfileSheet: View {
     @State private var showsPortraits = false
     @State private var showsCatalog = false
     @State private var showsWardrobe = false
-    @AccessibilityFocusState private var portraitFocused: Bool
+    @State private var opener: EntryTarget?
+    @AccessibilityFocusState private var focusedEntry: Entry?
+    @Environment(\.isPresented) private var isPresented
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @ScaledMetric(relativeTo: .headline) private var nameSize = 18.0
     @ScaledMetric(relativeTo: .caption) private var levelSize = 14.0
@@ -34,9 +44,14 @@ struct ProfileSheet: View {
 
     var body: some View {
         let station = store.game.station
+        let portrait = EntryTarget(entry: .portrait, tab: tab)
         VStack(spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                Button { showsPortraits = true } label: {
+                BoundedButton(actionID: portrait, style: ClayPressStyle(depth: 0), isCurrent: {
+                    canOpen(portrait)
+                }) {
+                    open(portrait)
+                } label: {
                     ProfilePortraitArt(portrait: station.profilePortrait, side: 48)
                         .overlay(Circle().strokeBorder(ProfileColor.lavender, lineWidth: 2))
                         .overlay(alignment: .bottomTrailing) {
@@ -48,10 +63,9 @@ struct ProfileSheet: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(ClayPressStyle(depth: 0))
                 .accessibilityLabel("프로필 초상 변경")
                 .accessibilityValue(station.profilePortrait.name)
-                .accessibilityFocused($portraitFocused)
+                .accessibilityFocused($focusedEntry, equals: .portrait)
                 VStack(alignment: .leading, spacing: 6) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
@@ -85,14 +99,10 @@ struct ProfileSheet: View {
                 Group {
                     switch tab {
                     case .catalog:
-                        Button("도감 열기") { showsCatalog = true }
-                            .buttonStyle(ClayActionStyle())
-                            .font(.jua(.headline))
+                        openButton("도감 열기", target: EntryTarget(entry: .catalog, tab: .catalog))
                     case .guests: GuestList(store: store, selected: $guest)
                     case .wardrobe:
-                        Button("옷장 열기") { showsWardrobe = true }
-                            .buttonStyle(ClayActionStyle())
-                            .font(.jua(.headline))
+                        openButton("옷장 열기", target: EntryTarget(entry: .wardrobe, tab: .wardrobe))
                     case .settings: SettingsPanel()
                     }
                 }
@@ -110,14 +120,14 @@ struct ProfileSheet: View {
             LinearGradient(colors: [ProfileColor.lavender, ProfileColor.background],
                            startPoint: .top, endPoint: .bottom)
         }
-        .fullScreenCover(isPresented: $showsCatalog) {
+        .fullScreenCover(isPresented: $showsCatalog, onDismiss: { restoreFocus(to: .catalog) }) {
             CatalogScreen(store: store)
         }
-        .fullScreenCover(isPresented: $showsWardrobe) {
+        .fullScreenCover(isPresented: $showsWardrobe, onDismiss: { restoreFocus(to: .wardrobe) }) {
             WardrobeScreen(store: store)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-        .sheet(isPresented: $showsPortraits, onDismiss: { portraitFocused = true }) {
+        .sheet(isPresented: $showsPortraits, onDismiss: { restoreFocus(to: .portrait) }) {
             ProfilePortraitPicker(store: store)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
@@ -129,6 +139,36 @@ struct ProfileSheet: View {
                     .accessibilityAddTraits(.isModal)
             }
         }
+    }
+
+    private func openButton(_ title: String, target: EntryTarget) -> some View {
+        BoundedButton(actionID: target, style: ClayActionStyle(), isCurrent: { canOpen(target) }) {
+            open(target)
+        } label: {
+            Text(title)
+        }
+        .accessibilityFocused($focusedEntry, equals: target.entry)
+    }
+
+    private func canOpen(_ target: EntryTarget) -> Bool {
+        isPresented && scenePhase == .active && tab == target.tab && !showsChildScreen
+    }
+
+    private func open(_ target: EntryTarget) {
+        opener = target
+        focusedEntry = nil
+        switch target.entry {
+        case .catalog: showsCatalog = true
+        case .wardrobe: showsWardrobe = true
+        case .portrait: showsPortraits = true
+        }
+    }
+
+    private func restoreFocus(to entry: Entry) {
+        guard let target = opener, target.entry == entry else { return }
+        opener = nil
+        guard canOpen(target) else { return }
+        focusedEntry = entry
     }
 
     private var profileName: some View {
