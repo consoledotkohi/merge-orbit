@@ -2,6 +2,16 @@ import SwiftUI
 import UIKit
 import MergeOrbitCore
 
+enum CreditsFocus: Hashable { case chip, title }
+
+struct CreditsAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct StationHUD: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
@@ -17,6 +27,9 @@ struct StationHUD: View {
     var onClose: (() -> Void)?
     var creditsOverride: Int? = nil
     var onCreditsCenterChange: ((CGPoint) -> Void)? = nil
+    var onCredits: (() -> Void)?
+    var isCreditsCurrent: () -> Bool = { false }
+    var creditsFocus: AccessibilityFocusState<CreditsFocus?>.Binding?
 
     private var hasMultiplier: Bool { showsMultiplier && store.game.availableMultipliers.count > 1 }
 
@@ -30,9 +43,10 @@ struct StationHUD: View {
     var body: some View {
         let reservedControls = (hasMultiplier ? 1 : 0) + (onClose == nil ? 0 : 1)
         let gapCount = onClose == nil ? 3 : 4
+        let creditsInset = onCredits == nil ? 0 : max(0, 8 - spacing)
         let chipSpace = width - CGFloat(gapCount) * spacing - CGFloat(reservedControls) * Chip.touchSide
+            - 2 * creditsInset
         let layout = HUDChipLayout(availableWidth: chipSpace)
-        let credits = creditsOverride ?? store.game.station.credits
         HStack(spacing: spacing) {
             navigationChip(.profile(width: layout.counterWidth), hint: "프로필 열기", action: onProfile) {
                 Chip(icon: .level, value: store.game.station.level,
@@ -51,20 +65,8 @@ struct StationHUD: View {
                         .frame(height: Chip.faceHeight)
                 }
 
-            Chip(icon: .credits, value: credits, width: layout.balanceWidth, iconSlot: layout.iconSlot)
-                .background {
-                    if let onCreditsCenterChange {
-                        Color.clear
-                            .onGeometryChange(for: CGPoint.self) { proxy in
-                                let frame = proxy.frame(in: .named("station"))
-                                return CGPoint(x: frame.midX, y: frame.midY)
-                            } action: { center in
-                                onCreditsCenterChange(center)
-                            }
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("금화 \(credits)")
+            creditsChip(layout)
+                .padding(.horizontal, creditsInset)
             navigationChip(.diamonds(width: layout.balanceWidth), hint: "상점 다이아 탭 열기", action: onMatter) {
                 Chip(icon: .diamonds, value: store.game.station.darkMatter,
                      width: layout.balanceWidth, iconSlot: layout.iconSlot)
@@ -73,6 +75,39 @@ struct StationHUD: View {
             if let onClose {
                 CloseButton(label: closeLabel, size: .compact, action: onClose)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func creditsChip(_ layout: HUDChipLayout) -> some View {
+        let credits = creditsOverride ?? store.game.station.credits
+        let chip = Chip(icon: .credits, value: credits, width: layout.balanceWidth, iconSlot: layout.iconSlot)
+            .background {
+                if let onCreditsCenterChange {
+                    Color.clear
+                        .onGeometryChange(for: CGPoint.self) { proxy in
+                            let frame = proxy.frame(in: .named("station"))
+                            return CGPoint(x: frame.midX, y: frame.midY)
+                        } action: { center in
+                            onCreditsCenterChange(center)
+                        }
+                }
+            }
+        if let onCredits, let creditsFocus {
+            let active = acceptsHUDInput && isCreditsCurrent()
+            BoundedButton(actionID: layout.balanceWidth, style: ClayPressStyle(depth: 0),
+                          isCurrent: { acceptsHUDInput && isCreditsCurrent() }, action: onCredits) {
+                chip
+            }
+            .disabled(!active)
+            .accessibilityLabel("금화 \(credits)")
+            .accessibilityHint(active ? "보유 금화와 주문 묶음 수익 보기" : "")
+            .accessibilityFocused(creditsFocus, equals: .chip)
+            .anchorPreference(key: CreditsAnchor.self, value: .bounds) { $0 }
+        } else {
+            chip
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("금화 \(credits)")
         }
     }
 
@@ -159,6 +194,67 @@ struct StationHUD: View {
         } else {
             label().accessibilityElement(children: .ignore)
         }
+    }
+}
+
+struct CreditsPopover: View {
+    let balance: Int
+    let current: OrderBatchProgress
+    let previous: OrderBatchCompletion?
+    let focus: AccessibilityFocusState<CreditsFocus?>.Binding
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ClayPopupHeader(spacing: 8, close: CloseButton(label: "주문 묶음 수익 닫기", size: .compact,
+                                                          action: dismiss)) {
+                ClayTitle(title: "주문 묶음 수익", font: .jua(.headline))
+                    .accessibilityFocused(focus, equals: .title)
+            }
+            row("보유 금화", balance.formatted())
+            Divider()
+            ClayTitle(title: "이번 주문 묶음", font: .jua(.subheadline))
+            row("완료한 주문", "\(current.completed.formatted()) / \(current.total.formatted())")
+            row("주문 수익", current.earnedCredits.formatted())
+            if let previous {
+                Divider()
+                ClayTitle(title: "지난 주문 묶음", font: .jua(.subheadline))
+                row("주문 수익", previous.earnedCredits.formatted())
+                row("확정 보너스", previous.bonusCredits.formatted())
+            }
+        }
+        .padding(12)
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .background { ClayPopupSurface() }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { dismiss() }
+        .onKeyPress(.escape) {
+            dismiss()
+            return .handled
+        }
+        .task { focus.wrappedValue = .title }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(label).font(.jua(.footnote)).fixedSize()
+                Spacer(minLength: 0)
+                number(value).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.jua(.footnote))
+                number(value)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
+    }
+
+    private func number(_ value: String) -> some View {
+        Text(value).font(Font(Chip.numberFont))
     }
 }
 

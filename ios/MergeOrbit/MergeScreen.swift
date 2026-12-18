@@ -10,6 +10,8 @@ struct MergeScreen: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var cooldownFocus: CooldownFocus?
+    @AccessibilityFocusState private var creditsFocus: CreditsFocus?
+    @State private var showsCredits = false
     @State private var cooldownConfirmation: ClayConfirmation<CooldownSkipQuote>?
     @State private var store: GameStore
     @State private var boardFrame = CGRect.zero
@@ -44,6 +46,33 @@ struct MergeScreen: View {
                 station(layout)
                     .position(x: layout.origin.x + layout.width / 2, y: layout.origin.y + layout.height / 2)
             }
+        }
+        .allowsHitTesting(!showsCredits)
+        .accessibilityHidden(showsCredits)
+        .overlayPreferenceValue(CreditsAnchor.self) { anchor in
+            if showsCredits, let anchor {
+                GeometryReader { proxy in
+                    let width = min(276, max(0, proxy.size.width - 24))
+                    let chip = proxy[anchor]
+                    let leading = min(max(12, chip.midX - width / 2), proxy.size.width - width - 12)
+                    ZStack(alignment: .topLeading) {
+                        ModalBackdrop(dismiss: dismissCredits)
+                        CreditsPopover(balance: store.game.station.credits,
+                                       current: store.game.station.orderBatch,
+                                       previous: store.game.station.lastCompletedOrderBatch,
+                                       focus: $creditsFocus, dismiss: dismissCredits)
+                            .frame(width: width)
+                            .padding(.leading, leading)
+                            .padding(.top, max(0, chip.maxY) + 8)
+                    }
+                }
+            }
+        }
+        .onChange(of: canInspectCredits) { _, available in
+            if !available { showsCredits = false }
+        }
+        .onChange(of: showsCredits) { _, visible in
+            if !visible { creditsFocus = canInspectCredits ? .chip : nil }
         }
         .background {
             GeometryReader { proxy in
@@ -91,7 +120,10 @@ struct MergeScreen: View {
                            page == nil && store.cooldownPosition == nil && cooldownConfirmation == nil
                        },
                        creditsOverride: displayedCredits,
-                       onCreditsCenterChange: { creditsCenter = $0 })
+                       onCreditsCenterChange: { creditsCenter = $0 },
+                       onCredits: { showsCredits = true },
+                       isCreditsCurrent: { canInspectCredits && !showsCredits },
+                       creditsFocus: $creditsFocus)
                 .frame(width: layout.width, height: StationLayout.minimumTouch)
             HStack(alignment: .top, spacing: layout.controlGap) {
                 orderNavigation(layout)
@@ -374,6 +406,17 @@ struct MergeScreen: View {
     private var displayedCredits: Int? {
         guard let receipt, !reduced else { return nil }
         return max(0, store.game.station.credits - receipt.creditIncrease)
+    }
+
+    private var canInspectCredits: Bool {
+        scenePhase == .active && page == nil && receipt == nil && batchBonus == nil
+            && !store.isEnergyPanelOpen && !store.isStorageOpen && store.starlightLensPosition == nil
+            && store.cooldownPosition == nil && cooldownConfirmation == nil
+            && store.cutscene == nil && store.levelUp == nil && store.affinityNotice == nil
+    }
+
+    private func dismissCredits() {
+        showsCredits = false
     }
 
     private func presentDelivery(_ phase: DeliveryPresentation, layout: StationLayout) {
