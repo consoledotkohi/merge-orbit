@@ -42,7 +42,7 @@ struct KitchenBoardCellTests {
             #expect(KitchenBoardItem(id: converted.rawValue) == nil, "\(converted)")
         }
         for id in ProductionCatalog.legacyItems.values {
-            #expect(KitchenBoardItem(id: id) == nil, id)
+            #expect(KitchenBoardItem(id: id) == nil, "\(id)")
         }
         // 이중 경로 버섯 수프는 기존 Item 대응을 유지한다.
         #expect(KitchenBoardItem(id: "mushroom-6") == nil)
@@ -52,8 +52,8 @@ struct KitchenBoardCellTests {
 
     @Test func unknownAndAliasIDsAreRejected() {
         for id in ["", "dish-mixer-000", "dish-mixer-999", "fruit-13", "hydrofarm-2", "vegetable-2", "comet-tank-3", "Fruit-3 ", "fruit-03"] {
-            #expect(KitchenBoardItem(id: id) == nil, id)
-            #expect(Cell(ingredientID: id) == nil || id == "vegetable-2", id)
+            #expect(KitchenBoardItem(id: id) == nil, "\(id)")
+            #expect(Cell(ingredientID: id) == nil || id == "vegetable-2", "\(id)")
         }
     }
 
@@ -213,7 +213,7 @@ struct KitchenBoardCellTests {
             }
         }
         for item in KitchenBoardItem.all {
-            #expect(Cell(ingredientID: item.id) == .kitchen(item), item.id)
+            #expect(Cell(ingredientID: item.id) == .kitchen(item), "\(item.id)")
         }
     }
 
@@ -229,7 +229,7 @@ struct KitchenBoardCellTests {
             let item = try kitchen(id)
             #expect(item.displayName == name)
             #expect(item.recipe?.outputID == id)
-            #expect(item.recipe?.inputIDs.allSatisfy { Cell(ingredientID: $0) != nil } == true, id)
+            #expect(item.recipe?.inputIDs.allSatisfy { Cell(ingredientID: $0) != nil } == true, "\(id)")
         }
         // 기존 가공품과 같은 ID는 새 칸으로 만들 수 없다: 새싹 스무디·토마토 베리 주스.
         #expect(KitchenBoardItem(id: "sprout-smoothie") == nil)
@@ -245,6 +245,46 @@ struct KitchenBoardCellTests {
     }
 
     // MARK: 조작
+
+    @Test(arguments: 1...12)
+    func restoredIceCreamPairsMergeByDragThroughLevelTwelve(_ level: Int) throws {
+        let source = pos(3, 4)
+        let target = pos(4, 4)
+        let id = "icecream-\(level)"
+        let cell = Cell.kitchen(try kitchen(id))
+        let saved = game([(source, cell), (target, cell)])
+        var restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(saved))
+        #expect(restored.board == saved.board, "\(id)")
+
+        let result = restored.drag(from: source, to: target)
+        if level == 12 {
+            #expect(result == .swapped)
+            #expect(restored.board == saved.board)
+        } else {
+            let next = Cell.kitchen(try kitchen("icecream-\(level + 1)"))
+            #expect(result == .merged(into: next, at: target, clearedScrap: []), "\(id)")
+            #expect(restored.board[source] == .empty, "\(id)")
+            #expect(restored.board[target] == next, "\(id)")
+        }
+    }
+
+    @Test func iceCreamSwapsWithSameLevelDrinksInBothDirections() throws {
+        let source = pos(3, 4)
+        let target = pos(4, 4)
+        let pairs: [(Cell, Cell)] = [
+            (.kitchen(try kitchen("icecream-8")), .item(Item(chain: .cometTank, level: 8))),
+            (.kitchen(try kitchen("icecream-9")), .kitchen(try kitchen("drink-9"))),
+        ]
+        for (iceCream, drink) in pairs {
+            var g = game([(source, iceCream), (target, drink)])
+            let before = g.board
+            #expect(g.drag(from: source, to: target) == .swapped)
+            #expect(g.board[source] == drink)
+            #expect(g.board[target] == iceCream)
+            #expect(g.drag(from: source, to: target) == .swapped)
+            #expect(g.board == before)
+        }
+    }
 
     @Test func isMovableAndMovesToEmptyCell() throws {
         let cell = Cell.kitchen(try kitchen("vegetable-7"))
@@ -351,10 +391,10 @@ struct KitchenBoardCellTests {
         ]
         for (id, result) in expected {
             let cell = try #require(Cell(ingredientID: id))
-            #expect(cell.doubleTouchResult == result, id)
+            #expect(cell.doubleTouchResult == result, "\(id)")
             var g = game(energy: 10, [(pos(3, 4), cell)])
             #expect(g.doubleTouch(at: pos(3, 4), expected: cell, now: now)
-                == .converted(from: cell, to: result, at: pos(3, 4)), id)
+                == .converted(from: cell, to: result, at: pos(3, 4)), "\(id)")
             #expect(g.board[pos(3, 4)] == .converted(result))
             #expect(g.energy.current == 9)
         }
