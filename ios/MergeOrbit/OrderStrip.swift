@@ -28,7 +28,7 @@ private struct OrderCounterLayout {
     static let touch: CGFloat = 45
     static let itemGap: CGFloat = 8
     static let artwork: CGFloat = 32
-    static let bubbleInset: CGFloat = 4
+    static let cardInset: CGFloat = 4
 
     let width: CGFloat
     let portraitHeight: CGFloat
@@ -418,10 +418,10 @@ struct OrderStrip: View {
         let count: Int
 
         private var spacing: CGFloat { OrderCounterLayout.touch + OrderCounterLayout.itemGap }
-        var bubbleWidth: CGFloat {
-            CGFloat(max(1, count)) * spacing - OrderCounterLayout.itemGap + 2 * OrderCounterLayout.bubbleInset
+        var cardWidth: CGFloat {
+            CGFloat(max(1, count)) * spacing - OrderCounterLayout.itemGap + 2 * OrderCounterLayout.cardInset
         }
-        var slotWidth: CGFloat { max(bubbleWidth, layout.portraitDiameter, layout.minimumSlotWidth) }
+        var slotWidth: CGFloat { max(cardWidth, layout.portraitDiameter, layout.minimumSlotWidth) }
 
         var direct: Bool {
             // Keep the original viewport breakpoint for direct recipes and the picker.
@@ -479,7 +479,7 @@ struct OrderStrip: View {
                     requirementArtwork(group, departing: departing)
                 }
             }
-            .frame(width: row.bubbleWidth)
+            .frame(width: row.cardWidth)
             .contentShape(Rectangle())
             .accessibilityHidden(true)
         }
@@ -595,9 +595,9 @@ struct OrderStrip: View {
                     recipePickerButton(groups, orderID: order.id, row: row, departing: departing)
                 }
             }
-            .frame(width: row.bubbleWidth, height: OrderStrip.minimumTicketHeight)
+            .frame(width: row.cardWidth, height: OrderStrip.minimumTicketHeight)
             .background {
-                OrderBubbleShape()
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(LinearGradient(stops: [
                         .init(color: .white.opacity(0.96), location: 0),
                         .init(color: ToyPlanetSurface.cream, location: 0.34),
@@ -620,39 +620,6 @@ struct OrderStrip: View {
 
 }
 
-
-private struct OrderBubbleShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let left = rect.minX
-        let right = rect.maxX
-        let top = rect.minY
-        let bottom = rect.maxY
-        let center = rect.midX
-        let radius: CGFloat = 14
-
-        return Path { path in
-            path.move(to: CGPoint(x: left + radius, y: top))
-            path.addLine(to: CGPoint(x: center - 10, y: top))
-            path.addCurve(to: CGPoint(x: center - 2, y: top - 5),
-                          control1: CGPoint(x: center - 6, y: top),
-                          control2: CGPoint(x: center - 4, y: top - 4))
-            path.addQuadCurve(to: CGPoint(x: center + 2, y: top - 5),
-                              control: CGPoint(x: center, y: top - 7))
-            path.addCurve(to: CGPoint(x: center + 10, y: top),
-                          control1: CGPoint(x: center + 4, y: top - 4),
-                          control2: CGPoint(x: center + 6, y: top))
-            path.addArc(tangent1End: CGPoint(x: right, y: top),
-                        tangent2End: CGPoint(x: right, y: bottom), radius: radius)
-            path.addArc(tangent1End: CGPoint(x: right, y: bottom),
-                        tangent2End: CGPoint(x: left, y: bottom), radius: radius)
-            path.addArc(tangent1End: CGPoint(x: left, y: bottom),
-                        tangent2End: CGPoint(x: left, y: top), radius: radius)
-            path.addArc(tangent1End: CGPoint(x: left, y: top),
-                        tangent2End: CGPoint(x: center - 10, y: top), radius: radius)
-            path.closeSubpath()
-        }
-    }
-}
 
 private struct OrderGuestActivation: Equatable {
     let order: SupplyOrder
