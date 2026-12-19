@@ -110,7 +110,8 @@ public enum NotificationPolicy {
         lastDeliveredAt: Date?,
         lastUnconfirmedAt: Date?,
         now: Date,
-        timeZone: TimeZone
+        timeZone: TimeZone,
+        seasonClockOffset: TimeInterval = 0
     ) -> Plan? {
         guard osAllowsNotifications, now.timeIntervalSinceReferenceDate.isFinite else { return nil }
         if let lastDeliveredAt, lastDeliveredAt > now { return nil }
@@ -128,7 +129,8 @@ public enum NotificationPolicy {
         }
 
         let seasonStartAt = SeasonSchedule(confirmedSeasonStartsAt: confirmedSeasonStartsAt)
-            .nextStart(current: candidates.seasonPass, now: now)
+            .nextStart(current: candidates.seasonPass, now: now + seasonClockOffset)
+            .map { $0 - seasonClockOffset }
         while let plan = nextPlan(
             candidates: candidates,
             seasonStartAt: seasonStartAt,

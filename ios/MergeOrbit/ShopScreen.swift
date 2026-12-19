@@ -1458,27 +1458,44 @@ extension SeasonReward {
 }
 
 private struct SeasonPassTab: View {
+    private struct Claim: Hashable {
+        let season: Int
+        let tier: Int
+    }
+
     private enum Focus: Hashable {
         case receipt
-        case claim(Int)
+        case claim(Claim)
     }
 
     let store: GameStore
     @State private var receipt: String?
+    @State private var receiptAnnounced = false
     @AccessibilityFocusState(for: .voiceOver) private var focus: Focus?
 
-    private func claimButton(_ tier: Int, reward: SeasonReward) -> some View {
-        BoundedClayAction(actionID: tier, style: ClayActionStyle(tone: .action)) {
-            guard let received = store.claimSeasonReward(tier: tier) else { return }
-            let result = "\(tier)단계 \(received.title) 받음"
+    private func claimButton(_ tier: Int, pass: SeasonPass, reward: SeasonReward) -> some View {
+        let claim = Claim(season: pass.season, tier: tier)
+        let revision = store.restoreRevision
+        return BoundedClayAction(
+            actionID: claim, style: ClayActionStyle(tone: .action),
+            isCurrent: { store.restoreRevision == revision }
+        ) {
+            guard let received = store.claimSeasonReward(tier: tier, season: pass.season) else { return }
+            let result = "\(pass.info.title) \(tier)단계 \(received.title) 받음"
             receipt = result
-            if let next = store.game.seasonPass.claimableTiers.first {
-                focus = .claim(next)
+            let current = store.displayedSeasonPass
+            let updated = current?.season == pass.season
+                ? current
+                : store.game.previousSeasonPasses.first { $0.season == pass.season }
+            if let next = updated?.claimableTiers.first {
+                receiptAnnounced = true
+                focus = .claim(Claim(season: pass.season, tier: next))
                 let announcement = NSAttributedString(
                     string: result, attributes: [.accessibilitySpeechQueueAnnouncement: true]
                 )
                 UIAccessibility.post(notification: .announcement, argument: announcement)
             } else {
+                receiptAnnounced = false
                 focus = .receipt
             }
         } label: {
@@ -1486,8 +1503,8 @@ private struct SeasonPassTab: View {
                 ClayIcon(kind: .check, size: 22)
             }
         }
-        .accessibilityLabel("\(tier)단계 \(reward.title) 받기")
-        .accessibilityFocused($focus, equals: .claim(tier))
+        .accessibilityLabel("\(pass.info.title) \(tier)단계 \(reward.title) 받기")
+        .accessibilityFocused($focus, equals: .claim(claim))
     }
 
     /** 프리미엄 트랙 (표시만, 결제 연동 전). 기획: 유리 의상, 비보 페인트, 보드 테마, 마을 장식 3, 다이아 300, 큰 캡슐 3 */
@@ -1507,14 +1524,14 @@ private struct SeasonPassTab: View {
     ]
 
     var body: some View {
-        let pass = store.game.seasonPass
-        let claimable = pass.claimableTiers
-        let claimed = (1...SeasonInfo.tiers).filter { pass.isClaimed($0) }
-        let upcoming = (1...SeasonInfo.tiers).filter { $0 > pass.tier }
-        let rewards = pass.info.freeTrack
+        let pass = store.displayedSeasonPass
 
         VStack(alignment: .leading, spacing: 16) {
-            seasonTime(pass, now: store.now)
+            if let pass {
+                seasonTime(pass, now: store.now)
+            } else {
+                Text("진행 중인 시즌이 없어요.").font(.subheadline)
+            }
             VStack(alignment: .leading, spacing: 10) {
                 Text("받을 수 있는 무료 보상")
                     .font(.jua(.headline)).accessibilityAddTraits(.isHeader)
@@ -1526,48 +1543,25 @@ private struct SeasonPassTab: View {
                     }
                     .font(.subheadline.bold())
                     .accessibilityFocused($focus, equals: .receipt)
-                    .accessibilityHidden(!claimable.isEmpty)
+                    .accessibilityHidden(receiptAnnounced)
                 }
-                if claimable.isEmpty {
+                if let pass, !pass.claimableTiers.isEmpty {
+                    claimRows(pass, previous: false)
+                } else {
                     Text("지금 받을 수 있는 보상이 없어요.").font(.subheadline)
                 }
-                ForEach(claimable, id: \.self) { tier in
-                    let reward = rewards[tier - 1]
-                    rewardCard(tier, title: reward.displayTitle, state: "받기 가능", symbol: .gift) {
-                        reward.icon
-                    } action: {
-                        claimButton(tier, reward: reward)
-                    }
-                }
             }
-            progressCard(pass, now: store.now)
-            if let next = upcoming.first {
-                lockedReward(next, reward: rewards[next - 1], points: pass.points)
+            if let pass {
+                rewardTrack(pass)
             }
 
-            DisclosureGroup {
-                VStack(spacing: 10) {
-                    if claimed.isEmpty && upcoming.count <= 1 {
-                        Text("표시할 무료 보상 기록과 이후 단계가 없어요.")
-                            .font(.subheadline)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(claimed.reversed(), id: \.self) { tier in
-                        let reward = rewards[tier - 1]
-                        rewardCard(tier, title: reward.displayTitle, state: "받음", symbol: .check) {
-                            reward.icon
-                        } action: {
-                            EmptyView()
-                        }
-                    }
-                    ForEach(upcoming.dropFirst(), id: \.self) { tier in
-                        lockedReward(tier, reward: rewards[tier - 1], points: pass.points)
+            if !store.game.previousSeasonPasses.allSatisfy({ $0.claimableTiers.isEmpty }) {
+                LazyVStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+                    ForEach(store.game.previousSeasonPasses, id: \.season) { pass in
+                        claimRows(pass, previous: true)
                     }
                 }
-            } label: {
-                Text("무료 보상 기록과 다음 단계").font(.jua(.headline))
             }
-            .disclosureGroupStyle(SeasonDisclosureStyle(asset: ClayIcon.Kind.gift.asset))
 
             DisclosureGroup {
                 VStack(spacing: 10) {
@@ -1590,6 +1584,68 @@ private struct SeasonPassTab: View {
             .disclosureGroupStyle(SeasonDisclosureStyle(asset: "toy-planet-hud-star"))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: store.restoreRevision) {
+            receipt = nil
+            receiptAnnounced = false
+            focus = nil
+        }
+    }
+
+    @ViewBuilder
+    private func claimRows(_ pass: SeasonPass, previous: Bool) -> some View {
+        let claimable = pass.claimableTiers
+        if !claimable.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                if previous {
+                    Text("\(pass.info.title) · 받을 수 있는 무료 보상")
+                        .font(.jua(.headline))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ForEach(claimable, id: \.self) { tier in
+                    let reward = pass.info.freeTrack[tier - 1]
+                    rewardCard(tier, title: reward.displayTitle, state: "받기 가능", symbol: .gift) {
+                        reward.icon
+                    } action: {
+                        claimButton(tier, pass: pass, reward: reward)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rewardTrack(_ pass: SeasonPass) -> some View {
+        let claimed = (1...SeasonInfo.tiers).filter { pass.isClaimed($0) }
+        let upcoming = (1...SeasonInfo.tiers).filter { $0 > pass.tier }
+        let rewards = pass.info.freeTrack
+        progressCard(pass, now: store.now)
+        if let next = upcoming.first {
+            lockedReward(next, reward: rewards[next - 1], points: pass.points)
+        }
+        DisclosureGroup {
+            VStack(spacing: 10) {
+                if claimed.isEmpty && upcoming.count <= 1 {
+                    Text("표시할 무료 보상 기록과 이후 단계가 없어요.")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                ForEach(claimed.reversed(), id: \.self) { tier in
+                    let reward = rewards[tier - 1]
+                    rewardCard(tier, title: reward.displayTitle, state: "받음", symbol: .check) {
+                        reward.icon
+                    } action: {
+                        EmptyView()
+                    }
+                }
+                ForEach(upcoming.dropFirst(), id: \.self) { tier in
+                    lockedReward(tier, reward: rewards[tier - 1], points: pass.points)
+                }
+            }
+        } label: {
+            Text("무료 보상 기록과 다음 단계").font(.jua(.headline))
+        }
+        .disclosureGroupStyle(SeasonDisclosureStyle(asset: ClayIcon.Kind.gift.asset))
     }
 
     private func lockedReward(_ tier: Int, reward: SeasonReward, points: Int) -> some View {

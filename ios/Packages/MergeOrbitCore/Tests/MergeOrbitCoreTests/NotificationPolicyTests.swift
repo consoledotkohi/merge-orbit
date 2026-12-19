@@ -181,6 +181,23 @@ struct NotificationPolicyTests {
         #expect(schedulablePlan(input, now: later, delivered: earlier, unconfirmed: later)?.fireAt == reset)
     }
 
+    @Test(arguments: [-3_600.0, 3_600.0])
+    func seasonStartUsesGameplayClockAndReservesInSystemTime(offset: TimeInterval) {
+        let now = Date(timeIntervalSinceReferenceDate: Date.now.timeIntervalSinceReferenceDate.rounded(.down))
+        let launch = now + offset + 60
+        let consent = NotificationConsent(seasonStart: true)
+        for elapsed in [0.0, 60.0] {
+            let plan = NotificationPolicy.nextSchedulablePlan(
+                candidates: candidates(), confirmedSeasonStartsAt: launch,
+                consent: consent, osAllowsNotifications: true,
+                lastDeliveredAt: nil, lastUnconfirmedAt: nil,
+                now: now + elapsed, timeZone: utc, seasonClockOffset: offset
+            )
+            let expected = elapsed == 0 ? now + 60 : now + 60 + SeasonInfo.length
+            #expect(plan?.fireAt == expected)
+        }
+    }
+
     private func date(_ iso: String) -> Date {
         ISO8601DateFormatter().date(from: iso)!
     }

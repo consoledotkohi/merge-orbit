@@ -74,6 +74,7 @@ public struct MergeGame: Codable, Sendable {
     private var catalogRewardClaims = CatalogRewardClaims()
     /** 이전 저장에는 없다. 처음 불러온 시각을 시즌 1 시작으로 둔다 */
     private(set) var seasonPassState: SeasonPass?
+    public var recordedSeasonPass: SeasonPass? { seasonPassState }
     public private(set) var previousSeasonPasses: [SeasonPass] = []
     /** 시즌 패스. 시작 전이면 지금 시작한 것으로 본다 (포인트 0) */
     public var seasonPass: SeasonPass { seasonPassState ?? SeasonPass(startedAt: energy.lastRegenAt) }

@@ -154,6 +154,12 @@ final class GameStore {
     private(set) var playLocation: PlayLocation = .board
     private let saveURL: URL
     private let gameplayClock: GameplayClock
+    private static let localSeasonLaunch: Date? = nil
+    private let confirmedSeasonStartsAt: Date?
+
+    var displayedSeasonPass: SeasonPass? {
+        confirmedSeasonStartsAt == nil ? game.seasonPass : game.recordedSeasonPass
+    }
     private var isSaveBlocked: Bool
     private var needsSaveWarning = false
     /** 알림 구독 토큰. 스토어가 사라질 때 해제한다 */
@@ -168,12 +174,14 @@ final class GameStore {
     init(
         saveURL: URL = GameStore.defaultSaveURL,
         clock: GameplayClock? = nil,
+        confirmedSeasonStartsAt: Date? = GameStore.localSeasonLaunch,
         adRewards: any AdRewardProviding = UnavailableAdRewards(),
         supplyEligibility: any SupplyEligibilityProviding = UnverifiedSupply()
     ) {
         let gameplayClock = clock ?? GameplayClock(localAnchorURL: saveURL.appendingPathExtension("clock"))
         let now = gameplayClock.now
         self.gameplayClock = gameplayClock
+        self.confirmedSeasonStartsAt = confirmedSeasonStartsAt
         self.now = now
         self.saveURL = saveURL
         self.adRewards = adRewards
@@ -186,12 +194,12 @@ final class GameStore {
             pendingStoryScene = saved.pendingStoryScene
             cutscene = pendingStoryScene?.cutscene
             if pendingStoryScene != .intro { playLocation = saved.playLocation }
-            game.resume(now: now)
+            game.resume(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
             // 금화 이행 표식과 환산 잔액을 같은 스냅샷에 기록한다.
             writeSave()
         case .missing:
             isSaveBlocked = false
-            game = .newGame(now: now)
+            game = .newGame(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
             // 튜토리얼 0단계: 첫 실행에만 할머니 편지와 도착 장면
             if !UserDefaults.standard.bool(forKey: Self.introSeenKey) {
                 pendingStoryScene = .intro
@@ -201,7 +209,7 @@ final class GameStore {
         case .unreadable:
             isSaveBlocked = true
             needsSaveWarning = true
-            game = .newGame(now: now)
+            game = .newGame(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
         }
         if !game.placePendingSpecials(allowStarlightLens: true, now: now).isEmpty {
             writeSave()
@@ -217,7 +225,7 @@ final class GameStore {
             MainActor.assumeIsolated { self?.resume() }
         })
         if saveURL == Self.defaultSaveURL {
-            localAlerts = LocalGameAlerts()
+            localAlerts = LocalGameAlerts(confirmedSeasonStartsAt: confirmedSeasonStartsAt, gameplayClock: gameplayClock)
             refreshLocalAlerts()
             for event in [UIApplication.didBecomeActiveNotification,
                           UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange] {
@@ -257,9 +265,13 @@ final class GameStore {
         // 이전 저장을 읽을 때 회복 기준만 보정된 경우도 저장한다
         let energyChanged = energy.current != game.energy.current
             || (!energy.isFull && energy.lastRegenAt != game.energy.lastRegenAt)
+        let seasonChanged = confirmedSeasonStartsAt != nil
+            && game.startSeasonIfNeeded(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
         if energyChanged || now >= game.station.nextReset {
             game.regenerateEnergy(now: now)
             game.refreshDay(now: now)
+            save()
+        } else if seasonChanged {
             save()
         }
     }
@@ -601,7 +613,7 @@ final class GameStore {
         let levelBefore = game.station.level
         now = gameplayClock.now
         guard game.station.orders.contains(order), order.isExpress(at: now) == displayedExpress,
-              let result = game.deliver(orderID: order.id, now: now) else { return nil }
+              let result = game.deliver(orderID: order.id, now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt) else { return nil }
         if let level = result.newLevel {
             let credits = result.credits - result.reward.credits - (result.completedOrderBatch?.bonusCredits ?? 0)
             let darkMatter = result.darkMatter - result.reward.darkMatter
@@ -730,9 +742,15 @@ final class GameStore {
 
     /** 무료 트랙 보상 받기. 캡슐은 저장할 때 빈칸에 놓인다 */
     @discardableResult
-    func claimSeasonReward(tier: Int) -> SeasonReward? {
+    func claimSeasonReward(tier: Int, season: Int) -> SeasonReward? {
         now = gameplayClock.now
-        guard case .claimed(let reward) = game.claimSeasonReward(tier: tier, now: now) else { return nil }
+        let seasonChanged = game.startSeasonIfNeeded(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+        guard case .claimed(let reward) = game.claimSeasonReward(
+            tier: tier, now: now, season: season, confirmedSeasonStartsAt: confirmedSeasonStartsAt
+        ) else {
+            if seasonChanged { save() }
+            return nil
+        }
         if case .energy = reward { energyBumpToken += 1 }
         Haptics.drop()
         save()
@@ -848,7 +866,7 @@ final class GameStore {
     /** 앱 재개: 회복(100까지)과 05시 갱신을 반영한다 */
     func resume() {
         now = gameplayClock.now
-        game.resume(now: now)
+        game.resume(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
         save()
         refreshLocalAlerts()
     }
@@ -1342,20 +1360,27 @@ final class GameStore {
     /// 받은 저장으로 현재 게임을 바꾼다. 먼저 기기 저장을 백업하고, 새 저장이 기록된 뒤에만 화면 상태를 바꾼다.
     func restoreSave(from data: Data) -> Bool {
         guard Self.isRestorableSave(data),
-              let saved = try? JSONDecoder().decode(StoredGame.self, from: data) else { return false }
+              var saved = try? JSONDecoder().decode(StoredGame.self, from: data) else { return false }
+        let restoredAt = gameplayClock.now
+        saved.game.resume(now: restoredAt, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+        _ = saved.game.placePendingSpecials(allowStarlightLens: true, now: restoredAt)
+        guard let normalized = try? JSONEncoder().encode(saved) else { return false }
         let manager = FileManager.default
         let folder = saveURL.deletingLastPathComponent()
         do {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            if manager.fileExists(atPath: saveURL.path) {
+            let hadSave = manager.fileExists(atPath: saveURL.path)
+            if hadSave {
                 let stamp = String(format: "%015d", Int(Date().timeIntervalSince1970 * 1000))
                 let backup = folder.appending(path: "merge-game.backup-\(stamp)-\(UUID().uuidString.prefix(8)).json")
                 try manager.copyItem(at: saveURL, to: backup)
+            }
+            try normalized.write(to: saveURL, options: .atomic)
+            if hadSave {
                 let old = ((try? manager.contentsOfDirectory(atPath: folder.path)) ?? [])
                     .filter { $0.hasPrefix("merge-game.backup-") }.sorted()
                 for name in old.dropLast(3) { try? manager.removeItem(at: folder.appending(path: name)) }
             }
-            try data.write(to: saveURL, options: .atomic)
         } catch {
             return false
         }
@@ -1388,14 +1413,11 @@ final class GameStore {
         pendingStoryScene = saved.pendingStoryScene
         cutscene = pendingStoryScene?.cutscene
         playLocation = pendingStoryScene == .intro ? .board : saved.playLocation
-        now = gameplayClock.now
-        game.resume(now: now)
-        _ = game.placePendingSpecials(allowStarlightLens: true, now: now)
+        now = restoredAt
         Appearance.shared.update(game.station.wardrobe)
         for position in BoardLayout.allPositions where game.board[position].isMovable {
             addPiece(at: position, entrance: .none)
         }
-        writeSave()
         refreshLocalAlerts()
         return true
     }
@@ -1467,10 +1489,12 @@ final class LocalGameAlerts {
         let message: String
     }
 
-    // 확정된 시즌 시작 시각을 공급하는 경로가 생기면 이 값과 예약 정책을 함께 갱신한다.
-    let confirmedSeasonStartsAt: Date? = nil
+    let confirmedSeasonStartsAt: Date?
+    private let gameplayClock: GameplayClock
 
-    init() {
+    init(confirmedSeasonStartsAt: Date?, gameplayClock: GameplayClock) {
+        self.confirmedSeasonStartsAt = confirmedSeasonStartsAt
+        self.gameplayClock = gameplayClock
         let stored = UserDefaults.standard.object(forKey: Self.historyKey)
         if let data = stored as? Data,
            let decoded = try? JSONDecoder().decode(History.self, from: data), decoded.isValid {
@@ -1714,6 +1738,8 @@ final class LocalGameAlerts {
 
     private func nextPlan(access: Authorization, now: Date, timeZone: TimeZone) -> NotificationPolicy.Plan? {
         guard let candidates else { return nil }
+        // 시즌 진입은 게임 시계를 따르고, 알림 예약은 시스템 시각으로 변환한다.
+        let seasonClockOffset = gameplayClock.now.timeIntervalSince(Date.now).rounded(.down)
         return NotificationPolicy.nextSchedulablePlan(
             candidates: candidates,
             confirmedSeasonStartsAt: confirmedSeasonStartsAt,
@@ -1722,7 +1748,8 @@ final class LocalGameAlerts {
             lastDeliveredAt: history.lastDeliveredAt,
             lastUnconfirmedAt: history.lastUnconfirmedAt,
             now: now,
-            timeZone: timeZone
+            timeZone: timeZone,
+            seasonClockOffset: seasonClockOffset
         )
     }
 
@@ -1813,7 +1840,7 @@ private struct StoredGame: Codable {
         }
     }
 
-    let game: MergeGame
+    var game: MergeGame
     let pendingStoryScene: PendingStoryScene?
 
     let playLocation: GameStore.PlayLocation
