@@ -59,7 +59,8 @@ struct MillGeneratorTests {
         #expect(!game.isMillPending)
         for _ in 0..<2 {
             let building = try #require(game.buildings.first { $0.id == garden })
-            try #require(game.build(building, now: now))
+            let outcome62 = game.build(building, now: now)
+            try #require(outcome62)
             #expect(game.millPosition == nil)
             #expect(!game.isMillPending)
         }
@@ -71,7 +72,8 @@ struct MillGeneratorTests {
         let cost = try #require(building.cost)
         let credits = game.station.credits
         let energy = game.energy
-        try #require(game.build(building, now: now))
+        let outcome74 = game.build(building, now: now)
+        try #require(outcome74)
         #expect(game.station.credits == credits - cost)
         #expect(game.energy == energy)
         #expect(game.board == expected)
@@ -79,7 +81,8 @@ struct MillGeneratorTests {
         #expect(!game.isMillPending)
         #expect(!game.isRanchPending)
         #expect(game.pendingGeneratorChains.isEmpty)
-        #expect(!game.build(building, now: now))
+        let outcome82 = game.build(building, now: now)
+        #expect(!outcome82)
         #expect(game.station.credits == credits - cost)
         #expect(try reload(game).board == expected)
     }
@@ -115,7 +118,8 @@ struct MillGeneratorTests {
         game.sortBoard()
         #expect(game.board[top] == .mill)
         #expect(game.store(from: top) == .notStorable)
-        #expect(!game.sell(at: top, expected: .mill))
+        let outcome118 = game.sell(at: top, expected: .mill)
+        #expect(!outcome118)
         #expect(millPositions(game) == [top])
     }
 
@@ -167,7 +171,8 @@ struct MillGeneratorTests {
         // 31·34를 미완공으로 두면 화물 도크 대기 없이 정원만 착공할 수 있다.
         var game = try savedGame(board: board, stages: [32: 3, 33: 3, garden: 2])
         let site = try #require(game.buildings.first { $0.id == garden })
-        try #require(game.build(site, now: now))
+        let outcome170 = game.build(site, now: now)
+        try #require(outcome170)
         #expect(game.isMillPending)
         #expect(game.board == board)
         game = try reload(game)

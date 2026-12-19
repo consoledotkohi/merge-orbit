@@ -67,7 +67,8 @@ struct MillPendingSpecialsTests {
         ]
         let credits = game.station.credits
         for (index, position) in positions.enumerated() {
-            try #require(game.sell(at: position, expected: .item(item)))
+            let outcome70 = game.sell(at: position, expected: .item(item))
+            try #require(outcome70)
             #expect(game.station.credits == credits + index + 1)
             if index < grants.count {
                 // 같은 판매에서 생성기가 기존 우선순위로 먼저 칸을 차지하고 특수 보상은 기다린다.

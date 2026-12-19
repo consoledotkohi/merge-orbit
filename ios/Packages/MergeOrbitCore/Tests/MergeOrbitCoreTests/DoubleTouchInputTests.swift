@@ -109,7 +109,8 @@ struct DoubleTouchInputTests {
         var game = MergeGame(board: board, energy: Energy(current: 5, now: Date(timeIntervalSince1970: 0)))
         var input = DoubleTouchInput()
         _ = input.tap(at: spot, cell: game.board[spot], wasSelected: false, time: 1)
-        let request = try #require(input.tap(at: spot, cell: game.board[spot], wasSelected: true, time: 1.2))
+        let outcome112 = input.tap(at: spot, cell: game.board[spot], wasSelected: true, time: 1.2)
+        let request = try #require(outcome112)
         #expect(game.doubleTouch(at: request.position, expected: request.expected, now: Date(timeIntervalSince1970: 0))
             == .converted(from: sprout, to: request.result, at: spot))
     }

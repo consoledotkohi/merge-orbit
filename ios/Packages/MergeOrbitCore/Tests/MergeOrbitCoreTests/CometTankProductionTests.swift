@@ -87,7 +87,8 @@ struct CometTankProductionTests {
         #expect(rng.draws == 0)
 
         let project = try #require(game.buildings.first { $0.id == tankProject })
-        try #require(game.build(project, now: now))
+        let outcome90 = game.build(project, now: now)
+        try #require(outcome90)
         let tank = try #require(BoardLayout.allPositions.first {
             game.board[$0] == .generator(Generator(chain: .cometTank))
         })

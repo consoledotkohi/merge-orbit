@@ -73,7 +73,9 @@ struct HydroFarmStagesTests {
                         == Cell(ingredientID: entry.mergedID!))
             }
         }
-        #expect(HydroFarmStages.validations(availableArtKeys: Self.all).allSatisfy(\.isComplete))
+        let validations = HydroFarmStages.validations(availableArtKeys: Self.all)
+        let allComplete = validations.allSatisfy(\.isComplete)
+        #expect(allComplete)
     }
 
     @Test func nonHydroLinesHaveNoEntries() {

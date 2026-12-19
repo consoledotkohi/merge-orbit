@@ -41,18 +41,21 @@ struct RanchGeneratorTests {
         var game = try savedGame()
         for _ in 0..<2 {
             let building = try #require(game.buildings.first { $0.id == pier })
-            #expect(game.build(building, now: now))
+            let outcome44 = game.build(building, now: now)
+            #expect(outcome44)
             #expect(game.ranchPosition == nil)
             #expect(!game.isRanchPending)
         }
         let building = try #require(game.buildings.first { $0.id == pier })
         let cost = try #require(building.cost)
         let credits = game.station.credits
-        #expect(game.build(building, now: now))
+        let outcome51 = game.build(building, now: now)
+        #expect(outcome51)
         #expect(game.station.credits == credits - cost)
         #expect(game.energy.current == 100)
         #expect(game.ranchPosition == origin)
-        #expect(!game.build(building, now: now))
+        let outcome55 = game.build(building, now: now)
+        #expect(!outcome55)
         #expect(game.station.credits == credits - cost)
         #expect(game.board.emptyCount == BoardLayout.allPositions.count - 1)
         #expect(game.board.generatorChains.isEmpty)
@@ -84,16 +87,19 @@ struct RanchGeneratorTests {
         let initialBoard = game.board
         for _ in 0..<2 {
             let building = try #require(game.buildings.first { $0.id == id })
-            try #require(game.build(building, now: now))
+            let outcome87 = game.build(building, now: now)
+            try #require(outcome87)
             #expect(game.board == initialBoard)
             #expect(game.pendingGeneratorChains.isEmpty)
         }
         let final = try #require(game.buildings.first { $0.id == id })
         let cost = try #require(final.cost)
         let credits = game.station.credits
-        try #require(game.build(final, now: now))
+        let outcome94 = game.build(final, now: now)
+        try #require(outcome94)
         #expect(game.station.credits == credits - cost)
-        #expect(!game.build(final, now: now))
+        let outcome96 = game.build(final, now: now)
+        #expect(!outcome96)
         #expect(game.station.credits == credits - cost)
 
         var expected = initialBoard
@@ -111,7 +117,8 @@ struct RanchGeneratorTests {
         #expect(game.pendingGeneratorChains.isEmpty)
         #expect(initialBoard == Board())
         let panSite = try #require(game.buildings.first { $0.id == 32 })
-        try #require(game.build(panSite, now: now))
+        let outcome114 = game.build(panSite, now: now)
+        try #require(outcome114)
         #expect(game.isProcessingUnlocked(.mushroomSaute))
         #expect(game.board == initialBoard)
         let restored = try reload(game)
@@ -217,7 +224,8 @@ struct RanchGeneratorTests {
         board[next] = item
         var game = try savedGame(board: board, stages: [pier: 2])
         let building = try #require(game.buildings.first { $0.id == pier })
-        #expect(game.build(building, now: now))
+        let outcome220 = game.build(building, now: now)
+        #expect(outcome220)
         #expect(game.isRanchPending)
         #expect(game.board == board)
         game = try reload(game)

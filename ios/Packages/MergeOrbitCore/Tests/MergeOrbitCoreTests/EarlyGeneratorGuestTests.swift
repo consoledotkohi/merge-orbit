@@ -344,7 +344,8 @@ struct EarlyDailyResetTests {
         var game = try rewritten(initial, stages: ["15": 2])
         game.refreshDay(now: start)
         let before = game.station
-        let oldDaily = try #require(before.orders.first(where: \.isDaily))
+        let oldDailyOrder = before.orders.first(where: \.isDaily)
+        let oldDaily = try #require(oldDailyOrder)
         let reset = before.nextReset
 
         // 05시 직전에는 저장을 복원해도 같은 주문이 유지된다.
@@ -355,7 +356,8 @@ struct EarlyDailyResetTests {
         #expect(early.station == before)
 
         game.refreshDay(now: reset)
-        let daily = try #require(game.station.orders.first(where: \.isDaily))
+        let dailyOrder = game.station.orders.first(where: \.isDaily)
+        let daily = try #require(dailyOrder)
         #expect(daily.id != oldDaily.id)
         #expect(daily.items.first?.chain == chain)
         #expect(daily.guest == (daily.id.isMultiple(of: 2) ? even : odd))

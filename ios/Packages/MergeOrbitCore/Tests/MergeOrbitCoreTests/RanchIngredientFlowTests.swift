@@ -53,7 +53,8 @@ struct RanchIngredientFlowTests {
         // 3. 더블 터치(탭 2회 판정 포함)로 다진 소고기, 에너지 1.
         var input = DoubleTouchInput()
         #expect(input.tap(at: b, cell: game.board[b], wasSelected: false, time: 10) == nil)
-        let request = try #require(input.tap(at: b, cell: game.board[b], wasSelected: true, time: 10.2))
+        let outcome56 = input.tap(at: b, cell: game.board[b], wasSelected: true, time: 10.2)
+        let request = try #require(outcome56)
         #expect(request.expected == beef)
         #expect(request.result == .groundBeef)
         #expect(game.doubleTouch(at: request.position, expected: request.expected, now: now)

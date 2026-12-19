@@ -131,8 +131,9 @@ struct ABCOrderTests {
         #expect(throws: DecodingError.self) { try decode(withProcessed) }
 
         var withExtra = base
-        withExtra["additionalItems"] = [try #require(
-            JSONSerialization.jsonObject(with: JSONEncoder().encode(iron)))]
+        let encodedIron = try JSONEncoder().encode(iron)
+        let ironObject = try JSONSerialization.jsonObject(with: encodedIron)
+        withExtra["additionalItems"] = [try #require(ironObject)]
         #expect(throws: DecodingError.self) { try decode(withExtra) }
 
         var finale = base
@@ -199,7 +200,8 @@ struct ABCOrderTests {
         board[pos(1)] = .item(iron)
         var game = try gameWith(order, board: board)
         let before = game.station.credits
-        let delivery = try #require(game.deliver(orderID: order.id, now: now))
+        let outcome202 = game.deliver(orderID: order.id, now: now)
+        let delivery = try #require(outcome202)
         #expect(Set(delivery.positions) == [pos(0), pos(1)])
         #expect(game.board[pos(0)] == .empty && game.board[pos(1)] == .empty)
         #expect(delivery.reward == order.reward(at: now))
@@ -223,7 +225,8 @@ struct ABCOrderTests {
         board[producer] = .generator(Generator(chain: .miner, level: 1))
         for (index, id) in ids.enumerated() { board[pos(index)] = try drinkCell(id) }
         var game = try gameWith(order, board: board)
-        #expect(game.startKitchenProcessing(drink, at: (0..<ids.count).map(pos), now: now))
+        let outcome226 = game.startKitchenProcessing(drink, at: (0..<ids.count).map(pos), now: now)
+        #expect(outcome226)
         return game
     }
 
@@ -261,12 +264,14 @@ struct ABCOrderTests {
         var game = try processingGame(drink: juiceID, order: drink)
         #expect(game.station.orders.first?.kitchenOutputID == juiceID)
         #expect(game.orderReplacementCost(id: drink.id, now: now) == nil)
-        #expect(!game.replaceOrder(id: drink.id, now: now, maxCost: 100))
+        let outcome264 = game.replaceOrder(id: drink.id, now: now, maxCost: 100)
+        #expect(!outcome264)
         #expect(game.station.orders.first?.id == drink.id)
         #expect(try reload(game).orderReplacementCost(id: drink.id, now: now) == nil)
 
         var cancelled = game
-        #expect(cancelled.cancelProcessing(now: now + 5))
+        let outcome269 = cancelled.cancelProcessing(now: now + 5)
+        #expect(outcome269)
         #expect(cancelled.orderReplacementCost(id: drink.id, now: now + 5) == nil)
         #expect(try reload(cancelled).orderReplacementCost(id: drink.id, now: now + 5) == nil)
 
@@ -287,9 +292,11 @@ struct ABCOrderTests {
         board[pos(0)] = .item(Item(chain: .hydrofarm, level: 4))
         board[pos(1)] = .item(Item(chain: .hydrofarm, level: 5))
         var game = try gameWith(drink, board: board)
-        #expect(game.startProcessing(pos(0), pos(1), now: now))
+        let outcome290 = game.startProcessing(pos(0), pos(1), now: now)
+        #expect(outcome290)
         #expect(game.orderReplacementCost(id: drink.id, now: now) == 0)
-        #expect(game.replaceOrder(id: drink.id, now: now, maxCost: 0))
+        let outcome292 = game.replaceOrder(id: drink.id, now: now, maxCost: 0)
+        #expect(outcome292)
         #expect(game.station.orders.first?.kitchenOutputID == nil)
     }
 }

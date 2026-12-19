@@ -22,9 +22,8 @@ struct DairyConversionFlowTests {
         for (index, position) in milkPositions.enumerated() {
             let time = TimeInterval(index + 1)
             #expect(input.tap(at: position, cell: game.board[position], wasSelected: false, time: time) == nil)
-            let request = try #require(
-                input.tap(at: position, cell: game.board[position], wasSelected: true, time: time + 0.2)
-            )
+            let tapped = input.tap(at: position, cell: game.board[position], wasSelected: true, time: time + 0.2)
+            let request = try #require(tapped)
             #expect(request.result == .whippedCream)
             #expect(game.doubleTouch(at: request.position, expected: request.expected, now: now)
                 == .converted(from: milk, to: .whippedCream, at: position))

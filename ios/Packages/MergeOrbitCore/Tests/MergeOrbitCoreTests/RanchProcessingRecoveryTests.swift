@@ -30,7 +30,8 @@ struct RanchProcessingRecoveryTests {
         #expect(game.board == fullBoard)
         try #require(game.isRanchPending)
 
-        try #require(game.startKitchenProcessing(juiceID, at: inputs, now: now))
+        let outcome33 = game.startKitchenProcessing(juiceID, at: inputs, now: now)
+        try #require(outcome33)
         var runningBoard = fullBoard
         for position in inputs { runningBoard[position] = .empty }
         runningBoard[ranch] = .ranch
@@ -40,7 +41,8 @@ struct RanchProcessingRecoveryTests {
 
         // 창고가 비어 있어도 ABC 재료 세 칸은 모두 보드로 돌아가야 한다.
         #expect(game.storage.isEmpty)
-        #expect(!game.cancelProcessing(for: .mixer, now: now + 1))
+        let outcome43 = game.cancelProcessing(for: .mixer, now: now + 1)
+        #expect(!outcome43)
         #expect(game.board == runningBoard)
         #expect(game.storage.isEmpty)
         #expect(game.kitchenProcessingOutputID() == juiceID)
@@ -54,7 +56,8 @@ struct RanchProcessingRecoveryTests {
 
         try #require(game.store(from: storablePosition) == .success)
         #expect(game.board.emptyCount == 3)
-        try #require(game.cancelProcessing(for: .mixer, now: now + 3))
+        let outcome57 = game.cancelProcessing(for: .mixer, now: now + 3)
+        try #require(outcome57)
 
         var recoveredBoard = fullBoard
         recoveredBoard[ranch] = .ranch
@@ -104,12 +107,14 @@ struct RanchProcessingRecoveryTests {
         try #require(game.board.emptyCount == 0 && game.storage.count == game.storageCapacity)
         try #require(game.isRanchPending)
 
-        try #require(game.startKitchenProcessing(smoothieID, at: inputs, now: now))
+        let outcome107 = game.startKitchenProcessing(smoothieID, at: inputs, now: now)
+        try #require(outcome107)
         #expect(game.ranchPosition == ranch)
         try #require(game.board.emptyCount == 3)
         let runningBoard = game.board
 
-        #expect(!game.cancelProcessing(for: .mixer, now: now + 1))
+        let outcome112 = game.cancelProcessing(for: .mixer, now: now + 1)
+        #expect(!outcome112)
         #expect(game.board == runningBoard)
         #expect(game.storage == fullStorage)
 
@@ -124,7 +129,8 @@ struct RanchProcessingRecoveryTests {
         try #require(merged == .merged(into: .item(Item(chain: .miner, level: 2)),
                                        at: mergeTarget, clearedScrap: []))
         try #require(game.board.emptyCount == 4)
-        try #require(game.cancelProcessing(for: .mixer, now: now + 3))
+        let outcome127 = game.cancelProcessing(for: .mixer, now: now + 3)
+        try #require(outcome127)
 
         for ingredient in ingredients {
             #expect(BoardLayout.allPositions.filter { game.board[$0] == ingredient }.count == 1)
@@ -140,7 +146,8 @@ struct RanchProcessingRecoveryTests {
         var game = try missingCompletionGame(
             ingredients: [.item(Item(chain: .hydrofarm, level: 2)), .item(Item(chain: .hydrofarm, level: 3))],
             inputs: inputs, now: now)
-        try #require(game.startProcessing(inputs[0], inputs[1], now: now))
+        let outcome143 = game.startProcessing(inputs[0], inputs[1], now: now)
+        try #require(outcome143)
 
         // 두 칸이 비면 포자 농장과 화물 도크가 먼저 채우고 목장은 계속 기다린다.
         #expect(game.board.emptyCount == 0)
@@ -159,7 +166,8 @@ struct RanchProcessingRecoveryTests {
         let ingredients = try ["fruit-3", "beet", "vegetable-7"].map { try #require(Cell(ingredientID: $0)) }
         let inputs = (1...3).map { BoardPosition(column: $0, row: 7) }
         var game = try missingCompletionGame(ingredients: ingredients, inputs: inputs, now: now)
-        try #require(game.startKitchenProcessing(juiceID, at: inputs, now: now))
+        let outcome162 = game.startKitchenProcessing(juiceID, at: inputs, now: now)
+        try #require(outcome162)
 
         // 세 칸이 비면 포자·화물에 이어 남은 목장까지 모두 놓여 대기가 없다.
         #expect(game.board.emptyCount == 0)

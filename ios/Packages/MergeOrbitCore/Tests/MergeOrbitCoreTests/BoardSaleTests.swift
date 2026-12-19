@@ -20,12 +20,14 @@ struct BoardSaleTests {
         let before = game
         try #require(before.board.isStuck)
         #expect(MergeGame.salePrice(for: selected) == price)
-        try #require(game.sell(at: target, expected: selected))
+        let outcome23 = game.sell(at: target, expected: selected)
+        try #require(outcome23)
         board[target] = .empty
         for _ in 0..<2 {
             #expect(game.board == board)
             #expect(game.board.emptyCount == 1)
-            #expect(!game.sell(at: target, expected: selected))
+            let outcome28 = game.sell(at: target, expected: selected)
+            #expect(!outcome28)
             expectState(game, comparedTo: before, credited: price)
             game = try reload(game)
         }
@@ -50,9 +52,11 @@ struct BoardSaleTests {
             var game = MergeGame(board: board, energy: Energy(now: now))
             let before = game
             #expect(MergeGame.salePrice(for: cell) == price)
-            try #require(game.sell(at: target, expected: cell))
+            let outcome53 = game.sell(at: target, expected: cell)
+            try #require(outcome53)
             board[target] = .empty
-            #expect(!game.sell(at: target, expected: cell))
+            let outcome55 = game.sell(at: target, expected: cell)
+            #expect(!outcome55)
             #expect(game.board == board)
             expectState(game, comparedTo: before, credited: price)
         }
@@ -73,7 +77,8 @@ struct BoardSaleTests {
         var rng = FixedRandom(value: .max)
 
         var sold = issued
-        try #require(sold.sell(at: target, expected: stock))
+        let outcome76 = sold.sell(at: target, expected: stock)
+        try #require(outcome76)
         sold = try reload(sold)
         #expect(sold.board == board)
         #expect(sold.station.credits == initialCredits + saleCredits)
@@ -83,8 +88,10 @@ struct BoardSaleTests {
         let soldStation = sold.station
         #expect(sold.deliver(orderID: order.id, now: now, using: &rng) == nil)
         #expect(sold.station == soldStation)
-        #expect(!sold.sell(at: target, expected: stock))
-        try #require(sold.replaceOrder(id: order.id, now: restoredOrder.freeReplacementAt, maxCost: 0))
+        let outcome86 = sold.sell(at: target, expected: stock)
+        #expect(!outcome86)
+        let outcome87 = sold.replaceOrder(id: order.id, now: restoredOrder.freeReplacementAt, maxCost: 0)
+        try #require(outcome87)
         #expect(sold.station.orders.count == issued.station.orders.count)
         #expect(!sold.station.orders.contains { $0.id == order.id || $0.requiredCells.contains(stock) })
         #expect(sold.station.credits == initialCredits + saleCredits)
@@ -96,7 +103,8 @@ struct BoardSaleTests {
         #expect(receipt.credits == orderCredits)
         #expect(delivered.station.credits == initialCredits + orderCredits)
         let deliveredStation = delivered.station
-        #expect(!delivered.sell(at: target, expected: stock))
+        let outcome99 = delivered.sell(at: target, expected: stock)
+        #expect(!outcome99)
         #expect(delivered.deliver(orderID: order.id, now: now, using: &rng) == nil)
         #expect(delivered.station == deliveredStation)
         #expect(delivered.board == board)
@@ -114,9 +122,11 @@ struct BoardSaleTests {
         let before = game
         #expect(MergeGame.salePrice(for: game.board[target]) == 8)
         #expect(MergeGame.salePrice(for: game.board[other]) == 9)
-        try #require(game.sell(at: target, expected: levelEight))
+        let outcome117 = game.sell(at: target, expected: levelEight)
+        try #require(outcome117)
         expectState(game, comparedTo: before, credited: 8)
-        try #require(game.sell(at: other, expected: levelNine))
+        let outcome119 = game.sell(at: other, expected: levelNine)
+        try #require(outcome119)
         game = try reload(game)
         board[target] = .empty
         board[other] = .empty
@@ -136,7 +146,8 @@ struct BoardSaleTests {
             var game = MergeGame(board: board, energy: Energy(now: now))
             let before = game
             #expect(MergeGame.salePrice(for: cell) == nil)
-            #expect(!game.sell(at: target, expected: cell))
+            let outcome139 = game.sell(at: target, expected: cell)
+            #expect(!outcome139)
             #expect(game.board == before.board)
             expectState(game, comparedTo: before, credited: 0)
         }
@@ -153,9 +164,11 @@ struct BoardSaleTests {
             BoardPosition(column: 0, row: BoardLayout.rows),
             BoardPosition(column: Int.max, row: Int.min),
         ]
-        for position in invalid { #expect(!game.sell(at: position, expected: ore)) }
-        #expect(!game.sell(at: other, expected: ore))
-        #expect(!game.sell(at: target, expected: .item(Item(chain: .miner, level: 2))))
+        for position in invalid { let outcome156 = game.sell(at: position, expected: ore); #expect(!outcome156) }
+        let outcome157 = game.sell(at: other, expected: ore)
+        #expect(!outcome157)
+        let outcome158 = game.sell(at: target, expected: .item(Item(chain: .miner, level: 2)))
+        #expect(!outcome158)
         #expect(game.board == before.board)
         expectState(game, comparedTo: before, credited: 0)
     }
@@ -170,14 +183,17 @@ struct BoardSaleTests {
         var game = try restoredFixture(original, credits: Int.max - 9)
         try #require(game.station.credits == Int.max - 9)
         let before = game
-        #expect(!game.sell(at: other, expected: levelTwelve))
+        let outcome173 = game.sell(at: other, expected: levelTwelve)
+        #expect(!outcome173)
         #expect(game.board == before.board)
         expectState(game, comparedTo: before, credited: 0)
 
-        try #require(game.sell(at: target, expected: levelNine))
+        let outcome177 = game.sell(at: target, expected: levelNine)
+        try #require(outcome177)
         game = try reload(game)
         board[target] = .empty
-        #expect(!game.sell(at: other, expected: levelTwelve))
+        let outcome180 = game.sell(at: other, expected: levelTwelve)
+        #expect(!outcome180)
         #expect(game.board == board)
         expectState(game, comparedTo: before, credited: 9)
     }
@@ -190,12 +206,14 @@ struct BoardSaleTests {
         var game = try restoredFixture(original, credits: 7, pierCompleted: true)
         try #require(game.isRanchPending)
         let before = game
-        try #require(game.sell(at: target, expected: ore))
+        let outcome193 = game.sell(at: target, expected: ore)
+        try #require(outcome193)
         board[target] = .ranch
         #expect(game.board == board)
         #expect(!game.isRanchPending)
         game = try reload(game)
-        #expect(!game.sell(at: target, expected: ore))
+        let outcome198 = game.sell(at: target, expected: ore)
+        #expect(!outcome198)
         #expect(game.board == board)
         expectState(game, comparedTo: before, credited: 1)
     }

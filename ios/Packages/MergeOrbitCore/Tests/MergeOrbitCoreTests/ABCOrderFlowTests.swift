@@ -93,7 +93,8 @@ struct ABCOrderFlowTests {
         var early = game
         #expect(early.deliver(orderID: order.id, now: now) == nil)
         let mixed = [sproutB, apple, carrot] + (withIce ? [ice] : [])
-        #expect(game.startKitchenProcessing(drink, at: mixed, now: now))
+        let outcome96 = game.startKitchenProcessing(drink, at: mixed, now: now)
+        #expect(outcome96)
         for position in mixed { #expect(game.board[position] == .empty) }
         for (index, item) in order.items.enumerated() { #expect(game.board[pos(index, 6)] == .item(item)) }
         #expect(game.energy.current == startEnergy - 2)
@@ -128,7 +129,8 @@ struct ABCOrderFlowTests {
         #expect(game.kitchenProcessingOutputID() == nil)
 
         let deliveries = game.station.deliveries
-        let delivery = try #require(game.deliver(orderID: order.id, now: now + 100))
+        let outcome131 = game.deliver(orderID: order.id, now: now + 100)
+        let delivery = try #require(outcome131)
         #expect(delivery.order == started)
         #expect(delivery.order.id == order.id && delivery.order.items == order.items)
         #expect(delivery.order.kitchenOutputID == drink)

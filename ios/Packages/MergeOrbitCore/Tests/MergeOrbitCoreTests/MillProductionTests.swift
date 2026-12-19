@@ -66,7 +66,8 @@ struct MillProductionTests {
         #expect(!MillProduction.isUnlocked(game))
         let site = try #require(game.buildings.first { $0.id == garden })
         #expect(site.finishes)
-        try #require(game.build(site, now: now))
+        let outcome69 = game.build(site, now: now)
+        try #require(outcome69)
         #expect(game.buildings.first { $0.id == garden }?.isComplete == true)
         #expect(MillProduction.isUnlocked(game))
 

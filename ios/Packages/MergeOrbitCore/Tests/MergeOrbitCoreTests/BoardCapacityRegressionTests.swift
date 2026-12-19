@@ -20,7 +20,39 @@ private struct CapacityPlay {
         game.placePendingSpecials()
     }
 
+    // 수경 5 이상은 기존 `.item` 5~8이 과일 5~8과 같은 표현이다(채소 5부터는 별개).
+    // 실제 앱의 새 계열 생산 API로 과일 1단계를 얻어 단계마다 중간 품목을 확인하며 합친다.
+    mutating func makeFruit(stage: Int) throws -> BoardPosition {
+        let expected = try #require(Cell(ingredientID: "fruit-\(stage)"))
+        if stage == 1 {
+            let source = try #require(BoardLayout.allPositions.first {
+                game.board[$0] == .generator(Generator(chain: .hydrofarm))
+            })
+            if game.energy.current == 0 {
+                now += Energy.regenInterval
+                game.regenerateEnergy(now: now)
+            }
+            // 상위 비트는 모두 1이라 보너스 판정은 항상 빗나가고, Bool 판정에 쓰는 17번 비트만 꺼 과일을 고른다.
+            var fruitRng = FixedRandom(value: .max & ~(1 << 17))
+            let result = game.tapGeneratorCell(at: source, now: now, using: &fruitRng)
+            guard case .produced(let made, let position) = result, made == expected else {
+                throw PlayError.production
+            }
+            return position
+        }
+        let a = try makeFruit(stage: stage - 1)
+        let b = try makeFruit(stage: stage - 1)
+        guard case .merged(let into, _, _) = game.drag(from: a, to: b), into == expected,
+              game.board[b] == expected else { throw PlayError.merge }
+        return b
+    }
+
     mutating func make(_ item: Item) throws -> BoardPosition {
+        if item.chain == .hydrofarm, item.level >= 5 {
+            let position = try makeFruit(stage: item.level)
+            guard game.board[position] == .item(item) else { throw PlayError.merge }
+            return position
+        }
         if item.level == 1 {
             let source = try #require(BoardLayout.allPositions.first {
                 game.board[$0] == .generator(Generator(chain: item.chain))

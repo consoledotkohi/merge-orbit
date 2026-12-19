@@ -312,16 +312,20 @@ struct ProcessedOrderTests {
 
         let beforeDelivery = game.station
         let points = game.seasonPass.points
+        // 재료 칸 둘을 합친 철도 같은 철이다. 납품은 보드 순서상 앞선 철(합쳐진 칸)을 먼저 쓴다.
+        let mergedIronPosition = secondIngredientPosition
+        #expect(game.board[mergedIronPosition] == .item(iron))
         let result = game.deliver(orderID: mixed.id, now: afterReset, using: &rng)
         let delivery = try #require(result)
-        #expect(delivery.positions == [ironPosition, free])
+        #expect(delivery.positions == [mergedIronPosition, free])
         #expect(delivery.reward == OrderReward(credits: 36, experience: 12, darkMatter: 0))
         #expect(game.station.credits == beforeDelivery.credits + 36)
         #expect(game.station.experience == beforeDelivery.experience + 12)
         #expect(game.station.darkMatter == beforeDelivery.darkMatter)
         #expect(game.station.deliveries == beforeDelivery.deliveries + 1)
         #expect(game.seasonPass.points == points + mixed.value)
-        #expect(game.board[ironPosition] == .empty && game.board[free] == .empty)
+        #expect(game.board[mergedIronPosition] == .empty && game.board[free] == .empty)
+        #expect(game.board[ironPosition] == .item(iron))
         #expect(game.board[spareFirst] == .item(output.ingredients[0]))
         #expect(game.board[spareSecond] == .item(output.ingredients[1]))
         #expect(game.storage == storage)

@@ -165,7 +165,8 @@ struct ABCIssuanceTests {
         }
         #expect(alone.orderReplacementCost(id: drink.id, now: now) == 0)
         #expect(try reload(alone).orderReplacementCost(id: drink.id, now: now) == 0)
-        #expect(alone.replaceOrder(id: drink.id, now: now, maxCost: 0))
+        let outcome168 = alone.replaceOrder(id: drink.id, now: now, maxCost: 0)
+        #expect(outcome168)
         #expect(alone.station.orders.count == 1)
         #expect(alone.station.orders.first?.id != drink.id)
         #expect(alone.station.orders.first?.kitchenOutputID == nil)

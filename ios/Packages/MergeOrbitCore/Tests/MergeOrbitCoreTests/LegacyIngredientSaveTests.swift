@@ -122,7 +122,8 @@ struct LegacyIngredientSaveTests {
         #expect(single.positions(on: game.board) == [ironA])
 
         // 혼합 주문: 가치 6, 혼합이라 배율 3 → 금화 27, 경험치 9
-        let mixedDelivery = try #require(game.deliver(orderID: 9102, now: now))
+        let outcome125 = game.deliver(orderID: 9102, now: now)
+        let mixedDelivery = try #require(outcome125)
         #expect(mixedDelivery.positions == [ironA, cometPosition])
         #expect(mixedDelivery.reward.credits == 27)
         #expect(mixedDelivery.reward.experience == 9)
@@ -137,7 +138,8 @@ struct LegacyIngredientSaveTests {
         #expect(remaining.positions(on: game.board) == [ironB])
 
         // 단독 주문: 가치 2, 배율 2 → 금화 6, 경험치 2
-        let singleDelivery = try #require(game.deliver(orderID: 9101, now: now))
+        let outcome140 = game.deliver(orderID: 9101, now: now)
+        let singleDelivery = try #require(outcome140)
         #expect(singleDelivery.positions == [ironB])
         #expect(singleDelivery.reward.credits == 6)
         #expect(singleDelivery.reward.experience == 2)
@@ -199,7 +201,8 @@ struct LegacyIngredientSaveTests {
         let secondCell = BoardPosition(column: 1, row: 0)
         #expect(game.committedProcessingIngredients(for: .cometSorbet) == [legacyLevelThree, tomato])
         #expect(game.committedProcessingIngredients(for: .sproutPop) == nil)
-        #expect(game.cancelProcessing(for: .freezer, now: now + 10))
+        let outcome202 = game.cancelProcessing(for: .freezer, now: now + 10)
+        #expect(outcome202)
         #expect(game.committedProcessingIngredients(for: .cometSorbet) == nil)
 
         #expect(Set([game.board[firstCell], game.board[secondCell]]) == [.item(legacyLevelThree), .item(tomato)])
@@ -213,7 +216,8 @@ struct LegacyIngredientSaveTests {
         #expect(game.processingItem(for: .freezer) == nil)
         #expect(game.board.count(of: legacyLevelThree) == 1)
         #expect(game.board.count(of: tomato) == 1)
-        #expect(!game.cancelProcessing(for: .freezer, now: now + 10))
+        let outcome216 = game.cancelProcessing(for: .freezer, now: now + 10)
+        #expect(!outcome216)
     }
 
     @Test func legacySorbetShowsCommittedIngredientsUntilClaim() throws {
@@ -221,7 +225,8 @@ struct LegacyIngredientSaveTests {
         let readyAt = now + 45
         #expect(game.processingPhase(for: .freezer, now: readyAt) == .ready(.cometSorbet))
         #expect(game.committedProcessingIngredients(for: .cometSorbet) == [legacyLevelThree, tomato])
-        #expect(!game.cancelProcessing(for: .freezer, now: readyAt))
+        let outcome224 = game.cancelProcessing(for: .freezer, now: readyAt)
+        #expect(!outcome224)
         #expect(game.committedProcessingIngredients(for: .cometSorbet) == [legacyLevelThree, tomato])
         let firstCell = BoardPosition(column: 0, row: 0)
         #expect(game.claimProcessing(for: .freezer, now: readyAt) == .claimed(at: firstCell))
@@ -240,10 +245,12 @@ struct LegacyIngredientSaveTests {
         }
         #expect(ProcessedItem.cometSorbet.value == 12)
         #expect(game.committedProcessingIngredients(for: .cometSorbet) == nil)
-        #expect(game.startProcessing(first, second, now: now))
+        let outcome243 = game.startProcessing(first, second, now: now)
+        #expect(outcome243)
         game = try reload(game)
         #expect(game.committedProcessingIngredients(for: .cometSorbet) == [bottle, tomato])
-        #expect(game.cancelProcessing(for: .freezer, now: now + 10))
+        let outcome246 = game.cancelProcessing(for: .freezer, now: now + 10)
+        #expect(outcome246)
         #expect(game.board == board)
         #expect(game.storage.isEmpty)
     }

@@ -186,9 +186,11 @@ struct MergeGameProcessingTests {
         }
         for (index, recipe) in recipes.dropLast().enumerated() {
             #expect(game.isProcessingUnlocked(recipe))
-            #expect(game.startProcessing(recipePositions[index * 2 + 1], recipePositions[index * 2], now: now))
+            let outcome189 = game.startProcessing(recipePositions[index * 2 + 1], recipePositions[index * 2], now: now)
+            #expect(outcome189)
         }
-        #expect(!game.startProcessing(recipePositions[8], recipePositions[9], now: now))
+        let outcome191 = game.startProcessing(recipePositions[8], recipePositions[9], now: now)
+        #expect(!outcome191)
         #expect(game.board[recipePositions[8]] == board[recipePositions[8]])
         #expect(game.board[recipePositions[9]] == board[recipePositions[9]])
 
@@ -196,7 +198,8 @@ struct MergeGameProcessingTests {
         for recipe in recipes.dropLast() {
             #expect(game.processingItem(for: recipe.machine) == recipe)
         }
-        #expect(game.cancelProcessing(for: .pan, now: now + 1))
+        let outcome199 = game.cancelProcessing(for: .pan, now: now + 1)
+        #expect(outcome199)
         #expect(game.board[recipePositions[0]] == .item(ProcessedItem.mushroomSaute.ingredients[0]))
         #expect(game.board[recipePositions[1]] == .item(ProcessedItem.mushroomSaute.ingredients[1]))
         game.resume(now: now + 45)
@@ -254,9 +257,11 @@ struct MergeGameProcessingTests {
             station["construction"] = ["stages": ["12": 3]]
         }
         #expect(game.orderReplacementCost(id: order.id, now: now) == 0)
-        #expect(game.startProcessing(first, second, now: now))
+        let outcome257 = game.startProcessing(first, second, now: now)
+        #expect(outcome257)
         #expect(game.orderReplacementCost(id: order.id, now: now) == (orderOutput == recipe ? nil : 0))
-        #expect(game.cancelProcessing(for: .mixer, now: now))
+        let outcome259 = game.cancelProcessing(for: .mixer, now: now)
+        #expect(outcome259)
         #expect(game.orderReplacementCost(id: order.id, now: now) == (orderOutput == recipe ? nil : 0))
     }
 }

@@ -47,7 +47,8 @@ struct ABCProcessingTests {
     @Test func juiceUsesThreeCellsRunsFortyFiveSecondsAndClaimsKitchenCell() throws {
         var game = try makeGame(ingredients: juiceIngredients)
         #expect(game.isKitchenProcessingUnlocked(juiceID))
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome50 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome50)
         for index in 0..<3 { #expect(game.board[pos(index)] == .empty) }
         #expect(game.kitchenProcessingOutputID() == juiceID)
         #expect(game.kitchenProcessingPhase(now: now + 5) == .running(outputID: juiceID, remaining: 40))
@@ -65,7 +66,8 @@ struct ABCProcessingTests {
     @Test func smoothieUsesFourCellsInAnyOrder() throws {
         var game = try makeGame()
         let shuffled = [pos(3), pos(1), pos(0), pos(2)]
-        #expect(game.startKitchenProcessing(smoothieID, at: shuffled, now: now))
+        let outcome68 = game.startKitchenProcessing(smoothieID, at: shuffled, now: now)
+        #expect(outcome68)
         #expect(game.kitchenProcessingPhase(now: now) == .running(outputID: smoothieID, remaining: 45))
         #expect(game.kitchenProcessingPhase(now: now + 45)?.outputID == smoothieID)
         #expect(game.claimProcessing(now: now + 45) == .claimed(at: pos(0)))
@@ -75,7 +77,8 @@ struct ABCProcessingTests {
 
     @Test func legacyPhaseDoesNotPretendABCIsAProcessedItem() throws {
         var game = try makeGame(ingredients: juiceIngredients)
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome78 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome78)
         #expect(game.processingItem(for: .mixer) == nil)
         #expect(game.processingPhase(now: now + 10) == .running(remaining: 35))
         #expect(game.claimProcessing(now: now + 10) == .notReady)
@@ -93,18 +96,21 @@ struct ABCProcessingTests {
     @Test func firstTomatoJuiceStaysFifteenSecondsAfterABC() throws {
         var game = try makeGame(ingredients: juiceIngredients, extra: [(pos(4), .item(tomato)), (pos(6), .item(berry))])
         #expect(game.processingDuration(for: .mixer) == 15)
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome96 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome96)
         _ = game.kitchenProcessingPhase(now: now + 45)
         #expect(game.claimProcessing(now: now + 45) != .notReady)
         #expect(game.processingDuration(for: .mixer) == 15)
-        #expect(game.startProcessing(pos(4), pos(6), now: now + 46))
+        let outcome100 = game.startProcessing(pos(4), pos(6), now: now + 46)
+        #expect(outcome100)
         #expect(game.processingPhase(now: now + 46) == .running(remaining: 15))
         #expect(game.kitchenProcessingOutputID() == nil)
     }
 
     @Test func tomatoJuiceKeepsLegacyEncodingWithoutKitchenKey() throws {
         var game = try makeGame(ingredients: juiceIngredients, extra: [(pos(4), .item(tomato)), (pos(6), .item(berry))])
-        #expect(game.startProcessing(pos(4), pos(6), now: now))
+        let outcome107 = game.startProcessing(pos(4), pos(6), now: now)
+        #expect(outcome107)
         let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(game)) as? [String: Any])
         let job = try #require((json["processing"] as? [String: Any])?["job"] as? [String: Any])
         #expect(job["kitchen"] == nil)
@@ -130,7 +136,8 @@ struct ABCProcessingTests {
         var locked = try makeGame(stage: 2, ingredients: juiceIngredients)
         let lockedBoard = locked.board
         #expect(!locked.isKitchenProcessingUnlocked(juiceID))
-        #expect(!locked.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome133 = locked.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(!outcome133)
         #expect(locked.board == lockedBoard)
 
         var game = try makeGame(ingredients: juiceIngredients)
@@ -151,7 +158,8 @@ struct ABCProcessingTests {
             (juiceID, positions(3), .mixer, Date(timeIntervalSinceReferenceDate: .infinity)),
         ]
         for (id, spots, machine, time) in attempts {
-            #expect(!game.startKitchenProcessing(id, at: spots, on: machine, now: time), "\(id) \(spots.count) \(machine)")
+            let outcome154 = game.startKitchenProcessing(id, at: spots, on: machine, now: time)
+            #expect(!outcome154, "\(id) \(spots.count) \(machine)")
             #expect(game.board == before)
             #expect(game.kitchenProcessingOutputID() == nil)
             #expect(game.processingPhase(now: now) == .idle)
@@ -159,7 +167,8 @@ struct ABCProcessingTests {
 
         var wrong = try makeGame(ingredients: ["fruit-3", "beet", "vegetable-6"])
         let wrongBoard = wrong.board
-        #expect(!wrong.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome162 = wrong.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(!outcome162)
         #expect(wrong.board == wrongBoard)
     }
 
@@ -172,17 +181,22 @@ struct ABCProcessingTests {
         var game = try makeGame(
             ingredients: juiceIngredients, extra: secondSet + [(pos(4), .item(tomato)), (pos(6), .item(berry))]
         )
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome175 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome175)
         let running = game.board
-        #expect(!game.startProcessing(pos(4), pos(6), now: now + 1))
-        #expect(!game.startKitchenProcessing(juiceID, at: secondSet.map(\.0), now: now + 1))
+        let outcome177 = game.startProcessing(pos(4), pos(6), now: now + 1)
+        #expect(!outcome177)
+        let outcome178 = game.startKitchenProcessing(juiceID, at: secondSet.map(\.0), now: now + 1)
+        #expect(!outcome178)
         #expect(game.board == running)
         #expect(game.kitchenProcessingPhase(now: now + 1) == .running(outputID: juiceID, remaining: 44))
 
         var other = try makeGame(ingredients: juiceIngredients, extra: [(pos(4), .item(tomato)), (pos(6), .item(berry))])
-        #expect(other.startProcessing(pos(4), pos(6), now: now))
+        let outcome183 = other.startProcessing(pos(4), pos(6), now: now)
+        #expect(outcome183)
         let before = other.board
-        #expect(!other.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome185 = other.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(!outcome185)
         #expect(other.board == before)
         #expect(other.processingPhase(now: now) == .running(remaining: 15))
     }
@@ -193,9 +207,11 @@ struct ABCProcessingTests {
         var game = try makeGame()
         // 복구는 빈칸에 비`Item` 칸을 먼저 놓으므로 위치가 아니라 칸 구성이 같은지 본다.
         let before = counts(game.board)
-        #expect(game.startKitchenProcessing(smoothieID, at: positions(4), now: now))
+        let outcome196 = game.startKitchenProcessing(smoothieID, at: positions(4), now: now)
+        #expect(outcome196)
         game = try reload(game)
-        #expect(game.cancelProcessing(now: now + 10))
+        let outcome198 = game.cancelProcessing(now: now + 10)
+        #expect(outcome198)
         #expect(counts(game.board) == before)
         #expect(game.storage.isEmpty)
         #expect(game.kitchenProcessingOutputID() == nil)
@@ -204,12 +220,14 @@ struct ABCProcessingTests {
 
     @Test func cancelWithoutRoomKeepsTheJobAndEverythingElse() throws {
         var game = try makeGame(ingredients: juiceIngredients, packed: true)
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome207 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome207)
         for _ in 0..<3 { _ = game.tapGenerator(at: producer, now: now) }
         #expect(BoardLayout.allPositions.allSatisfy { game.board[$0] != .empty })
         let board = game.board
         let storage = game.storage
-        #expect(!game.cancelProcessing(now: now + 1))
+        let outcome212 = game.cancelProcessing(now: now + 1)
+        #expect(!outcome212)
         game = try reload(game)
         #expect(game.board == board)
         #expect(game.storage == storage)
@@ -218,8 +236,10 @@ struct ABCProcessingTests {
 
     @Test func cancelAfterCompletionIsRejected() throws {
         var game = try makeGame(ingredients: juiceIngredients)
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
-        #expect(!game.cancelProcessing(now: now + 45))
+        let outcome221 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome221)
+        let outcome222 = game.cancelProcessing(now: now + 45)
+        #expect(!outcome222)
         #expect(game.kitchenProcessingPhase(now: now + 45) == .ready(outputID: juiceID))
     }
 
@@ -227,7 +247,8 @@ struct ABCProcessingTests {
 
     @Test func claimWithFullBoardKeepsTheFinishedJob() throws {
         var game = try makeGame(ingredients: juiceIngredients, packed: true)
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome230 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome230)
         for _ in 0..<3 { _ = game.tapGenerator(at: producer, now: now) }
         let board = game.board
         #expect(game.claimProcessing(now: now + 45) == .boardFull)
@@ -239,7 +260,8 @@ struct ABCProcessingTests {
 
     @Test func claimBeforeFinishIsNotReady() throws {
         var game = try makeGame(ingredients: juiceIngredients)
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome242 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome242)
         #expect(game.claimProcessing(now: now + 44) == .notReady)
         #expect(game.kitchenProcessingPhase(now: now + 44) == .running(outputID: juiceID, remaining: 1))
     }
@@ -248,7 +270,8 @@ struct ABCProcessingTests {
 
     @Test func reloadRebasesClockAndKeepsFinishedJob() throws {
         var game = try makeGame()
-        #expect(game.startKitchenProcessing(smoothieID, at: positions(4), now: now))
+        let outcome251 = game.startKitchenProcessing(smoothieID, at: positions(4), now: now)
+        #expect(outcome251)
         game = try reload(game)
         let earlier = now - 600
         game.resume(now: earlier)
@@ -269,7 +292,8 @@ struct ABCProcessingTests {
 
     @Test func corruptPersistedKitchenJobsAreRejected() throws {
         var game = try makeGame(ingredients: juiceIngredients)
-        #expect(game.startKitchenProcessing(juiceID, at: positions(3), now: now))
+        let outcome272 = game.startKitchenProcessing(juiceID, at: positions(3), now: now)
+        #expect(outcome272)
 
         func edit(_ change: @escaping (inout [String: Any]) -> Void) throws -> Data {
             try corrupted(game) { json in
