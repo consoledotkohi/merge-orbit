@@ -179,7 +179,7 @@ struct KitchenCatalogDetailView: View {
                 }
                 Divider().padding(.vertical, 5)
                 Text("제작법").font(.jua(18)).accessibilityAddTraits(.isHeader)
-                Text("\(entry.machineName)에 \(entry.recipeLine)를 넣어 \(entry.name)을(를) 만들어요.")
+                Text("표시된 재료를 \(entry.machineName)에 넣고 가공해요.")
                     .font(.system(size: 14, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }

@@ -74,6 +74,12 @@ struct ItemSaleQuote: Equatable {
     let neededForOrder: Bool
 }
 
+struct KitchenRequirement: Identifiable {
+    let cell: Cell
+    var quantity: Int
+    var id: Cell { cell }
+}
+
 /** 머지 화면 상태. 게임 규칙은 MergeOrbitCore.MergeGame이 갖고, 여기서는 화면용 상태, 연출, 저장을 맡는다 */
 @MainActor
 @Observable
@@ -495,19 +501,13 @@ final class GameStore {
         return result
     }
 
-    // MARK: 믹서 · ABC 주스·스무디
+    // MARK: 주방 가공
 
-    /// 믹서기 ABC 결과 두 가지. 코어가 지원하는 ID만 쓴다.
-    static let kitchenRecipes: [KitchenBoardItem] = KitchenInputs.supportedOutputIDs.compactMap(KitchenBoardItem.init(id:))
-
-    /// 기기 하나의 현재 작업. 믹서기는 ABC > 기존 작업 > 대기 순서로 한 번만 판정한다.
-    /// 읽기 전용 사본으로 시간을 갱신하므로 뷰를 그리는 중에 `game`을 바꾸지 않는다.
+    /// 뷰를 그리는 동안 실제 게임 상태를 바꾸지 않는다.
     func processingJob(for machine: ProcessingMachine, at timestamp: Date) -> ProcessingJob {
         var snapshot = game
-        if machine == .mixer,
-           let phase = snapshot.kitchenProcessingPhase(now: timestamp),
-           let item = KitchenBoardItem(id: phase.outputID) {
-            return .kitchen(item, phase)
+        if let phase = snapshot.kitchenProcessingPhase(for: machine, now: timestamp) {
+            return .kitchen(phase.outputID, phase)
         }
         if let item = game.processingItem(for: machine) {
             return .legacy(item, snapshot.processingPhase(for: machine, now: timestamp))
@@ -526,44 +526,21 @@ final class GameStore {
     }
 
     /// 조합이 요구하는 칸을 종류별 수량으로 묶는다. 조합표 순서.
-    func kitchenRequirements(for item: KitchenBoardItem) -> [(cell: Cell, quantity: Int)] {
-        var groups: [(cell: Cell, quantity: Int)] = []
-        for cell in KitchenInputs.requiredCells(for: item.id) ?? [] {
+    func kitchenRequirements(for outputID: String) -> [KitchenRequirement] {
+        var groups: [KitchenRequirement] = []
+        for cell in KitchenInputs.requiredCells(for: outputID) ?? [] {
             if let index = groups.firstIndex(where: { $0.cell == cell }) {
                 groups[index].quantity += 1
             } else {
-                groups.append((cell, 1))
+                groups.append(KitchenRequirement(cell: cell, quantity: 1))
             }
         }
         return groups
     }
 
-    /// 새로 노출할 수 있는지: 믹서기가 해금됐고 보드에 신규 생산품 재료(사과·당근)가 모두 있을 때만 참이다.
-    func isKitchenRecipeAvailable(_ item: KitchenBoardItem) -> Bool {
-        guard game.isKitchenProcessingUnlocked(item.id) else { return false }
-        return kitchenRequirements(for: item).allSatisfy { group in
-            guard case .kitchen(let ingredient) = group.cell, ingredient.production != nil else { return true }
-            return game.board.count(of: ingredient) > 0
-        }
-    }
-
-    /// 목록에 보일 ABC 조합. 진행 중이거나 완성된 작업은 재료가 사라져도 항상 보인다.
-    /// 믹서기가 해금된 상태에서 실제 활성 주문이 이 음료를 요구하면 재료 준비 전에도 제작법을 볼 수 있다.
-    /// 보기만 허용하며 가공 시작은 `isKitchenRecipeAvailable`이 계속 실제 재료를 검증한다.
-    func isKitchenRecipeVisible(_ item: KitchenBoardItem) -> Bool {
-        game.kitchenProcessingOutputID() == item.id || isKitchenRecipeAvailable(item) || isKitchenRecipeOrdered(item)
-    }
-
-    private func isKitchenRecipeOrdered(_ item: KitchenBoardItem) -> Bool {
-        game.isKitchenProcessingUnlocked(item.id)
-            && game.station.orders.contains { $0.kitchenOutputID == item.id }
-    }
-
-    var visibleKitchenRecipes: [KitchenBoardItem] { Self.kitchenRecipes.filter(isKitchenRecipeVisible) }
-
-    func kitchenInputs(for item: KitchenBoardItem) -> [BoardPosition] {
+    func kitchenInputs(for outputID: String) -> [BoardPosition] {
         var inputs: [BoardPosition] = []
-        for cell in KitchenInputs.requiredCells(for: item.id) ?? [] {
+        for cell in KitchenInputs.requiredCells(for: outputID) ?? [] {
             guard let position = BoardLayout.allPositions.first(where: {
                 !inputs.contains($0) && game.board[$0] == cell
             }) else { return [] }
@@ -573,10 +550,13 @@ final class GameStore {
     }
 
     @discardableResult
-    func startKitchenProcessing(_ item: KitchenBoardItem) -> Bool {
-        guard isKitchenRecipeAvailable(item) else { return false }
-        let inputs = kitchenInputs(for: item)
-        guard !inputs.isEmpty, game.startKitchenProcessing(item.id, at: inputs, now: gameplayClock.now) else { return false }
+    func startKitchenProcessing(_ outputID: String) -> Bool {
+        guard let machine = ProcessingMachine.kitchenMachine(for: outputID),
+              game.isKitchenProcessingUnlocked(outputID) else { return false }
+        let inputs = kitchenInputs(for: outputID)
+        guard !inputs.isEmpty,
+              game.startKitchenProcessing(outputID, at: inputs, on: machine, now: gameplayClock.now)
+        else { return false }
         for position in inputs {
             removePiece(pieceID(at: position))
             if selected == position { selected = nil }
@@ -587,11 +567,12 @@ final class GameStore {
     }
 
     @discardableResult
-    func cancelKitchenProcessing(_ item: KitchenBoardItem) -> Bool {
-        guard game.kitchenProcessingOutputID() == item.id else { return false }
+    func cancelKitchenProcessing(_ outputID: String) -> Bool {
+        guard let machine = ProcessingMachine.kitchenMachine(for: outputID),
+              game.kitchenProcessingOutputID(for: machine) == outputID else { return false }
         let emptyBefore = BoardLayout.allPositions.filter { game.board[$0] == .empty }
         let storedBefore = game.storage.count
-        guard game.cancelProcessing(for: .mixer, now: gameplayClock.now) else { return false }
+        guard game.cancelProcessing(for: machine, now: gameplayClock.now) else { return false }
         for position in emptyBefore where game.board[position] != .empty {
             addPiece(at: position, entrance: .pop)
         }
@@ -602,9 +583,10 @@ final class GameStore {
     }
 
     @discardableResult
-    func claimKitchenProcessing(_ item: KitchenBoardItem) -> ProcessingClaimResult {
-        guard game.kitchenProcessingOutputID() == item.id else { return .notReady }
-        let result = game.claimProcessing(for: .mixer, now: gameplayClock.now)
+    func claimKitchenProcessing(_ outputID: String) -> ProcessingClaimResult {
+        guard let machine = ProcessingMachine.kitchenMachine(for: outputID),
+              game.kitchenProcessingOutputID(for: machine) == outputID else { return .notReady }
+        let result = game.claimProcessing(for: machine, now: gameplayClock.now)
         if case .claimed(let position) = result {
             addPiece(at: position, entrance: .pop)
             save()
@@ -1199,19 +1181,29 @@ final class GameStore {
     /** 사용 중인 더블 터치 첫 탭 기록을 비운다. 모달, 비활성, 화면 이탈 때 화면이 부른다 */
     func resetDoubleTouch() { doubleTouchInput.reset() }
 
-    /**
-     변환 결과가 지금 플레이 가능한 소비처로 이어지는지. 활성 주문이 그 재료(또는 합치기로 이어지는 결과)를
-     요구할 때만 참이다. 기획 카탈로그에 이름이 있다는 이유만으로는 참이 되지 않는다.
-     */
+    /// 변환 재료를 실제로 소비하는 주방 조합의 결과 ID를 모은다.
+    private static let kitchenOutputsByConversion = KitchenInputs.supportedOutputIDs.reduce(
+        into: [ConvertedIngredient: Set<String>]()
+    ) { outputs, outputID in
+        for case .converted(let ingredient) in KitchenInputs.requiredCells(for: outputID) ?? [] {
+            outputs[ingredient, default: []].insert(outputID)
+        }
+    }
+
+    /// 활성 주문 또는 해금된 제작법에서 소비할 수 있는 변환을 연결한다.
     func isDoubleTouchConnected(_ result: ConvertedIngredient) -> Bool {
         var current: ConvertedIngredient? = result
         while let ingredient = current {
             if game.station.orders.contains(where: { $0.requiredCells.contains(.converted(ingredient)) }) { return true }
-            // ABC 재료는 지금 시작할 수 있는 조합이 실제로 소비할 때만 연결한다.
-            if Self.kitchenRecipes.contains(where: { recipe in
-                isKitchenRecipeAvailable(recipe)
-                    && (KitchenInputs.requiredCells(for: recipe.id) ?? []).contains(.converted(ingredient))
-            }) { return true }
+            if Self.kitchenOutputsByConversion[ingredient]?.contains(where: { outputID in
+                guard game.isKitchenProcessingUnlocked(outputID) else { return false }
+                // ABC 음료는 기존처럼 사과와 당근이 준비되면 비트 변환을 안내한다.
+                guard outputID == "dish-mixer-021" || outputID == "dish-mixer-022" else { return true }
+                return kitchenRequirements(for: outputID).allSatisfy { group in
+                    guard case .kitchen(let input) = group.cell, input.production != nil else { return true }
+                    return boardCount(of: group.cell) > 0
+                }
+            }) == true { return true }
             current = ingredient.merged
         }
         return false

@@ -1131,9 +1131,8 @@ struct OrderRecipePopup: View {
         switch cell {
         case .item, .processed: true
         case .kitchen(let item):
-            item.production.flatMap { stageGridSource(for: $0.line) } != nil
-                || HydroFarmStages.entry(of: cell) != nil || item.recipe != nil
-        case .converted(let ingredient): ingredient == .beet
+            item.production != nil || item.recipe != nil
+        case .converted: true
         default: false
         }
     }
@@ -1163,6 +1162,9 @@ struct OrderRecipePopup: View {
 
     @AccessibilityFocusState private var titleFocused: Bool
     @State private var path: [Destination] = []
+    @State private var machineQuery = ""
+    @FocusState private var searchFocused: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var product: Cell {
         if case .product(let cell) = path.last { return cell }
@@ -1184,13 +1186,16 @@ struct OrderRecipePopup: View {
     var body: some View {
         OrderPopup(scrollID: AnyHashable(path), back: path.isEmpty ? nil : { path.removeLast() },
                    title: Text(title), titleFocus: $titleFocused, close: close) {
-            VStack(spacing: 12) {
+            LazyVStack(spacing: 12) {
                 if choosing {
                     ForEach(choices) { choice in
                         productButton(choice.cell, detail: choice.detail)
                     }
                 } else if let store, opensMachines, path.isEmpty {
-                    ProcessingMachineGrid(store: store) { path.append(.machine($0)) }
+                    ProcessingMachineGrid(store: store) {
+                        machineQuery = ""
+                        path.append(.machine($0))
+                    }
                 } else if let store, case .machine(let machine) = path.last {
                     machineRecipes(machine, store: store)
                 } else {
@@ -1208,6 +1213,10 @@ struct OrderRecipePopup: View {
         case .item(let item):
             switch recipe(item) {
             case .catalog:
+                if let store, let outputID = ProductionCatalog.id(forLegacy: item),
+                   let machine = ProcessingMachine.kitchenMachine(for: outputID) {
+                    kitchenRecipe(outputID, machine: machine, store: store)
+                }
                 if item.chain == .hydrofarm, let entry = HydroFarmStages.entry(of: product) {
                     source(for: item.chain)
                     HydroFarmIngredientRecipeView(entry: entry)
@@ -1235,7 +1244,7 @@ struct OrderRecipePopup: View {
                     store: store, item: item,
                     openIngredient: { path.append(.product(.item($0))) },
                     openActiveRecipe: { path.append(.product(.processed($0))) },
-                    openKitchenRecipe: { path.append(.product(.kitchen($0))) }
+                    openKitchenRecipe: { open($0) }
                 )
                 .id(item)
             }
@@ -1245,57 +1254,109 @@ struct OrderRecipePopup: View {
                 productionStages(currentEntry: entry)
             } else if let entry = HydroFarmStages.entry(of: product) {
                 HydroFarmIngredientRecipeView(entry: entry)
-            } else if let store {
-                KitchenMixerRecipeView(
-                    store: store, item: item,
-                    openIngredient: { open($0) },
-                    openActiveRecipe: { path.append(.product($0)) }
-                )
-                .id(item)
+            } else if let entry = item.production {
+                Text("생산원 · \(entry.line.generatorName) · \(entry.line.lineName) 계열")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                productionStages(currentEntry: entry)
+            } else if let store, let machine = ProcessingMachine.kitchenMachine(for: item.id) {
+                kitchenRecipe(item.id, machine: machine, store: store)
             }
         case .converted(.beet):
             BeetRecipeView()
+        case .converted(let ingredient):
+            conversionRecipe(ingredient)
         default:
             EmptyView()
+        }
+    }
+
+    private func kitchenRecipe(_ outputID: String, machine: ProcessingMachine, store: GameStore) -> some View {
+        KitchenRecipeView(
+            store: store, outputID: outputID, output: product, machine: machine,
+            openIngredient: { open($0) },
+            openActiveRecipe: { open($0) }
+        )
+        .id(outputID)
+    }
+
+    @ViewBuilder
+    private func conversionRecipe(_ ingredient: ConvertedIngredient) -> some View {
+        if let previous = ConvertedIngredient.allCases.first(where: { $0.merged == ingredient }) {
+            productButton(.converted(previous), detail: "같은 재료 2개 합치기")
+        } else if let source = DoubleTouchIngredient.allCases.first(where: { $0.result == ingredient }),
+                  let cell = source.assetNames.lazy.compactMap(Cell.init(ingredientID:)).first {
+            productButton(cell, detail: "더블 터치 · 에너지 \(DoubleTouchConversion.energyCost)개")
         }
     }
 
     /// 같은 화면을 연속으로 쌓지 않는다.
     private func open(_ cell: Cell) {
         guard path.last != .product(cell) else { return }
+        searchFocused = false
         path.append(.product(cell))
     }
 
     private func machineRecipes(_ machine: ProcessingMachine, store: GameStore) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let timestamp = store.gameplayTime
-            let active = store.game.processingItem(for: machine)
-            let phase = store.processingPhase(for: machine, at: timestamp)
-            let job = store.processingJob(for: machine, at: timestamp)
-            VStack(spacing: 8) {
-                ForEach(ProcessedItem.allCases.filter { $0.machine == machine }, id: \.self) { item in
-                    let detail: String? = if item == active {
-                        ProcessingPresentation.phaseText(phase)
-                    } else if !store.game.isProcessingUnlocked(item) {
-                        ProcessingPresentation.unlockText(for: item)
-                    } else {
-                        nil
-                    }
-                    productButton(.processed(item), detail: detail)
-                }
-                if machine == .mixer {
-                    // 신규 ABC는 필요한 신규 생산품이 보드에 있거나 작업이 진행 중일 때만 보인다.
-                    ForEach(store.visibleKitchenRecipes, id: \.id) { item in
-                        let detail: String? = if case .kitchen(let running, _) = job, running == item {
-                            job.phaseText
-                        } else {
-                            nil
+        let query = KitchenCatalogBrowser.normalize(machineQuery)
+        let recipes = KitchenCatalogBrowser.entries.filter {
+            ProcessingMachine.kitchenMachine(for: $0.id) == machine
+                && (query.isEmpty || KitchenCatalogBrowser.normalize($0.name).contains(query))
+        }
+        let kitchenID = store.game.kitchenProcessingOutputID(for: machine)
+        let activeID = kitchenID ?? store.game.processingItem(for: machine)?.rawValue
+
+        return LazyVStack(spacing: 8) {
+            machineSearchField
+            if recipes.isEmpty {
+                Text("검색 결과가 없어요.")
+                    .font(.footnote)
+            }
+            ForEach(recipes) { entry in
+                if let cell = Cell(ingredientID: entry.id) {
+                    if entry.id == activeID {
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let job = store.processingJob(for: machine, at: store.gameplayTime)
+                            productButton(cell, detail: job.phaseText)
+                                .accessibilityLabel(entry.name)
+                                .accessibilityValue(job.spokenPhaseText)
                         }
-                        productButton(.kitchen(item), detail: detail)
+                    } else if case .processed(let item) = cell {
+                        productButton(cell, detail: store.game.isProcessingUnlocked(item)
+                                      ? nil : ProcessingPresentation.unlockText(for: item))
+                    } else {
+                        productButton(cell, detail: store.game.isKitchenProcessingUnlocked(entry.id)
+                                      ? nil : "\(machine.unlockBuildingName) 완공 시 해금")
                     }
                 }
             }
         }
+    }
+
+    private var machineSearchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .accessibilityHidden(true)
+            TextField("가공품 이름 검색", text: $machineQuery)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($searchFocused)
+                .onSubmit { searchFocused = false }
+            if !machineQuery.isEmpty {
+                Button {
+                    machineQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("검색어 지우기")
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(minHeight: 44)
+        .background { ClaySurface(radius: 14, tone: .mint, elevation: .low) }
     }
 
     private func recipePanel<Inputs: View>(
@@ -1406,7 +1467,9 @@ struct OrderRecipePopup: View {
 
     private func productRow(_ cell: Cell, detail: String?, symbol: String?) -> some View {
         let title = if case .item(let item) = cell { itemTitle(item) } else { cell.orderName }
-        return RecipeMaterialCard(title: title, detail: detail, symbol: symbol) {
+        return RecipeMaterialCard(title: title, detail: detail,
+                                  symbol: textSize.isAccessibilitySize ? nil : symbol,
+                                  artSize: textSize.isAccessibilitySize ? 32 : 44) {
             OrderProductArt(cell: cell)
         }
     }
