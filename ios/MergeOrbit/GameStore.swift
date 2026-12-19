@@ -1043,6 +1043,13 @@ final class GameStore {
                                  source: source, cost: cost, balance: game.station.darkMatter)
     }
 
+    /** 확인창을 연 뒤 가격이 바뀌어 닫힌 경우의 안내. 지출 경로를 다시 거치지 않는다 */
+    func showCooldownQuoteChanged() {
+        showToast(Self.cooldownQuoteChangedMessage)
+    }
+
+    private static let cooldownQuoteChangedMessage = "대기 비용이 바뀌었어요. 다시 확인해 주세요"
+
     func showCooldownSkipShortfall() {
         showToast("다이아가 부족해요")
     }
@@ -1051,7 +1058,7 @@ final class GameStore {
     func skipCooldown(_ quote: CooldownSkipQuote, at timestamp: Date) -> Bool {
         guard UIApplication.shared.applicationState == .active else { return false }
         guard cooldownSkipQuote(for: quote.route, at: timestamp) == quote else {
-            showToast("대기 비용이 바뀌었어요. 다시 확인해 주세요")
+            showCooldownQuoteChanged()
             return false
         }
         guard quote.balance >= quote.cost else { return false }

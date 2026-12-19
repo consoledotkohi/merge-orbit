@@ -401,9 +401,14 @@ struct MergeScreen: View {
         guard cooldownConfirmation?.id == confirmation.id else { return }
         let timestamp = Date.now
         let quote = confirmation.value
-        let isCurrent = acceptsCooldownInput && store.cooldownSkipQuote(for: quote.route, at: timestamp) == quote
+        let accepts = acceptsCooldownInput
+        let isCurrent = accepts && store.cooldownSkipQuote(for: quote.route, at: timestamp) == quote
         dismissCooldownConfirmation()
-        guard isCurrent else { return }
+        guard isCurrent else {
+            // 입력이 열려 있는데 가격이 바뀌어 닫힌 경우만 안내한다 (지출 경로는 다시 거치지 않는다)
+            if accepts, UIApplication.shared.applicationState == .active { store.showCooldownQuoteChanged() }
+            return
+        }
         guard quote.balance >= quote.cost else {
             store.showCooldownSkipShortfall()
             return
