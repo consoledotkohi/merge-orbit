@@ -8,6 +8,8 @@ public enum Cell: Hashable, Codable, Sendable {
     case generator(Generator)
     /** 상단 캠프 완공 보상인 별빛 목장 생산기 */
     case ranch
+    /** 3장 빛버섯 정원 완공 보상인 별가루 제분소 생산기 */
+    case mill
     case special(SpecialGenerator)
     case energyBox(EnergyBox)
     case energyPiece(EnergyPiece)
@@ -17,7 +19,7 @@ public enum Cell: Hashable, Codable, Sendable {
     case kitchen(KitchenBoardItem)
 
     private enum SavedCase: String, CodingKey {
-        case empty, scrap, item, processed, generator, ranch, special, energyBox, energyPiece, converted, kitchen
+        case empty, scrap, item, processed, generator, ranch, mill, special, energyBox, energyPiece, converted, kitchen
     }
 
     private enum SavedPayload: String, CodingKey { case _0 }
@@ -37,6 +39,7 @@ public enum Cell: Hashable, Codable, Sendable {
         case .processed: self = .processed(try payload.decode(ProcessedItem.self, forKey: ._0))
         case .generator: self = .generator(try payload.decode(Generator.self, forKey: ._0))
         case .ranch: self = .ranch
+        case .mill: self = .mill
         case .special: self = .special(try payload.decode(SpecialGenerator.self, forKey: ._0))
         case .energyBox: self = .energyBox(try payload.decode(EnergyBox.self, forKey: ._0))
         case .energyPiece: self = .energyPiece(try payload.decode(EnergyPiece.self, forKey: ._0))
@@ -58,7 +61,7 @@ public enum Cell: Hashable, Codable, Sendable {
     /** 드래그로 옮길 수 있는 칸인지 */
     public var isMovable: Bool {
         switch self {
-        case .item, .processed, .generator, .ranch, .special, .energyBox, .energyPiece, .converted, .kitchen: true
+        case .item, .processed, .generator, .ranch, .mill, .special, .energyBox, .energyPiece, .converted, .kitchen: true
         case .empty, .scrap: false
         }
     }

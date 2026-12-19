@@ -286,6 +286,7 @@ struct VillageScreen: View {
         let unlock = VillageSite.unlock(for: building.name)
         let game = store.game
         let pending = (building.id == 21 && game.isRanchPending)
+            || (building.id == 35 && game.isMillPending)
             || game.pendingGeneratorChains.contains { $0.generatorUnlockBuildingName == building.name }
         return pending ? "\(unlock) · 보드 빈칸 대기" : unlock
     }
@@ -849,7 +850,7 @@ struct VillageSite {
         "보일러실": ("boiler-room", front, "에너지 x2"), "펭귄 마켓": ("penguin-market", frontRight, "생성기 추가 구매"),
         "버섯 착륙장": ("mushroom-pad", back, "무리무리, 화물 도크"), "포자 농장": ("spore-farm", left, "프라이팬"),
         "상단 캠프": ("caravan-camp", right, "꾸물 상단, 선호 보너스"), "할머니의 오두막": ("grandma-hut", frontLeft, "보급 상자 Lv2"),
-        "나무 위 숙소": ("treehouse", front, "주민 입주"), "빛버섯 정원": ("glow-garden", frontRight, ""),
+        "나무 위 숙소": ("treehouse", front, "주민 입주"), "빛버섯 정원": ("glow-garden", frontRight, "별가루 제분소"),
         "구름 부두": ("cloud-pier", back, "옥토 선장"), "화물 도킹베이": ("cargo-bay", left, ""),
         "고래 정박지": ("whale-mooring", right, "루미웨일"), "상인 길드": ("merchant-guild", frontLeft, "급행 주문"),
         "터빈 발전탑": ("turbine-tower", front, "에너지 x4"), "하이퍼링크 사 지점": ("hyperlink-branch", frontRight, "라이벌, 창고 +1"),

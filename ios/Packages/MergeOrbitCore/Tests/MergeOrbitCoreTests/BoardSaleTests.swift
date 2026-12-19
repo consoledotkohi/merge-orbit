@@ -127,7 +127,7 @@ struct BoardSaleTests {
     @Test func protectedCellsCannotBeSold() {
         let protected: [Cell] = [
             .empty, .scrap, .item(.lighthouseEmber), .generator(Generator(chain: .miner)),
-            .ranch, .special(SpecialGenerator(kind: .crate, level: 1)),
+            .ranch, .mill, .special(SpecialGenerator(kind: .crate, level: 1)),
             .energyBox(EnergyBox()), .energyPiece(.hundred),
         ]
         for cell in protected {

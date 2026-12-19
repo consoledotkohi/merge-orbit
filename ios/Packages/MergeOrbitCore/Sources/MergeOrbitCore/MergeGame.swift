@@ -126,7 +126,7 @@ public struct MergeGame: Codable, Sendable {
             board[to] = source
             board[from] = .empty
             return .moved
-        case .item, .processed, .generator, .ranch, .special, .energyBox, .energyPiece, .converted, .kitchen:
+        case .item, .processed, .generator, .ranch, .mill, .special, .energyBox, .energyPiece, .converted, .kitchen:
             board[to] = source
             board[from] = target
             return .swapped
@@ -304,11 +304,16 @@ public struct MergeGame: Codable, Sendable {
     ) -> CellProduceResult {
         guard BoardLayout.contains(position) else { return .notAGenerator }
         let generator: Generator?
+        var isMill = false
         switch board[position] {
         case .generator(let source):
             generator = source
         case .ranch where usesNewProductionLines:
             generator = nil
+        case .mill where usesNewProductionLines && MillProduction.isUnlocked(self):
+            // 정원 완공 전에는 목장과 달리 에너지·난수를 쓰지 않고 생산기가 아닌 칸으로 본다.
+            generator = nil
+            isMill = true
         default:
             return .notAGenerator
         }
@@ -353,7 +358,13 @@ public struct MergeGame: Codable, Sendable {
                 cell = .item(item)
             }
         } else {
-            let line: ProductionLine = (rng.next() & 1) == 0 ? .poultry : .meat
+            let line: ProductionLine
+            if isMill {
+                guard let chosen = MillProduction.chooseLine(for: self, using: &rng) else { return .notAGenerator }
+                line = chosen
+            } else {
+                line = (rng.next() & 1) == 0 ? .poultry : .meat
+            }
             let stage = min(level, ProductionLine.maximumLevel)
             guard let output = Cell(ingredientID: "\(line.rawValue)-\(stage)") else {
                 return .notAGenerator
@@ -614,7 +625,7 @@ public struct MergeGame: Codable, Sendable {
             case .whippedCream, .beetSprout, .groundBeef, .cornKernels, .appleSlices: return 1
             }
         case .processed: return 1
-        case .item, .empty, .scrap, .generator, .ranch, .special, .energyBox, .energyPiece: return nil
+        case .item, .empty, .scrap, .generator, .ranch, .mill, .special, .energyBox, .energyPiece: return nil
         }
     }
 
@@ -809,7 +820,7 @@ public struct MergeGame: Codable, Sendable {
         let freePositions = BoardLayout.allPositions.filter {
             switch board[$0] {
             case .empty, .item, .processed, .energyBox, .energyPiece, .converted, .kitchen: true
-            case .scrap, .generator, .ranch, .special: false
+            case .scrap, .generator, .ranch, .mill, .special: false
             }
         }
         let items = freePositions
@@ -928,6 +939,15 @@ extension MergeGame {
         station.projects.completed(Building.icePier) && ranchPosition == nil
     }
 
+    /// 별가루 제분소도 보드 안에서만 이동하므로 저장된 칸으로 지급 여부를 확인한다.
+    public var millPosition: BoardPosition? {
+        BoardLayout.allPositions.first { board[$0] == .mill }
+    }
+
+    public var isMillPending: Bool {
+        MillProduction.isUnlocked(self) && millPosition == nil
+    }
+
     /// 완공한 이전 저장에서 지급을 기다리는 생성기 계열을 건물 순서로 반환한다.
     public var pendingGeneratorChains: [ItemChain] {
         let completed = [Building.auroraSprings, Building.mushroomLanding].filter {
@@ -950,6 +970,9 @@ extension MergeGame {
         }
         if isRanchPending, let spot = board.nearestEmpty(to: anchor) {
             board[spot] = .ranch
+        }
+        if isMillPending, let spot = board.nearestEmpty(to: anchor) {
+            board[spot] = .mill
         }
     }
 

@@ -1128,10 +1128,16 @@ struct OrderRecipePopup: View {
         }
     }
 
-    private static func stageGridSource(for line: ProductionLine) -> ItemChain? {
+    private enum StageSource {
+        case chain(ItemChain)
+        case mill
+    }
+
+    private static func stageGridSource(for line: ProductionLine) -> StageSource? {
         switch line {
-        case .drink, .iceCream: .cometTank
-        case .mushroom, .dumpling: .sporeFarm
+        case .drink, .iceCream: .chain(.cometTank)
+        case .mushroom, .dumpling: .chain(.sporeFarm)
+        case .dough, .noodle: .mill
         default: nil
         }
     }
@@ -1194,8 +1200,8 @@ struct OrderRecipePopup: View {
                     HydroFarmIngredientRecipeView(entry: entry)
                 } else if let id = ProductionCatalog.id(forLegacy: item),
                           let entry = ProductionCatalog.entry(id: id),
-                          let chain = Self.stageGridSource(for: entry.line) {
-                    source(for: chain, line: entry.line)
+                          let origin = Self.stageGridSource(for: entry.line) {
+                    stageSource(origin, line: entry.line)
                     productionStages(currentEntry: entry)
                 } else {
                     source(for: item.chain)
@@ -1221,8 +1227,8 @@ struct OrderRecipePopup: View {
                 .id(item)
             }
         case .kitchen(let item):
-            if let entry = item.production, let chain = Self.stageGridSource(for: entry.line) {
-                source(for: chain, line: entry.line)
+            if let entry = item.production, let origin = Self.stageGridSource(for: entry.line) {
+                stageSource(origin, line: entry.line)
                 productionStages(currentEntry: entry)
             } else if let entry = HydroFarmStages.entry(of: product) {
                 HydroFarmIngredientRecipeView(entry: entry)
@@ -1288,6 +1294,32 @@ struct OrderRecipePopup: View {
                 .accessibilityHidden(true)
             productRow(.item(result), detail: "결과", symbol: nil)
         }
+    }
+
+    @ViewBuilder private func stageSource(_ origin: StageSource, line: ProductionLine) -> some View {
+        switch origin {
+        case .chain(let chain): source(for: chain, line: line)
+        case .mill: millSource(line: line)
+        }
+    }
+
+    private func millSource(line: ProductionLine) -> some View {
+        let name = Text(line.generatorName).font(.jua(.subheadline))
+        let game = store?.game
+        let availability: String
+        if game?.isMillPending == true {
+            availability = " · 완공, 보드 빈칸 대기"
+        } else if let game, game.millPosition == nil {
+            availability = " · 잠김 (3장 빛버섯 정원 완공)"
+        } else {
+            availability = ""
+        }
+        let percent = line == .dough ? MillProduction.doughPercent : MillProduction.noodlePercent
+        let probability = game?.millPosition != nil ? " · 생산 확률 \(percent)%" : ""
+        return Text("생산원 · \(name)\(availability)\n\(line.lineName) 계열\(probability)")
+            .font(.subheadline)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func source(for chain: ItemChain, line: ProductionLine? = nil) -> some View {

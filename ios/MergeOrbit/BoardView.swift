@@ -137,6 +137,9 @@ struct BoardView: View {
                     if cell == .ranch, !isSelected {
                         Button("별빛 목장 이동을 위해 선택") { store.selected = position }
                     }
+                    if cell == .mill, !isSelected {
+                        Button("별가루 제분소 이동을 위해 선택") { store.selected = position }
+                    }
                     if isSelected, let result = store.accessibilityDoubleTouchResult(at: position) {
                         Button("변환 결과 \(result.displayName), 에너지 \(DoubleTouchConversion.energyCost)개 사용") {
                             store.convertWithAccessibility(at: position, expected: cell)
@@ -237,6 +240,7 @@ struct BoardView: View {
         case .processed: ("가공품을 이 칸으로 이동", "가공품과 자리 바꾸기")
         case .kitchen: ("주방 재료를 이 칸으로 이동", "주방 재료와 자리 바꾸기")
         case .ranch: ("별빛 목장을 이 칸으로 이동", "별빛 목장과 자리 바꾸기")
+        case .mill: ("별가루 제분소를 이 칸으로 이동", "별가루 제분소와 자리 바꾸기")
         default: nil
         }
     }
@@ -251,6 +255,7 @@ struct BoardView: View {
         case .kitchen(let item): "\(item.displayName), 주방 재료, 보드에 \(store.game.board.count(of: item))개"
         case .generator(let generator): "\(generator.name), \(generator.level)단계, 생성기"
         case .ranch: "별빛 목장, 1단계, 생성기"
+        case .mill: "별가루 제분소, 1단계, 생성기"
         case .special(let source) where source.kind == .starlightLens: source.name
         case .special(let source): "\(source.name), 남은 횟수 \(source.remaining(at: store.now))"
         case .energyBox(let box): "에너지 상자, 남은 \(box.remainingDrops)회"
@@ -276,7 +281,7 @@ struct BoardView: View {
             [store.accessibilityDoubleTouchResult(at: position) != nil ? "동작 목록에서 가공 재료로 변환할 수 있어요" : "",
              mergeHint(for: cell)].filter { !$0.isEmpty }.joined(separator: ". ")
         case .energyBox: "활성화하면 에너지 조각을 꺼내요"
-        case .ranch:
+        case .ranch, .mill:
             "활성화하면 생산해요. 동작 목록에서 이동용으로 선택할 수 있어요"
         case .energyPiece:
             isSelected && store.isEnergyPieceArmed ? "활성화하면 에너지를 받아요" : "활성화해서 조각을 선택해요"
@@ -521,6 +526,8 @@ struct CellContent: View {
                                   tierColor: generator.chain.tint, side: side)
                 case .ranch:
                     GeneratorView(artName: "base-star-ranch", level: 1, side: side)
+                case .mill:
+                    GeneratorView(artName: "base-stardust-mill", level: 1, side: side)
                 case .energyBox(let box):
                     EnergyBoxArt()
                         .overlay(alignment: .bottomTrailing) {

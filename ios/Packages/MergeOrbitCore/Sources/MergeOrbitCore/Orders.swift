@@ -70,7 +70,15 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
 
     fileprivate static func acceptsProduction(_ item: KitchenBoardItem) -> Bool {
-        item.production?.line == .iceCream || item.production?.line == .dumpling
+        switch item.production?.line {
+        case .iceCream, .dumpling, .dough, .noodle: true
+        default: false
+        }
+    }
+
+    /// 별가루 제분소 생산품(반죽·생면). 신규 발급은 정원 완공 뒤에만 허용하고, 저장된 주문은 복원한다.
+    fileprivate static func isMillProduction(_ item: KitchenBoardItem) -> Bool {
+        item.production?.line == .dough || item.production?.line == .noodle
     }
 
     /// 신규 발급 전용. 앞당겨 열린 2장 포자·만두와 3장 화물 주문만 그 장에 이미 등장한 손님이 기존 순번(짝수·홀수)으로 대신 찾아온다.
@@ -90,7 +98,14 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         return order
     }
 
-    private var productionChain: ItemChain { productionItem?.production?.line == .dumpling ? .sporeFarm : .cometTank }
+    /// 호환용 `item`과 손님 배정에만 쓰는 대체 체인. 실제 품목은 `productionItem`이다.
+    /// 반죽·생면은 3장 이후에도 `.sporeFarm`으로 보아 기존 짝수·홀수 순으로 무리무리·꾸물 상단이 맡는다.
+    private var productionChain: ItemChain {
+        switch productionItem?.production?.line {
+        case .dumpling, .dough, .noodle: .sporeFarm
+        default: .cometTank
+        }
+    }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -214,6 +229,8 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public var guestName: String { guest.name }
     public var hasPreferenceBonus: Bool {
         guard preferencesUnlocked == true else { return false }
+        // 제분소 재고 주문은 대체 체인이 선호 목록에 겹쳐도 선호 보너스를 받지 않는다.
+        if let productionItem, Self.isMillProduction(productionItem) { return false }
         let preferred: Set<ItemChain>
         switch guest {
         case .pengla: preferred = [.cometTank, .hydrofarm]
@@ -811,10 +828,12 @@ public struct StationProgress: Codable, Equatable, Sendable {
                                    changingRequest: Bool = false) -> KitchenBoardItem? {
         let reserved = orders.indices.filter { $0 != index }.flatMap { orders[$0].requiredCells }
         let previous = changingRequest ? index.map { orders[$0].requiredCells } ?? [] : []
+        let millOpen = projects.completed(MillProduction.unlockBuildingID)
         var counts = Dictionary(reserved.map { ($0, 1) }, uniquingKeysWith: +)
         let stock = BoardLayout.allPositions.compactMap { position -> (KitchenBoardItem, Int)? in
             let cell = board[position]
             guard case .kitchen(let item) = cell, SupplyOrder.acceptsProduction(item),
+                  millOpen || !SupplyOrder.isMillProduction(item),
                   let level = item.production?.level, !previous.contains(cell) else { return nil }
             if let count = counts[cell], count > 0 {
                 counts[cell] = count - 1

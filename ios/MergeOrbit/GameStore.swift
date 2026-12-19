@@ -275,7 +275,7 @@ final class GameStore {
         case .special:
             selected = position
             openSpecial(at: position)
-        case .generator, .ranch:
+        case .generator, .ranch, .mill:
             selected = position
             produce(at: position)
         case .item, .processed, .converted, .kitchen:
@@ -760,7 +760,8 @@ final class GameStore {
             if selected == piece.position { selected = nil }
         }
         if game.storage.count != storageCount { storageBumpToken += 1 }
-        for position in BoardLayout.allPositions where game.board[position].isMovable && game.board[position] != .ranch {
+        for position in BoardLayout.allPositions where game.board[position].isMovable
+            && game.board[position] != .ranch && game.board[position] != .mill {
             if let id = pieceID(at: position) {
                 if pieces[id]?.cell != game.board[position] { pieces[id]?.cell = game.board[position] }
             } else {
@@ -1149,7 +1150,7 @@ final class GameStore {
         // 생성기 레벨업은 고단계 아이템만큼 화려하게
         case .generator(let generator): (generator.chain, min(generator.chain.maximumLevel, generator.level + 4))
         case .special(let source): (.relic, source.level + 3)
-        case .empty, .scrap, .processed, .converted, .kitchen, .energyBox, .energyPiece, .ranch: (.miner, 1)
+        case .empty, .scrap, .processed, .converted, .kitchen, .energyBox, .energyPiece, .ranch, .mill: (.miner, 1)
         }
     }
 
@@ -1243,7 +1244,7 @@ final class GameStore {
         for position in BoardLayout.allPositions {
             let cell = game.board[position]
             switch cell {
-            case .ranch: break
+            case .ranch, .mill: break
             case .generator(let generator) where generator.chain == .sporeFarm || generator.chain == .cargoDock: break
             default: continue
             }

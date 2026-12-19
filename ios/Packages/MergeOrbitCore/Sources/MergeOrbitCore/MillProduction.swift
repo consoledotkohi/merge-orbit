@@ -2,7 +2,7 @@
 ///
 /// 3장 「빛버섯 정원」(`Building.garden`)을 완공하면 열린다. 판정은 저장된 건물 완공 상태만 보므로
 /// 이미 정원을 완공한 기존 저장도 장 번호와 무관하게 같은 결과를 낸다.
-/// 이 파일은 확률과 해금 판정만 준비하며 실제 생산 연결은 별도 작업이다.
+/// 생산 연결은 `Cell.mill`이 탭될 때 `MergeGame.tapGeneratorCell`에서 이 판정을 부른다.
 public enum MillProduction {
     public static let doughPercent = 50
     public static let noodlePercent = 100 - doughPercent

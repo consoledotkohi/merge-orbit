@@ -785,7 +785,7 @@ private struct InfoBar: View {
 
     private func isStandardGenerator(_ cell: Cell?) -> Bool {
         switch cell {
-        case .generator, .ranch: true
+        case .generator, .ranch, .mill: true
         default: false
         }
     }
@@ -831,6 +831,7 @@ private struct InfoBar: View {
         let chains = game.pendingGeneratorChains
         var names = chains.map(\.generatorName)
         if game.isRanchPending { names.append("별빛 목장") }
+        if game.isMillPending { names.append("별가루 제분소") }
         guard let first = names.first else { return nil }
         let visible: String
         if names.count > 1 {
@@ -839,7 +840,7 @@ private struct InfoBar: View {
             let shortName = switch chains.first {
             case .sporeFarm: "포자 농장"
             case .cargoDock: "화물 도크"
-            case nil: "목장"
+            case nil: game.isMillPending ? "제분소" : "목장"
             default: first
             }
             visible = "\(shortName) · 빈칸 필요"
@@ -923,6 +924,8 @@ private struct InfoBar: View {
             ("\(generator.name) \(generator.level)단계", generatorDetail)
         case .ranch:
             ("별빛 목장 1단계", generatorDetail)
+        case .mill:
+            ("별가루 제분소 1단계", generatorDetail)
         case .special(let source):
             (source.name, specialDetail(source))
         case .energyBox(let box):
@@ -938,7 +941,7 @@ private struct InfoBar: View {
         let details = [summary.0, summary.1, pending?.spoken ?? ""]
             .filter { !$0.isEmpty }.joined(separator: ". ")
         let titleFont: Font = switch selection {
-        case .item, .processed, .generator, .ranch, .special, .energyBox, .energyPiece: .jua(.subheadline)
+        case .item, .processed, .generator, .ranch, .mill, .special, .energyBox, .energyPiece: .jua(.subheadline)
         default: .system(.subheadline, design: .rounded, weight: .heavy)
         }
         return HStack(spacing: 0) {
@@ -1010,7 +1013,7 @@ private struct InfoBar: View {
         switch selection {
         case .item, .processed, .converted, .kitchen, .special, .energyBox, .energyPiece:
             return false
-        case .generator, .ranch:
+        case .generator, .ranch, .mill:
             return true
         default:
             guard !game.station.orders.contains(where: { $0.isReady(on: game.board) }) else { return false }
