@@ -926,7 +926,8 @@ extension MergeGame {
             }
         }
         placePendingProducers()
-        station.prepareOrderBatch(board: board, chapter: chapter, now: energy.lastRegenAt)
+        station.prepareOrderBatch(board: board, chapter: chapter, now: energy.lastRegenAt,
+                                  kitchen: kitchenOrderContext(now: energy.lastRegenAt))
         station.issueFinaleIfNeeded(board: board, chapter: chapter, now: energy.lastRegenAt)
         // 자정 갱신을 쓰던 저장은 첫 갱신 때 실행 시각을 함께 보고 05시 기준으로 옮긴다 (StationProgress.migrateResetSchedule)
         // 특수 생성기 도입 전에 창고를 완성한 저장에는 현재 단계의 상자만 보충한다.
@@ -1046,8 +1047,17 @@ extension MergeGame {
         return true
     }
 
+    private func kitchenOrderContext(now: Date) -> KitchenOrderContext? {
+        guard (tutorialDropsRemaining ?? 0) == 0 else { return nil }
+        let outputs = ProcessingMachine.allCases.compactMap { machine in
+            kitchenProcessingOutputID(for: machine) ?? processingItem(for: machine)?.rawValue
+        }
+        return KitchenOrderContext(energy: energy.regenerated(now: now).current, storage: storage,
+                                   pendingOutputs: outputs)
+    }
+
     public mutating func refreshDay(now: Date) {
-        station.refreshOrders(board: board, chapter: chapter, now: now)
+        station.refreshOrders(board: board, chapter: chapter, now: now, kitchen: kitchenOrderContext(now: now))
     }
 
     public mutating func deliver(orderID: Int, now: Date) -> Delivery? {
@@ -1060,7 +1070,9 @@ extension MergeGame {
     ) -> Delivery? {
         refreshDay(now: now)
         let oldLevel = station.level
-        guard let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now) else { return nil }
+        let kitchen = kitchenOrderContext(now: now)
+        guard let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now, kitchen: kitchen)
+        else { return nil }
         placePendingProducers()
         // 시즌 패스 포인트 = 주문 아이템 가치 합 (2^(단계-1))
         startSeasonIfNeeded(now: now)
