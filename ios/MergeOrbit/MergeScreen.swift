@@ -884,7 +884,7 @@ private struct InfoBar: View {
         let current = offer
         let selection = store.selected.map { store.game.board[$0] }
         let opensEnergy = canOpenEnergy(for: selection)
-        Button {
+        return Button {
             if let current {
                 openCooldownConfirmation(current)
             } else if opensEnergy {

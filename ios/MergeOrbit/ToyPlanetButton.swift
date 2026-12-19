@@ -86,7 +86,7 @@ struct ToyPlanetButton: View {
     var body: some View {
         Button(action: action) {
             let pointSize = min(labelSize, 20)
-            GeometryReader { proxy in
+            return GeometryReader { proxy in
                 if let tabIconSize {
                     let artworkSide = tabIconSize * kind.tabArtwork.scale
                     artwork
