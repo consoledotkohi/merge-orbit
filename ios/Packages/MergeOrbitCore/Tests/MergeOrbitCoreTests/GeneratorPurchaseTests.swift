@@ -33,7 +33,69 @@ private func rejected(_ game: inout MergeGame, _ quote: GeneratorPurchaseQuote,
     #expect(game.storage == before.storage)
 }
 
+// 조기 지급 이전에 완공한 단계를 저장 형식으로 고정한 이전 저장을 만든다.
+private func legacyMarketSave(board: Board, stages: [Int: Int], credits: Int, chapter: Int) throws -> MergeGame {
+    let original = MergeGame(board: board, energy: Energy(now: now), chapter: chapter)
+    var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+    var station = try #require(json["station"] as? [String: Any])
+    station["construction"] = ["stages": Dictionary(uniqueKeysWithValues: stages.map { (String($0.key), $0.value) })]
+    json["station"] = station
+    let saved = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: json))
+    return try funded(saved, credits: credits, dark: saved.station.darkMatter, chapter: chapter)
+}
+
 struct GeneratorPurchaseTests {
+    @Test(arguments: [(ItemChain.sporeFarm, 2), (ItemChain.cargoDock, 3)])
+    func legacyFullBoardGrantsMissingChainThenChargesPurchaseOnce(_ sample: (ItemChain, Int)) throws {
+        let (missing, chapter) = sample
+        let source = BoardPosition(column: 0, row: 0)
+        let firstFree = BoardPosition(column: 1, row: 0)
+        let secondFree = BoardPosition(column: 2, row: 0)
+        var board = Board()
+        for p in BoardLayout.allPositions { board[p] = .item(Item(chain: .miner, level: 1)) }
+        board[source] = .generator(Generator(chain: .miner))
+        board[BoardPosition(column: 3, row: 7)] = .ranch
+        var stages = [21: 3, 23: 3, 25: 3]
+        if missing == .cargoDock {
+            board[BoardPosition(column: 3, row: 6)] = .generator(Generator(chain: .sporeFarm))
+            stages[31] = 3
+        }
+        var game = try legacyMarketSave(board: board, stages: stages, credits: 1_600, chapter: chapter)
+        #expect(game.board == board)
+        #expect(game.pendingGeneratorChains == [missing])
+        #expect(!game.isRanchPending)
+        #expect(game.generatorPurchaseQuote(for: missing) == .failure(.chainNotOwned))
+
+        let quote = GeneratorPurchaseQuote(generator: Generator(chain: missing), price: .credits(800))
+        rejected(&game, quote, with: .chainNotOwned)
+        game = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+        #expect(game.board == board)
+        #expect(game.pendingGeneratorChains == [missing])
+
+        let stored = game.store(from: firstFree)
+        #expect(stored == .success)
+        #expect(game.board[firstFree] == .generator(Generator(chain: missing)))
+        #expect(game.pendingGeneratorChains.isEmpty)
+        #expect(game.station.credits == 1_600)
+        #expect(game.generatorPurchaseQuote(for: missing) == .failure(.boardFull))
+        rejected(&game, quote, with: .boardFull)
+
+        let storedAgain = game.store(from: secondFree)
+        #expect(storedAgain == .success)
+        #expect(try game.generatorPurchaseQuote(for: missing).get() == quote)
+        let copy = try game.buyGenerator(quoted: quote).get()
+        #expect(copy == secondFree)
+        #expect(game.station.credits == 800)
+        rejected(&game, quote, with: .mergePartnerAlreadyOwned)
+
+        game = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+        let owned = BoardLayout.allPositions.filter { game.board[$0] == .generator(Generator(chain: missing)) }
+        #expect(owned == [firstFree, secondFree])
+        #expect(game.station.credits == 800)
+        #expect(game.storage.count == 2)
+        rejected(&game, quote, with: .mergePartnerAlreadyOwned)
+    }
+
     @Test func marketNeedsCompletionAndTheChainNeedsItsFirstGenerator() throws {
         var game = try marketGame(leavingLastStage: true)
         #expect(game.generatorPurchaseQuote(for: .miner) == .failure(.marketLocked))
