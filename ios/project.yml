@@ -21,7 +21,11 @@ targets:
     type: application
     platform: iOS
     sources:
-      - MergeOrbit
+      - path: MergeOrbit
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: MergeOrbit/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: MergeOrbitCore
     postBuildScripts:
@@ -38,6 +42,7 @@ targets:
           fi
     settings:
       base:
+        CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         # 외부 HTTPS 저장 서버 주소. 기본은 빈 값(외부 연결 없음)이며 빌드 때 MERGE_ORBIT_SERVER_URL=https://... 로만 지정한다.
         MERGE_ORBIT_SERVER_URL: ""

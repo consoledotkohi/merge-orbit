@@ -12,6 +12,16 @@ struct AccountConnectionSection: View {
     private let captionInk = Color(red: 110 / 255, green: 90 / 255, blue: 129 / 255)
 
     var body: some View {
+        #if DEBUG
+        connectionContent
+        #else
+        if model.isAvailable {
+            connectionContent
+        }
+        #endif
+    }
+
+    private var connectionContent: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("계정 연결")
                 .font(.body.weight(.semibold))
