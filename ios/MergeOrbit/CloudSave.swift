@@ -268,7 +268,7 @@ private final class PinnedTrustDelegate: NSObject, URLSessionTaskDelegate, Senda
 @Observable
 final class CloudSaveModel {
     enum Confirmation: Equatable {
-        case overwriteServer(revision: Int)
+        case overwriteServer(revision: Int, accountFingerprint: String)
         case replaceLocal(revision: Int)
     }
 
@@ -391,20 +391,24 @@ final class CloudSaveModel {
         await run {
             let remote = try await client.fetch(key: key)
             if remote.payload != nil, remote.revision != syncedRevision(for: key) {
-                confirmation = .overwriteServer(revision: remote.revision)
+                confirmation = .overwriteServer(revision: remote.revision, accountFingerprint: Self.fingerprint(key))
                 return
             }
             try await upload(store: store, client: client, key: key, revision: remote.revision)
         }
     }
 
-    func confirmOverwriteServer(store: GameStore) async {
-        guard case .overwriteServer(let confirmed) = confirmation, let client,
-              let key = RecoveryKeyVault.load(scope: scope) else { return }
-        confirmation = nil
-        await run {
-            // 사용자가 확인한 리비전으로만 올린다. 그 사이 다른 기기가 저장했다면 409로 멈춘다.
-            try await upload(store: store, client: client, key: key, revision: confirmed)
+    func confirmOverwriteServer(store: GameStore) {
+        guard case .overwriteServer(let revision, let accountFingerprint) = confirmation else { return }
+        cancelConfirmation()
+        guard let client, let key = RecoveryKeyVault.load(scope: scope),
+              Self.fingerprint(key) == accountFingerprint else { return }
+        Task {
+            guard RecoveryKeyVault.load(scope: scope) == key else { return }
+            await run {
+                // 사용자가 확인한 리비전으로만 올린다. 그 사이 다른 기기가 저장했다면 409로 멈춘다.
+                try await upload(store: store, client: client, key: key, revision: revision)
+            }
         }
     }
 

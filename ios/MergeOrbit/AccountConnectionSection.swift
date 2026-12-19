@@ -52,7 +52,7 @@ struct AccountConnectionSection: View {
         .overlay(alignment: .bottom) { Divider().overlay(Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)) }
         .alert("서버 저장을 덮어쓸까요?", isPresented: binding(for: .overwrite)) {
             Button("취소", role: .cancel) { model.cancelConfirmation() }
-            Button("덮어쓰기", role: .destructive) { Task { await model.confirmOverwriteServer(store: store) } }
+            Button("덮어쓰기", role: .destructive) { model.confirmOverwriteServer(store: store) }
         } message: {
             Text("서버에 이 기기에서 저장하지 않은 진행이 있어요. 덮어쓰면 서버의 기존 저장은 사라져요.")
         }
@@ -78,7 +78,10 @@ struct AccountConnectionSection: View {
             case (.overwrite, .overwriteServer), (.replace, .replaceLocal): true
             default: false
             }
-        } set: { if !$0 { model.cancelConfirmation() } }
+        } set: { _ in
+            // SwiftUI can dismiss the alert before invoking its button action.
+            // Only the explicit confirm and cancel actions consume the pending decision.
+        }
     }
 
     @ViewBuilder
