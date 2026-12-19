@@ -31,8 +31,11 @@ public struct Building: Identifiable, Equatable, Sendable {
     static let dockingGate = 11
     static let lounge = 14
     static let controlRoom = 15
+    static let icePier = 21
+    static let auroraSprings = 23
     static let boilerRoom = 24
     static let penguinMarket = 25
+    static let mushroomLanding = 31
     static let caravanCamp = 33
     static let treehouse = 34
     static let garden = 35
@@ -54,8 +57,9 @@ public struct Building: Identifiable, Equatable, Sendable {
         finishes ? Self.generatorUnlocks[id] : nil
     }
 
-    fileprivate static let generatorUnlocks: [Int: ItemChain] = [
-        12: .hydrofarm, 22: .cometTank, 32: .sporeFarm, 42: .cargoDock, 52: .plasma, 62: .relic
+    static let generatorUnlocks: [Int: ItemChain] = [
+        12: .hydrofarm, 22: .cometTank, auroraSprings: .sporeFarm,
+        mushroomLanding: .cargoDock, 52: .plasma, 62: .relic
     ]
 }
 

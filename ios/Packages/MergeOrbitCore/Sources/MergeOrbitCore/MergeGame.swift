@@ -114,7 +114,7 @@ public struct MergeGame: Codable, Sendable {
             board[from] = .empty
             board[to] = merged
             if case .item(let item) = merged { discovered.insert(item) }
-            defer { placePendingRanch() }
+            defer { placePendingProducers() }
             if case .energyPiece = merged { return .merged(into: merged, at: to, clearedScrap: []) }
             let cleared = Board.neighbors(of: to).filter { board[$0] == .scrap }
             for position in cleared { board[position] = .empty }
@@ -524,7 +524,7 @@ public struct MergeGame: Codable, Sendable {
         guard updated.grantExactly(piece.amount, now: now) else { return .capacityExceeded }
         energy = updated
         board[position] = .empty
-        placePendingRanch()
+        placePendingProducers()
         return .collected(piece.amount)
     }
 
@@ -625,7 +625,7 @@ public struct MergeGame: Codable, Sendable {
               !station.credits.addingReportingOverflow(price).overflow else { return false }
         station.credit(.credits(price))
         board[position] = .empty
-        placePendingRanch()
+        placePendingProducers()
         return true
     }
 
@@ -649,7 +649,7 @@ public struct MergeGame: Codable, Sendable {
         guard storage.count < storageCapacity else { return .storageFull }
         storage.append(item)
         board[position] = .empty
-        placePendingRanch()
+        placePendingProducers()
         return .success
     }
 
@@ -726,7 +726,7 @@ public struct MergeGame: Codable, Sendable {
         guard slot.start(output, first, second, board: &board, at: now) else { return false }
         self[processing: output.machine] = slot
         station.markProcessingStarted(for: output)
-        placePendingRanch()
+        placePendingProducers()
         return true
     }
 
@@ -768,7 +768,7 @@ public struct MergeGame: Codable, Sendable {
         guard slot.startKitchen(outputID, at: positions, board: &board, at: now) else { return false }
         self[processing: machine] = slot
         station.markProcessingStarted(forKitchen: outputID)
-        placePendingRanch()
+        placePendingProducers()
         return true
     }
 
@@ -905,6 +905,7 @@ extension MergeGame {
                 }
             }
         }
+        placePendingProducers()
         station.prepareOrderBatch(board: board, chapter: chapter, now: energy.lastRegenAt)
         station.issueFinaleIfNeeded(board: board, chapter: chapter, now: energy.lastRegenAt)
         // 자정 갱신을 쓰던 저장은 첫 갱신 때 실행 시각을 함께 보고 05시 기준으로 옮긴다 (StationProgress.migrateResetSchedule)
@@ -914,7 +915,6 @@ extension MergeGame {
             grantCrate(level: level)
         }
         if station.projects.completed(Building.lensWorkshop) { grantStarlightLens() }
-        placePendingRanch()
     }
 
     public var buildings: [Building] { station.projects.buildings(chapter: chapter) }
@@ -925,12 +925,32 @@ extension MergeGame {
     }
 
     public var isRanchPending: Bool {
-        station.projects.completed(Building.caravanCamp) && ranchPosition == nil
+        station.projects.completed(Building.icePier) && ranchPosition == nil
     }
 
-    private mutating func placePendingRanch() {
-        guard isRanchPending, let spot = board.nearestEmpty(to: BoardPosition(column: 3, row: 7)) else { return }
-        board[spot] = .ranch
+    /// 완공한 이전 저장에서 지급을 기다리는 생성기 계열을 건물 순서로 반환한다.
+    public var pendingGeneratorChains: [ItemChain] {
+        let completed = [Building.auroraSprings, Building.mushroomLanding].filter {
+            station.projects.completed($0)
+        }
+        guard !completed.isEmpty else { return [] }
+        let owned = board.generatorChains
+        return completed.compactMap { id in
+            guard let chain = Building.generatorUnlocks[id], !owned.contains(chain) else { return nil }
+            return chain
+        }
+    }
+
+    private mutating func placePendingProducers() {
+        guard board.emptyCount > 0 else { return }
+        let anchor = BoardPosition(column: 3, row: 7)
+        for chain in pendingGeneratorChains {
+            guard let spot = board.nearestEmpty(to: anchor) else { return }
+            board[spot] = .generator(Generator(chain: chain))
+        }
+        if isRanchPending, let spot = board.nearestEmpty(to: anchor) {
+            board[spot] = .ranch
+        }
     }
 
     public var finaleDelivered: Bool { station.finaleDelivered }
@@ -988,7 +1008,7 @@ extension MergeGame {
             grant(SpecialGenerator(kind: .capsule, level: 3))
             if chapter < 7 { chapter += 1 }
         }
-        placePendingRanch()
+        placePendingProducers()
         placePendingSpecials()
         refreshDay(now: now)
         return true
@@ -1009,7 +1029,7 @@ extension MergeGame {
         refreshDay(now: now)
         let oldLevel = station.level
         guard let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now) else { return nil }
-        placePendingRanch()
+        placePendingProducers()
         // 시즌 패스 포인트 = 주문 아이템 가치 합 (2^(단계-1))
         startSeasonIfNeeded(now: now)
         seasonPassState?.earn(delivery.order.value, at: now)
@@ -1132,7 +1152,7 @@ extension MergeGame {
                 station.credit(reward)
             }
             board[position] = source.isEmpty ? .empty : .special(source)
-            if source.isEmpty { placePendingRanch() }
+            if source.isEmpty { placePendingProducers() }
             return .reward(reward)
         case .starlightLens:
             return .notSpecial
@@ -1168,7 +1188,7 @@ extension MergeGame {
         board[quote.first] = .empty
         board[quote.second] = .empty
         starlightSlots[slot] = StarlightFusion(output: quote.output, readyAt: now.addingTimeInterval(quote.duration))
-        placePendingRanch()
+        placePendingProducers()
         return true
     }
 

@@ -28,9 +28,8 @@ public enum ItemChain: String, CaseIterable, Codable, Sendable {
     public var unlockChapter: Int {
         switch self {
         case .miner, .hydrofarm: 1
-        case .cometTank: 2
-        case .sporeFarm: 3
-        case .cargoDock: 4
+        case .cometTank, .sporeFarm: 2
+        case .cargoDock: 3
         case .plasma: 5
         case .relic: 6
         case .starlight: 7
