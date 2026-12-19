@@ -387,8 +387,7 @@ struct CatalogScreen: View {
             return "\(from.name) 2개를 합쳐요."
         }
         let previous = Item(chain: item.chain, level: item.level - 1)
-        if item.chain == .cometTank || item.chain == .sporeFarm || item.chain == .cargoDock,
-           !store.game.discovered.contains(previous) {
+        if !store.game.discovered.contains(previous) {
             return "이전 단계 아이템 2개를 합쳐요."
         }
         return "\(previous.name) 2개를 합쳐요."
