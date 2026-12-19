@@ -147,6 +147,8 @@ final class GameStore {
     private let saveURL: URL
     private var isSaveBlocked: Bool
     private var needsSaveWarning = false
+    /** 알림 구독 토큰. 스토어가 사라질 때 해제한다 */
+    @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
     /** 실광고·결제 연동 전까지 본앱은 미연동 기본값을 쓰고, 테스트에서만 주입한다 */
     private let adRewards: any AdRewardProviding
     private let supplyEligibility: any SupplyEligibilityProviding
@@ -197,21 +199,25 @@ final class GameStore {
             addPiece(at: position, entrance: .none)
         }
         // 백그라운드에서 돌아오면 자리를 비운 동안의 회복과 05시 갱신을 바로 반영한다
-        NotificationCenter.default.addObserver(
+        observers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.resume() }
-        }
+        })
         if saveURL == Self.defaultSaveURL {
             localAlerts = LocalGameAlerts()
             refreshLocalAlerts()
             for event in [UIApplication.didBecomeActiveNotification,
                           UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange] {
-                NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
+                observers.append(NotificationCenter.default.addObserver(forName: event, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.refreshLocalAlerts() }
-                }
+                })
             }
         }
+    }
+
+    deinit {
+        for token in observers { NotificationCenter.default.removeObserver(token) }
     }
 
     func refreshLocalAlerts(force: Bool = true) {
@@ -236,7 +242,10 @@ final class GameStore {
         localAlerts?.checkDue(at: now)
         var energy = game.energy
         energy.regenerate(now: now)
-        if energy.current != game.energy.current || now >= game.station.nextReset {
+        // 가득 차기 전에는 회복 기준 시각만 바뀌어도(시계를 되돌린 경우 등) 저장한다
+        let energyChanged = energy.current != game.energy.current
+            || (!energy.isFull && energy.lastRegenAt != game.energy.lastRegenAt)
+        if energyChanged || now >= game.station.nextReset {
             game.regenerateEnergy(now: now)
             game.refreshDay(now: now)
             save()
@@ -1040,11 +1049,17 @@ final class GameStore {
 
     @discardableResult
     func skipCooldown(_ quote: CooldownSkipQuote, at timestamp: Date) -> Bool {
-        guard UIApplication.shared.applicationState == .active,
-              cooldownSkipQuote(for: quote.route, at: timestamp) == quote,
-              quote.balance >= quote.cost else { return false }
+        guard UIApplication.shared.applicationState == .active else { return false }
+        guard cooldownSkipQuote(for: quote.route, at: timestamp) == quote else {
+            showToast("대기 비용이 바뀌었어요. 다시 확인해 주세요")
+            return false
+        }
+        guard quote.balance >= quote.cost else { return false }
         let position = quote.position
-        guard game.skipCooldown(at: position, now: timestamp, maxCost: quote.cost) else { return false }
+        guard game.skipCooldown(at: position, now: timestamp, maxCost: quote.cost) else {
+            showToast("대기를 건너뛰지 못했어요. 다시 확인해 주세요")
+            return false
+        }
         if let id = pieceID(at: position) { pieces[id]?.cell = game.board[position] }
         save()
         return true
@@ -1288,7 +1303,9 @@ final class GameStore {
                                     hasAnnouncedRanchPlacement: hasAnnouncedRanchPlacement)
             try JSONEncoder().encode(stored).write(to: saveURL, options: .atomic)
         } catch {
-            print("저장 실패: \(error)")
+            // 경로가 섞일 수 있는 오류 문구 대신 분류만 남긴다
+            let code = (error as NSError)
+            print("저장 실패: \(code.domain) \(code.code)")
         }
     }
 
