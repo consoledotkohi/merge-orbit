@@ -2,20 +2,30 @@ spring:
   application:
     name: merge-game-server
 
-  # 로컬 DB (Postgres.app)
+  # 로컬 전용 PostgreSQL (루프백, 독립 클러스터)
   datasource:
-    url: jdbc:postgresql://localhost:5432/mergegame
-    username: ${DB_USER:${USER}}
-    password: ${DB_PASSWORD:}
+    url: ${MERGE_ORBIT_DB_URL:jdbc:postgresql://127.0.0.1:54329/mergeorbit}
+    username: ${MERGE_ORBIT_DB_USER:mergeorbit}
+    password: ${MERGE_ORBIT_DB_PASSWORD:}
 
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: update # TODO: Flyway
-    properties:
-      hibernate:
-        format_sql: true
-    show-sql: true
+      ddl-auto: none
+    show-sql: false
+
+  # 비파괴 멱등 스키마 (CREATE TABLE IF NOT EXISTS)
+  sql:
+    init:
+      mode: always
 
 server:
-  port: 8080
+  address: 127.0.0.1
+  port: 18080
+  tomcat:
+    max-swallow-size: 3MB
+
+logging:
+  level:
+    root: warn
+    com.mergegame: info
