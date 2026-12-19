@@ -13,6 +13,7 @@ struct DoubleTouchConversionTests {
         let base = MergeGame(board: board, energy: Energy(current: energy, now: now))
         guard multiplier != 1 else { return base }
         var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(base)) as? [String: Any])
+        try setCompletedMultiplierBuildings(in: &json)
         json["multiplier"] = multiplier
         return try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: json))
     }

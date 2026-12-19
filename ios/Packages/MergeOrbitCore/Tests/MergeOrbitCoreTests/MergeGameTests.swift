@@ -179,6 +179,33 @@ struct EnergyTests {
     }
 }
 
+func setCompletedMultiplierBuildings(in save: inout [String: Any]) throws {
+    var station = try #require(save["station"] as? [String: Any])
+    station["construction"] = ["stages": ["24": 2, "45": 3, "64": 3]]
+    save["station"] = station
+}
+
+struct MultiplierSaveTests {
+    @Test func savedSelectionRequiresCompletedBuildingAndKeepsAvailableSelection() throws {
+        let original = MergeGame(energy: Energy(now: t0), chapter: 6)
+        var save = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        var station = try #require(save["station"] as? [String: Any])
+        station["construction"] = ["stages": ["24": 2, "64": 2]]
+        save["station"] = station
+        save["multiplier"] = EnergyMultiplier.x8.rawValue
+
+        var game = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: save))
+        #expect(game.multiplier == .x1)
+        #expect(game.availableMultipliers == [.x1, .x2])
+        game.cycleMultiplier()
+        #expect(game.multiplier == .x2)
+        let restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+        #expect(restored.multiplier == .x2)
+        game.cycleMultiplier()
+        #expect(game.multiplier == .x1)
+    }
+}
+
 struct StorageAndSortTests {
     @Test func storeAndRetrieve() {
         var g = game { $0[pos(2, 2)] = item(.plasma, 4) }
@@ -188,6 +215,19 @@ struct StorageAndSortTests {
         #expect(g.retrieve(slot: 0, to: pos(5, 5)) == .success)
         #expect(g.board[pos(5, 5)] == item(.plasma, 4))
         #expect(g.storage.isEmpty)
+    }
+
+    @Test func invalidRetrieveCoordinatesAndSlotsKeepStoredItem() {
+        var g = game { $0[pos(2, 2)] = item(.plasma, 4) }
+        #expect(g.store(from: pos(2, 2)) == .success)
+        let before = g
+        for destination in [pos(-1, 1), pos(BoardLayout.columns, 0), pos(0, BoardLayout.rows)] {
+            #expect(g.retrieve(slot: 0, to: destination) == .boardFull)
+        }
+        #expect(g.retrieve(slot: -1) == .invalidSlot)
+        #expect(g.retrieve(slot: g.storage.count) == .invalidSlot)
+        #expect(g.board == before.board)
+        #expect(g.storage == before.storage)
     }
 
     @Test func storageCapacityAndGeneratorsRejected() {

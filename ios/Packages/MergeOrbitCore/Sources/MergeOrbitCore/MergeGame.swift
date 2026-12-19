@@ -244,17 +244,11 @@ public struct MergeGame: Codable, Sendable {
     }
 
     public var availableMultipliers: [EnergyMultiplier] {
-        var options = [EnergyMultiplier.x1]
-        if station.projects.completed(Building.boilerRoom) { options.append(.x2) }
-        if station.projects.completed(Building.turbine) { options.append(.x4) }
-        if station.projects.completed(Building.resonanceTower) { options.append(.x8) }
-        return options
+        EnergyMultiplier.unlocked(in: station.projects)
     }
 
     public mutating func cycleMultiplier() {
-        let options = availableMultipliers
-        let index = options.firstIndex(of: multiplier) ?? -1
-        multiplier = options[(index + 1) % options.count]
+        multiplier = multiplier.next(in: availableMultipliers)
     }
 
     /** 기본 생성기 탭: 같은 아이템 옆의 빈칸에 우선 생산. 기존 `Item` 결과와 난수 순서를 그대로 유지한다 */
@@ -434,8 +428,17 @@ public struct MergeGame: Codable, Sendable {
         return nil
     }
 
-    /// 지급 직전에 자연 회복과 날짜 변경을 반영해 다시 검증한다. 실패하면 재화와 횟수를 그대로 둔다.
+    /// 자연 회복과 날짜 갱신을 반영한 상태에서 검증하고, 충전에 성공할 때 함께 기록한다.
     public mutating func refillEnergy(
+        _ source: EnergyRefillSource, now: Date, authorization: EnergyRefillAuthorization
+    ) -> Result<EnergyRefillResult, EnergyRefillBlock> {
+        var updated = self
+        let result = updated.applyEnergyRefill(source, now: now, authorization: authorization)
+        if case .success = result { self = updated }
+        return result
+    }
+
+    private mutating func applyEnergyRefill(
         _ source: EnergyRefillSource, now: Date, authorization: EnergyRefillAuthorization
     ) -> Result<EnergyRefillResult, EnergyRefillBlock> {
         if source == .darkMatter {
@@ -671,7 +674,7 @@ public struct MergeGame: Codable, Sendable {
         guard storage.indices.contains(slot) else { return .invalidSlot }
         let destination: BoardPosition
         if let position {
-            guard board[position] == .empty else { return .boardFull }
+            guard BoardLayout.contains(position), board[position] == .empty else { return .boardFull }
             destination = position
         } else {
             guard let empty = board.nearestEmpty(to: BoardPosition(column: 0, row: 0)) else { return .boardFull }
@@ -899,6 +902,7 @@ extension MergeGame {
         // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
             ?? StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
+        if !availableMultipliers.contains(multiplier) { multiplier = .x1 }
         if values.contains(.processing) {
             processing = try values.decode(Processing.self, forKey: .processing)
             guard processing.belongs(to: .mixer),

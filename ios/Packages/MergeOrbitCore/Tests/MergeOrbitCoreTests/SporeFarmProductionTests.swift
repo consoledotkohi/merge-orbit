@@ -94,6 +94,7 @@ struct SporeFarmProductionTests {
         let save = try JSONEncoder().encode(original)
         for (multiplier, stage, cost) in [(EnergyMultiplier.x1, 1, 1), (.x2, 2, 2), (.x4, 3, 4), (.x8, 4, 8)] {
             var json = try #require(JSONSerialization.jsonObject(with: save) as? [String: Any])
+            try setCompletedMultiplierBuildings(in: &json)
             json["multiplier"] = multiplier.rawValue
             var game = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: json))
             var rng = Rolls([.max, 1, .max, 0, 0, 1, 0, 0])

@@ -125,22 +125,33 @@ public enum EnergyMultiplier: Int, CaseIterable, Codable, Sendable {
     /** 한 단계 위 아이템이 나올 확률 */
     public var bonusChance: Double { self == .x1 ? 0.10 : 0.05 }
 
-    public var unlockChapter: Int {
+    var requiredBuildingID: Int? {
         switch self {
-        case .x1: 1
-        case .x2: 2
-        case .x4: 4
-        case .x8: 6
+        case .x1: nil
+        case .x2: Building.boilerRoom
+        case .x4: Building.turbine
+        case .x8: Building.resonanceTower
         }
     }
 
+    static func unlocked(in projects: Construction) -> [EnergyMultiplier] {
+        allCases.filter { $0.requiredBuildingID.map(projects.completed) ?? true }
+    }
+
+    /** 해금 건물이 있는 챕터. 진행 상태를 조회할 때는 MergeGame.availableMultipliers를 사용한다. */
+    public var unlockChapter: Int { requiredBuildingID.map { $0 / 10 } ?? 1 }
+
+    /** 이전 호출 호환용 챕터별 배수 목록 */
     public static func unlocked(chapter: Int) -> [EnergyMultiplier] {
         allCases.filter { $0.unlockChapter <= chapter }
     }
 
-    /** 해금된 배수끼리 순환 */
+    /** 이전 호출 호환용 챕터별 순환 */
     public func next(chapter: Int) -> EnergyMultiplier {
-        let available = Self.unlocked(chapter: chapter)
+        next(in: Self.unlocked(chapter: chapter))
+    }
+
+    func next(in available: [EnergyMultiplier]) -> EnergyMultiplier {
         guard let index = available.firstIndex(of: self) else { return .x1 }
         return available[(index + 1) % available.count]
     }

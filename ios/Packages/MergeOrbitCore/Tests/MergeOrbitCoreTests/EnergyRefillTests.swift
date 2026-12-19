@@ -108,6 +108,32 @@ struct EnergyCapacityTests {
 }
 
 struct EnergyRefillTests {
+    @Test func failedRefillsAtFiveLeaveRegenerationAndDailyStateUntouched() throws {
+        let savedAt = five - Energy.regenInterval
+        var game = try game(energy: 0, dark: 100, at: savedAt)
+        let stale = try #require(game.energyRefillStatus(
+            .darkMatter, now: savedAt, adsAvailable: false, supplyVerified: false
+        ).quote)
+        _ = try refill(&game, .ad, at: savedAt, token: "already-claimed").get()
+        _ = try refill(&game, .supply, at: savedAt).get()
+        game = try with(game, energy: 0, at: savedAt)
+        let before = game
+
+        #expect(failure(game.refillEnergy(.darkMatter, now: five, authorization: .darkMatterQuote(stale)))
+                == .costChanged)
+        #expect(failure(refill(&game, .ad, at: five, token: "already-claimed")) == .duplicateReward)
+        #expect(failure(game.refillEnergy(.supply, now: five, authorization: .supply(verified: false)))
+                == .notEligible)
+        #expect(game.energy == before.energy)
+        #expect(game.station == before.station)
+
+        let result = try refill(&game, .ad, at: five).get()
+        #expect(result.energyBefore == 1)
+        #expect(result.remaining == 1)
+        #expect(game.station.energyRefillsRemaining(.supply) == 1)
+        #expect(game.station.nextReset == StationProgress.nextReset(after: five))
+    }
+
     @Test func requiresBalanceAndConsent() throws {
         let initial = MergeGame(energy: Energy(current: 0, now: start))
         var game = try funded(initial, credits: 5000, dark: 9)
@@ -174,9 +200,12 @@ struct EnergyRefillTests {
 
     @Test func naturalRecoveryDuringConfirmationDoesNotSpend() throws {
         var game = try funded(MergeGame(energy: Energy(current: 99, now: start)), dark: 40)
+        let before = game.energy
+        let tick = start + Energy.regenInterval
         #expect(game.canRefillEnergy)
-        #expect(game.refillEnergy(now: start + 90, maxCost: 20) == false)
-        #expect(game.energy.isFull)
+        #expect(game.refillEnergy(now: tick, maxCost: 20) == false)
+        #expect(game.energy == before)
+        #expect(game.energy.regenerated(now: tick).isFull)
         #expect(game.station.darkMatter == 40)
         #expect(game.station.energyRefillsRemaining == .max)
     }

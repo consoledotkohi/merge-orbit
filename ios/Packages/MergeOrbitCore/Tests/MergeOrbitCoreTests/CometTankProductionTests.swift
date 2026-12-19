@@ -104,6 +104,7 @@ struct CometTankProductionTests {
         for (multiplier, stage) in [(EnergyMultiplier.x1, 1), (.x2, 2), (.x4, 3), (.x8, 4)] {
             for (bonusRoll, extraStage) in [(UInt64.max, 0), (0, 1)] {
                 var json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+                try setCompletedMultiplierBuildings(in: &json)
                 json["multiplier"] = multiplier.rawValue
                 var game = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: json))
                 // 세 번째·네 번째 확률 구간으로 동일 단계의 음료와 아이스크림을 대조한다.
