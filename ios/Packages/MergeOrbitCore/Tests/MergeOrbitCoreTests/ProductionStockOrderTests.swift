@@ -39,6 +39,75 @@ struct ProductionStockOrderTests {
         #expect(duplicate == nil)
     }
 
+    @Test(arguments: [false, true])
+    func singleHighTierStockDeliveryPreservesAllLevelRewardsAfterReload(rollsOrderCapsule: Bool) throws {
+        let stock = try #require(Cell(ingredientID: "dumpling-12"))
+        var board = Board()
+        for occupied in BoardLayout.allPositions.dropLast() { board[occupied] = .scrap }
+        board[position] = stock
+        let issued = MergeGame(board: board, energy: Energy(current: 12, now: now), chapter: 3)
+        let order = try #require(issued.station.orders.first { $0.requiredCells == [stock] })
+
+        // 이 재고 주문을 묶음의 마지막 카드로 남겨 묶음 보상도 함께 정산한다.
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        var save = try #require(JSONSerialization.jsonObject(with: encoder.encode(issued)) as? [String: Any])
+        var station = try #require(save["station"] as? [String: Any])
+        station["orders"] = try JSONSerialization.jsonObject(with: encoder.encode([order]))
+        station["batch"] = ["slots": [0], "completed": 5, "earnedCredits": 80]
+        station.removeValue(forKey: "displaySlots")
+        station["credits"] = 80
+        station["dailyCompleted"] = issued.station.dailyLimit
+        save["station"] = station
+        var game = try decoder.decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: save))
+        try #require(now < game.station.nextReset)
+        game.refreshDay(now: now)
+        let before = game.station
+        try #require(before.level == 1 && before.orders == [order] && game.board.emptyCount == 1)
+        let refreshedOrder = try #require(before.orders.first)
+        #expect(before.dailyCompleted == before.dailyLimit)
+        try #require(!refreshedOrder.isDaily)
+        let orderReward = before.reward(for: refreshedOrder, at: now)
+        #expect(orderReward.experience == 2_048)
+
+        var rng = FixedRandom(value: rollsOrderCapsule ? 0 : .max)
+        let delivery = try #require(game.deliver(orderID: order.id, now: now, using: &rng))
+        let batch = try #require(delivery.completedOrderBatch)
+        #expect(delivery.reward == orderReward)
+        #expect(batch.bonusCredits == (before.orderBatch.earnedCredits + orderReward.credits) / 10)
+        #expect(delivery.positions == [position])
+        #expect(delivery.newLevel == 7)
+        #expect(game.station.level == 7)
+        #expect(game.station.experience == 441)
+        #expect(game.energy.isFull)
+
+        let levelCredits = 1_350 // 도달 레벨 2~7에 각각 50을 곱한 합계.
+        let levelDarkMatter = 30
+        #expect(delivery.credits - delivery.reward.credits - batch.bonusCredits == levelCredits)
+        #expect(delivery.darkMatter - delivery.reward.darkMatter == levelDarkMatter)
+        #expect(game.station.credits - before.credits == delivery.credits)
+        #expect(game.station.darkMatter - before.darkMatter == delivery.darkMatter)
+
+        let capsule = SpecialGenerator(kind: .capsule, level: 1)
+        let totalCapsules = 6 + (rollsOrderCapsule ? 1 : 0)
+        #expect(game.pendingSpecials == Array(repeating: capsule, count: totalCapsules))
+        let placed = game.placePendingSpecials()
+        #expect(placed.count == 2)
+        #expect(game.board.emptyCount == 0)
+        let waiting = Array(repeating: capsule, count: totalCapsules - 2)
+        #expect(game.pendingSpecials == waiting)
+
+        var restored = try decoder.decode(MergeGame.self, from: encoder.encode(game))
+        let onBoard = BoardLayout.allPositions.filter { restored.board[$0] == .special(capsule) }
+        #expect(Set(onBoard) == Set(placed))
+        #expect(restored.pendingSpecials == waiting)
+        #expect(onBoard.count + restored.pendingSpecials.count == totalCapsules)
+        #expect(restored.board == game.board)
+        #expect(restored.station == game.station)
+        #expect(restored.placePendingSpecials().isEmpty)
+        #expect(restored.pendingSpecials == waiting)
+    }
+
     @Test(arguments: ["icecream", "dumpling"], Array(1...12))
     func blockedBoardWithFullStorageHasAStandaloneDelivery(line: String, level: Int) throws {
         try assertRescue(id: "\(line)-\(level)", storageFull: true)
