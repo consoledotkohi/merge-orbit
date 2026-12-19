@@ -80,7 +80,7 @@ private struct CapacityPlay {
         let cost = try #require(site.cost)
         for _ in 0..<cost where game.station.credits < cost {
             var order = try #require(game.station.orders.first)
-            if order.processedItem != nil {
+            if order.processedItem != nil || order.kitchenOutputID != nil {
                 try #require(game.orderReplacementCost(id: order.id, now: now) == 0)
                 let replaced = game.replaceOrder(id: order.id, now: now)
                 try #require(replaced)
