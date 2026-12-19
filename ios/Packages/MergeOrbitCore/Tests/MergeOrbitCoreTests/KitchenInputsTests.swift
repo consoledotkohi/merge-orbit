@@ -31,16 +31,23 @@ struct KitchenInputsTests {
         #expect(KitchenInputs.requiredCells(for: "dish-mixer-022") == (try cells(smoothieIDs)))
         #expect(try cell("drink-1") == .item(Item(chain: .cometTank, level: 1)))
         #expect(try cell("beet") == .converted(.beet))
-        for id in KitchenInputs.supportedOutputIDs {
-            #expect(KitchenCatalog.recipe(forOutputID: id)?.machine == .mixer)
+        #expect(KitchenInputs.supportedOutputIDs.count == 298)
+        #expect(Set(KitchenInputs.supportedOutputIDs).count == 298)
+        for recipe in KitchenCatalog.recipes {
+            #expect(ProcessingMachine.kitchenMachine(for: recipe.outputID)?.rawValue == recipe.machine.rawValue)
+            if ProcessedItem(rawValue: recipe.outputID) == nil {
+                #expect(KitchenInputs.requiredCells(for: recipe.outputID) == (try cells(recipe.inputIDs)))
+            } else {
+                #expect(KitchenInputs.requiredCells(for: recipe.outputID) == nil)
+            }
         }
     }
 
     @Test func rejectsUnsupportedOutputs() {
-        #expect(KitchenInputs(outputID: "dish-mixer-020") == nil)
-        #expect(KitchenInputs(outputID: "dish-mixer-023") == nil)
+        #expect(KitchenInputs(outputID: "dish-mixer-000") == nil)
+        #expect(KitchenInputs(outputID: "tomato-berry-juice") == nil)
         #expect(KitchenInputs(outputID: "") == nil)
-        #expect(KitchenInputs(outputID: "dish-oven-001") == nil)
+        #expect(KitchenInputs(outputID: "dish-oven-000") == nil)
     }
 
     @Test func acceptsAnyOrderAndKeepsCanonicalOrder() throws {
@@ -99,7 +106,7 @@ struct KitchenInputsTests {
         #expect(attempt("dish-mixer-021", [pos(0, 0), pos(1, 0), pos(0, 9)], base))
         #expect(attempt("dish-mixer-021", [pos(0, 0), pos(1, 0), pos(3, 3)], base))    // 빈칸
         #expect(attempt("dish-mixer-022", positions, base))                            // 결과와 구성 불일치
-        #expect(attempt("dish-mixer-020", positions, base))                            // 지원하지 않는 결과
+        #expect(attempt("dish-mixer-000", positions, base))                            // 지원하지 않는 결과
 
         var wrong = base
         wrong[pos(2, 0)] = .item(Item(chain: .hydrofarm, level: 1))
@@ -201,7 +208,7 @@ struct KitchenInputsTests {
             try JSONDecoder().decode(KitchenInputs.self, from: JSONEncoder().encode(raw))
         }
         let bad: [RawInputs] = [
-            RawInputs(outputID: "dish-mixer-020", cells: try cells(["fruit-3", "drink-1"])),   // 지원 밖 결과
+            RawInputs(outputID: "dish-mixer-000", cells: try cells(["fruit-3", "drink-1"])),   // 지원 밖 결과
             RawInputs(outputID: "nope", cells: try cells(juiceIDs)),                          // 모르는 ID
             RawInputs(outputID: "dish-mixer-021", cells: try cells(["fruit-3", "beet"])),     // 개수 부족
             RawInputs(outputID: "dish-mixer-021", cells: try cells(smoothieIDs)),             // 개수 초과

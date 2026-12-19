@@ -1,7 +1,13 @@
 import Foundation
 
 public enum ProcessingMachine: String, CaseIterable, Codable, Hashable, Sendable {
-    case mixer, oven, freezer, pan
+    case mixer, oven, freezer, pan, counter
+
+    /// 조합표의 결과 ID에 대응하는 가공 기기. 기존 가공품 ID도 조회할 수 있다.
+    public static func kitchenMachine(for outputID: String) -> ProcessingMachine? {
+        guard let recipe = KitchenCatalog.recipe(forOutputID: outputID) else { return nil }
+        return ProcessingMachine(rawValue: recipe.machine.rawValue)
+    }
 
     public var displayName: String {
         switch self {
@@ -9,12 +15,13 @@ public enum ProcessingMachine: String, CaseIterable, Codable, Hashable, Sendable
         case .oven: "오븐"
         case .freezer: "냉동기"
         case .pan: "프라이팬"
+        case .counter: "조리대"
         }
     }
 
     public var unlockBuildingID: Int {
         switch self {
-        case .mixer: 12
+        case .mixer, .counter: 12
         case .oven: 14
         case .freezer: 22
         case .pan: 32
@@ -23,7 +30,7 @@ public enum ProcessingMachine: String, CaseIterable, Codable, Hashable, Sendable
 
     public var unlockBuildingName: String {
         switch self {
-        case .mixer: "온실"
+        case .mixer, .counter: "온실"
         case .oven: "손님 라운지"
         case .freezer: "혜성 채굴장"
         case .pan: "포자 농장"
@@ -118,7 +125,7 @@ public struct Processing: Codable, Equatable, Sendable {
 
     private struct Job: Codable, Equatable, Sendable {
         var output: ProcessedItem? // Legacy jobs without an output or kitchen inputs are tomato berry juice.
-        /// 12단계 믹서 신규 조합(ABC)이 소비한 입력. 있으면 `output`은 항상 nil이다.
+        /// ID 기반 주방 조합이 소비한 입력. 있으면 `output`은 항상 nil이다.
         var kitchen: KitchenInputs?
         /// 이 키가 없는 구 혜성 셔벗 작업은 3단계 재료를 소비했다.
         var usesLevelTwoBottle: Bool?
@@ -171,7 +178,7 @@ public struct Processing: Codable, Equatable, Sendable {
     private var job: Job?
     private var hasCompletedFirstBatch = false
 
-    /// 주방 조합(ABC 주스·스무디) 진행 상태. 기존 `Phase`에 케이스를 더하지 않으려 따로 둔다.
+    /// ID 기반 주방 조합 진행 상태. 기존 `Phase`에 케이스를 더하지 않으려 따로 둔다.
     public enum KitchenPhase: Equatable, Sendable {
         case running(outputID: String, remaining: TimeInterval)
         case ready(outputID: String)
@@ -216,12 +223,9 @@ public struct Processing: Codable, Equatable, Sendable {
     }
 
     func belongs(to machine: ProcessingMachine) -> Bool {
-        if job?.kitchen != nil { return machine == .mixer }
-        return belongsLegacy(to: machine)
-    }
-
-    private func belongsLegacy(to machine: ProcessingMachine) -> Bool {
-        (item?.machine ?? machine) == machine && (machine == .mixer || !hasCompletedFirstBatch)
+        guard machine == .mixer || !hasCompletedFirstBatch else { return false }
+        if let id = kitchenOutputID { return ProcessingMachine.kitchenMachine(for: id) == machine }
+        return (item?.machine ?? machine) == machine
     }
 
     public var phase: Phase {
@@ -240,7 +244,7 @@ public struct Processing: Codable, Equatable, Sendable {
         return start(.tomatoBerryJuice, first, second, board: &board, at: now)
     }
 
-    /// ABC 주스·스무디 시작. 슬롯이 비었고 시각이 유한하며, 위치의 칸이 조합과 정확히 맞을 때만 한꺼번에 소비한다.
+    /// 주방 조합 시작. 슬롯이 비었고 시각이 유한하며, 위치의 칸이 조합과 정확히 맞을 때만 한꺼번에 소비한다.
     /// 하나라도 맞지 않으면 보드와 슬롯은 그대로다. 해금 확인은 호출자 몫이다.
     mutating func startKitchen(
         _ outputID: String, at positions: [BoardPosition], board: inout Board, at now: Date

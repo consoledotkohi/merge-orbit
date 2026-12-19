@@ -1,7 +1,7 @@
 import Foundation
 
 /**
- 믹서기 ABC 주스·스무디(`dish-mixer-021/022`)가 실제로 소비한 입력 칸의 스냅샷.
+ ID 기반 주방 조합이 실제로 소비한 입력 칸의 스냅샷.
  이후 `Processing.Job`에 넣어 저장·취소 복구에 쓴다. 슬롯·타이머·UI는 다루지 않는다.
 
  - 입력은 `KitchenCatalog` 조합표의 재료 ID를 `Cell(ingredientID:)`로 옮긴 칸이다.
@@ -12,14 +12,20 @@ public struct KitchenInputs: Codable, Equatable, Sendable {
     public let outputID: String
     public let cells: [Cell]
 
-    /// 이 타입이 다루는 믹서 결과 ID.
-    public static let supportedOutputIDs: [String] = ["dish-mixer-021", "dish-mixer-022"]
+    /// 기존 `ProcessedItem` 8종을 제외한 조합 결과 ID. 조합표 순서로 제공한다.
+    public static let supportedOutputIDs: [String] = KitchenCatalog.recipes
+        .map(\.outputID)
+        .filter { ProcessedItem(rawValue: $0) == nil }
+
+    private static let supportedOutputs = Set(supportedOutputIDs)
+
+    static func supports(_ outputID: String) -> Bool {
+        supportedOutputs.contains(outputID)
+    }
 
     /// 결과가 요구하는 입력 칸(조합표 순서). 지원하지 않는 결과이거나 ID를 칸으로 옮길 수 없으면 nil.
     public static func requiredCells(for outputID: String) -> [Cell]? {
-        guard supportedOutputIDs.contains(outputID),
-              let recipe = KitchenCatalog.recipe(forOutputID: outputID),
-              recipe.machine == .mixer
+        guard supports(outputID), let recipe = KitchenCatalog.recipe(forOutputID: outputID)
         else { return nil }
         var cells: [Cell] = []
         for id in recipe.inputIDs {

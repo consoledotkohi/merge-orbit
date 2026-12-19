@@ -143,7 +143,7 @@ struct ABCProcessingTests {
         var game = try makeGame(ingredients: juiceIngredients)
         let before = game.board
         let attempts: [(String, [BoardPosition], ProcessingMachine, Date)] = [
-            ("dish-mixer-020", positions(3), .mixer, now), // 지원하지 않는 결과
+            ("dish-mixer-000", positions(3), .mixer, now), // 지원하지 않는 결과
             ("", positions(3), .mixer, now),
             ("tomato-berry-juice", positions(2), .mixer, now),
             (juiceID, positions(2), .mixer, now), // 칸 부족

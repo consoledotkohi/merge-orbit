@@ -174,6 +174,7 @@ struct KitchenCatalogTests {
         case .oven: .oven
         case .freezer: .freezer
         case .pan: .pan
+        case .counter: .counter
         }
     }
 }

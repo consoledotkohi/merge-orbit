@@ -700,7 +700,7 @@ public struct MergeGame: Codable, Sendable {
             if machine == .mixer {
                 processing = newValue
             } else {
-                processingMachines[machine.rawValue] = newValue.item == nil ? nil : newValue
+                processingMachines[machine.rawValue] = newValue.phase == .idle ? nil : newValue
             }
         }
     }
@@ -746,15 +746,16 @@ public struct MergeGame: Codable, Sendable {
         return true
     }
 
-    // MARK: 가공 · 주방 조합 (ABC 주스·스무디)
+    // MARK: 가공 · 주방 조합
 
     /// 주방 조합 작업 길이(초). 최초 토마토 주스 15초 규칙과 무관하다.
     public static let kitchenProcessingDuration: TimeInterval = Processing.kitchenDuration
 
-    /// 지금 시작할 수 있는 주방 조합 ID. 믹서기 해금(온실)만 확인한다.
+    /// 주방 조합의 기기 해금을 확인한다.
     public func isKitchenProcessingUnlocked(_ outputID: String) -> Bool {
-        KitchenInputs.supportedOutputIDs.contains(outputID)
-            && station.projects.completed(ProcessingMachine.mixer.unlockBuildingID)
+        guard KitchenInputs.supports(outputID),
+              let machine = ProcessingMachine.kitchenMachine(for: outputID) else { return false }
+        return station.projects.completed(machine.unlockBuildingID)
     }
 
     /// 실행 중이거나 완성된 주방 조합의 결과 ID. 기존 8종 작업이나 빈 슬롯이면 nil.
@@ -772,14 +773,13 @@ public struct MergeGame: Codable, Sendable {
         return slot.kitchenPhase
     }
 
-    /// 믹서기(해금됨, 슬롯 비어 있음)에서 3~4개 칸을 한꺼번에 소비해 ABC 주스·스무디를 시작한다.
+    /// 해금된 기기의 빈 슬롯에서 조합에 필요한 칸을 한꺼번에 소비해 가공을 시작한다.
     /// 잘못된 ID·재료·위치·시각, 다른 기기, 진행 중인 작업이 있으면 아무것도 바꾸지 않고 false.
-    /// 주문 발급·진행 표시는 건드리지 않는다.
     @discardableResult
     public mutating func startKitchenProcessing(
         _ outputID: String, at positions: [BoardPosition], on machine: ProcessingMachine = .mixer, now: Date
     ) -> Bool {
-        guard machine == .mixer, isKitchenProcessingUnlocked(outputID) else { return false }
+        guard ProcessingMachine.kitchenMachine(for: outputID) == machine, isKitchenProcessingUnlocked(outputID) else { return false }
         var slot = self[processing: machine]
         guard slot.startKitchen(outputID, at: positions, board: &board, at: now) else { return false }
         self[processing: machine] = slot
@@ -915,8 +915,10 @@ extension MergeGame {
         if values.contains(.processingMachines) {
             processingMachines = try values.decode([String: Processing].self, forKey: .processingMachines)
             for (id, slot) in processingMachines {
+                let unlocked = slot.kitchenOutputID.map(isKitchenProcessingUnlocked)
+                    ?? slot.item.map(isProcessingUnlocked) ?? false
                 guard let machine = ProcessingMachine(rawValue: id), machine != .mixer,
-                      slot.belongs(to: machine), let item = slot.item, isProcessingUnlocked(item) else {
+                      slot.belongs(to: machine), unlocked else {
                     throw DecodingError.dataCorruptedError(
                         forKey: .processingMachines, in: values, debugDescription: "Invalid processing slot: \(id)"
                     )
@@ -1086,7 +1088,10 @@ extension MergeGame {
 
     private func isProcessingOrder(id: Int) -> Bool {
         guard let order = station.orders.first(where: { $0.id == id }) else { return false }
-        if let drink = order.kitchenOutputID { return kitchenProcessingOutputID() == drink }
+        if let outputID = order.kitchenOutputID,
+           let machine = ProcessingMachine.kitchenMachine(for: outputID) {
+            return kitchenProcessingOutputID(for: machine) == outputID
+        }
         guard let output = order.processedItem else { return false }
         return processingItem(for: output.machine) == output
     }
