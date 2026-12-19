@@ -385,11 +385,8 @@ struct CatalogScreen: View {
         case last
     }
 
-    /// 수경·음료·버섯은 실제 보드 합치기 결과로 도감 밖 단계까지 안내한다.
+    /// 실제 보드 합치기 결과로 도감 밖 단계까지 안내한다.
     private func nextStep(of item: Item) -> NextStep {
-        guard item.chain == .hydrofarm || item.chain == .cometTank || item.chain == .sporeFarm else {
-            return item.merged.map(NextStep.item) ?? .last
-        }
         switch MergeGame.merge(.item(item), .item(item)) {
         case .item(let next)?: return .item(next)
         case .kitchen(let next)?: return .kitchen(next)

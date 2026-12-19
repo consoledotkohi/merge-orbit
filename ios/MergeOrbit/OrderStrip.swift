@@ -1137,6 +1137,9 @@ struct OrderRecipePopup: View {
         switch line {
         case .drink, .iceCream: .chain(.cometTank)
         case .mushroom, .dumpling: .chain(.sporeFarm)
+        case .cargoDock: .chain(.cargoDock)
+        case .plasma: .chain(.plasma)
+        case .relic: .chain(.relic)
         case .dough, .noodle: .mill
         default: nil
         }
@@ -1348,7 +1351,7 @@ struct OrderRecipePopup: View {
                 probability = ""
             }
             detail = "\(availability)\n\(line.lineName) 계열\(probability)"
-        } else if chain == .sporeFarm, let line {
+        } else if let line {
             detail = " · \(line.lineName) 계열" + availability
         } else {
             detail = availability
