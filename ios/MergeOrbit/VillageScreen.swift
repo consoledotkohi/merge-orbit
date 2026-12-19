@@ -275,11 +275,19 @@ struct VillageScreen: View {
 
     private func buildingStatus(_ building: Building) -> String {
         if building.isComplete {
-            let unlock = VillageSite.unlock(for: building.name)
+            let unlock = buildingReward(building)
             return unlock.isEmpty ? "완성" : "완성 · \(unlock)"
         }
         if !building.isUnlocked { return "잠김 · 다른 건물을 먼저 고쳐요" }
         return "\(building.stage)단계 → \(building.stage + 1)단계"
+    }
+
+    private func buildingReward(_ building: Building) -> String {
+        let unlock = VillageSite.unlock(for: building.name)
+        let game = store.game
+        let pending = (building.id == 21 && game.isRanchPending)
+            || game.pendingGeneratorChains.contains { $0.generatorUnlockBuildingName == building.name }
+        return pending ? "\(unlock) · 보드 빈칸 대기" : unlock
     }
 
     private struct RepairQuote: Hashable {
@@ -291,6 +299,12 @@ struct VillageScreen: View {
 
     private func upgradeButton(_ building: Building, cost: Int) -> some View {
         let shortfall = max(0, cost - store.game.station.credits)
+        let needsRoom = building.stage + 1 == building.maxStage
+            && store.game.board.emptyCount == 0
+            && [ItemChain.sporeFarm, .cargoDock].contains { chain in
+                chain.generatorUnlockBuildingName == building.name
+                    && !store.game.board.generatorChains.contains(chain)
+            }
         let quote = RepairQuote(chapter: store.game.chapter, buildingID: building.id, stage: building.stage, cost: cost)
         let isCurrent = {
             selectedBuildingID == quote.buildingID && store.game.chapter == quote.chapter
@@ -315,7 +329,10 @@ struct VillageScreen: View {
             }
             .disabled(!store.game.canBuild(building))
             .accessibilityLabel("업그레이드, 금화 \(cost.formatted())")
-            .accessibilityValue(shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "")
+            .accessibilityValue([
+                shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "",
+                needsRoom ? "생성기를 놓을 보드 빈칸 필요" : ""
+            ].filter { !$0.isEmpty }.joined(separator: ", "))
 
             if building.requiresFinaleDelivery && !store.game.finaleDelivered {
                 Text("피날레 주문을 먼저 완료해요")
@@ -325,6 +342,10 @@ struct VillageScreen: View {
                 Text("금화 \(shortfall.formatted()) 부족")
                     .font(.caption.weight(.semibold))
                     .accessibilityHidden(true)
+            }
+            if needsRoom {
+                Text("생성기를 놓을 보드 빈칸이 필요해요")
+                    .font(.caption.weight(.semibold))
             }
         }
     }
@@ -339,8 +360,9 @@ struct VillageScreen: View {
             onFirstDockingRepair(plantOrder?.id)
         }
         let finishes = building.stage + 1 == building.maxStage
+        let reward = finishes ? buildingReward(building) : ""
         notice = BuildNotice(chapter: chapter, buildingID: building.id, name: building.name,
-                             stage: building.stage + 1, maxStage: building.maxStage, unlock: finishes ? VillageSite.unlock(for: building.name) : nil)
+                             stage: building.stage + 1, maxStage: building.maxStage, unlock: reward.isEmpty ? nil : reward)
     }
 }
 
@@ -822,13 +844,13 @@ struct VillageSite {
         "도킹 게이트": ("gate", back, "손님 입장, 주문판"), "온실": ("greenhouse", left, "하이드로팜"),
         "창고": ("storage", right, "창고 4칸, 보급 상자 Lv1"), "손님 라운지": ("lounge", front, "종족 호감도"),
         "비보의 관제실": ("control", frontRight, "일일 주문"), "할머니의 다락방": ("attic", frontLeft, "첫 편지, 워프"),
-        "얼음 부두": ("ice-dock", back, "펭글라"), "혜성 채굴장": ("comet-mine", left, "혜성 얼음 탱크"),
-        "오로라 온천": ("aurora-spa", right, "프로스"), "얼음 동굴": ("ice-cave", frontLeft, "문양 발견"),
+        "얼음 부두": ("ice-dock", back, "펭글라, 별빛 목장"), "혜성 채굴장": ("comet-mine", left, "혜성 얼음 탱크"),
+        "오로라 온천": ("aurora-spa", right, "프로스, 포자 농장"), "얼음 동굴": ("ice-cave", frontLeft, "문양 발견"),
         "보일러실": ("boiler-room", front, "에너지 x2"), "펭귄 마켓": ("penguin-market", frontRight, "생성기 추가 구매"),
-        "버섯 착륙장": ("mushroom-pad", back, "무리무리"), "포자 농장": ("spore-farm", left, "포자 농장"),
+        "버섯 착륙장": ("mushroom-pad", back, "무리무리, 화물 도크"), "포자 농장": ("spore-farm", left, "프라이팬"),
         "상단 캠프": ("caravan-camp", right, "꾸물 상단, 선호 보너스"), "할머니의 오두막": ("grandma-hut", frontLeft, "보급 상자 Lv2"),
-        "나무 위 숙소": ("treehouse", front, "주민 입주"), "빛버섯 정원": ("glow-garden", frontRight, "동시 주문 4"),
-        "구름 부두": ("cloud-pier", back, "옥토 선장"), "화물 도킹베이": ("cargo-bay", left, "화물 도킹베이"),
+        "나무 위 숙소": ("treehouse", front, "주민 입주"), "빛버섯 정원": ("glow-garden", frontRight, ""),
+        "구름 부두": ("cloud-pier", back, "옥토 선장"), "화물 도킹베이": ("cargo-bay", left, ""),
         "고래 정박지": ("whale-mooring", right, "루미웨일"), "상인 길드": ("merchant-guild", frontLeft, "급행 주문"),
         "터빈 발전탑": ("turbine-tower", front, "에너지 x4"), "하이퍼링크 사 지점": ("hyperlink-branch", frontRight, "라이벌, 창고 +1"),
         "피뢰침 착륙장": ("rod-pad", back, "스파키"), "플라즈마 발전소": ("plasma-plant", left, "플라즈마 발전기"),

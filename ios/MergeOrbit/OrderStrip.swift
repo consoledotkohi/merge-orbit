@@ -1292,8 +1292,11 @@ struct OrderRecipePopup: View {
 
     private func source(for chain: ItemChain, line: ProductionLine? = nil) -> some View {
         let name = Text(chain.generatorName).font(.jua(.subheadline))
+        let ownedChains = store?.game.board.generatorChains ?? generatorChains
         let availability: String
-        if let building = chain.generatorUnlockBuildingName, !generatorChains.contains(chain) {
+        if store?.game.pendingGeneratorChains.contains(chain) == true {
+            availability = " · 완공, 보드 빈칸 대기"
+        } else if let building = chain.generatorUnlockBuildingName, !ownedChains.contains(chain) {
             availability = " · 잠김 (\(chain.unlockChapter)장 \(building) 완공)"
         } else {
             availability = ""
@@ -1307,7 +1310,7 @@ struct OrderRecipePopup: View {
             }
             let probability: String
             if let percent, let store, store.game.chapter >= chain.unlockChapter,
-               generatorChains.contains(chain) {
+               ownedChains.contains(chain) {
                 probability = " · 생산 확률 \(percent)%"
             } else {
                 probability = ""

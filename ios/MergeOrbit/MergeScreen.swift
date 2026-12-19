@@ -826,6 +826,27 @@ private struct InfoBar: View {
         }
     }
 
+    private var pendingProducers: (visible: String, spoken: String)? {
+        let game = store.game
+        let chains = game.pendingGeneratorChains
+        var names = chains.map(\.generatorName)
+        if game.isRanchPending { names.append("별빛 목장") }
+        guard let first = names.first else { return nil }
+        let visible: String
+        if names.count > 1 {
+            visible = "\(names.count)개 · 빈칸 필요"
+        } else {
+            let shortName = switch chains.first {
+            case .sporeFarm: "포자 농장"
+            case .cargoDock: "화물 도크"
+            case nil: "목장"
+            default: first
+            }
+            visible = "\(shortName) · 빈칸 필요"
+        }
+        return (visible, "\(names.joined(separator: ", ")) 지급에 보드 빈칸이 필요해요.")
+    }
+
     private func saleDetails(_ quote: ItemSaleQuote) -> some View {
         let detail = switch quote.cell {
         case .item(let item): itemMergeDetail(item)
@@ -834,16 +855,15 @@ private struct InfoBar: View {
         case .kitchen(let item): kitchenDetail(item)
         default: ""
         }
-        let ranchHint = store.game.isRanchPending ? "목장 지급에 빈칸 필요" : ""
+        let pending = pendingProducers
         return Button(action: openInfo) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(quote.cell.saleDisplayName)
                     .font(.jua(.footnote))
-                if !detail.isEmpty {
+                if let pending {
+                    Text(pending.visible).font(.jua(.caption))
+                } else if !detail.isEmpty {
                     Text(detail).font(.jua(.caption))
-                }
-                if !ranchHint.isEmpty {
-                    Text(ranchHint).font(.jua(.caption))
                 }
             }
             .multilineTextAlignment(.leading)
@@ -853,7 +873,7 @@ private struct InfoBar: View {
             .foregroundStyle(ToyPlanetSurface.ink)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel([quote.cell.saleDisplayName, detail, ranchHint]
+        .accessibilityLabel([quote.cell.saleDisplayName, detail, pending?.spoken ?? ""]
             .filter { !$0.isEmpty }.joined(separator: ". "))
         .accessibilityHint("정보 열기")
         .accessibilityFocused(cooldownFocus, equals: .info)
@@ -912,10 +932,10 @@ private struct InfoBar: View {
         default:
             (boardStatus(opensEnergy: opensEnergy), "")
         }
-        let pending = store.game.isRanchPending
-        let title = pending && isStandardGenerator(selection) && offer == nil
+        let pending = pendingProducers
+        let title = pending != nil && isStandardGenerator(selection) && offer == nil
             ? summary.0 : visibleTitle(selection, title: summary.0, opensEnergy: opensEnergy)
-        let details = [summary.0, summary.1, pending ? "별빛 목장 지급에 보드 빈칸이 필요해요" : ""]
+        let details = [summary.0, summary.1, pending?.spoken ?? ""]
             .filter { !$0.isEmpty }.joined(separator: ". ")
         let titleFont: Font = switch selection {
         case .item, .processed, .generator, .ranch, .special, .energyBox, .energyPiece: .jua(.subheadline)
@@ -924,9 +944,9 @@ private struct InfoBar: View {
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
-                    .lineLimit(pending ? 1 : 2)
-                if pending {
-                    Text("목장 지급에 빈칸 필요")
+                    .lineLimit(pending != nil ? 1 : 2)
+                if let pending {
+                    Text(pending.visible)
                         .lineLimit(1)
                 }
             }

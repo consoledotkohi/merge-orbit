@@ -1231,16 +1231,21 @@ final class GameStore {
 
     private func save() {
         doubleTouchInput.reset()
-        // 기존 말의 이동·소비를 반영한 뒤, 코어가 배치한 목장을 말 목록에 추가한다.
-        if let position = game.ranchPosition {
-            let id = pieceID(at: position)
-            if id.flatMap({ pieces[$0]?.cell }) != .ranch {
-                if let id {
-                    removePiece(id)
-                    if selected == position { selected = nil }
-                }
-                addPiece(at: position, entrance: .none)
+        // 이동·소비 연출을 반영한 뒤, 같은 조작에서 코어가 지급한 생성기를 추가한다.
+        for position in BoardLayout.allPositions {
+            let cell = game.board[position]
+            switch cell {
+            case .ranch: break
+            case .generator(let generator) where generator.chain == .sporeFarm || generator.chain == .cargoDock: break
+            default: continue
             }
+            let id = pieceID(at: position)
+            guard id.flatMap({ pieces[$0]?.cell }) != cell else { continue }
+            if let id {
+                removePiece(id)
+                if selected == position { selected = nil }
+            }
+            addPiece(at: position, entrance: .none)
         }
         if !game.pendingSpecials.isEmpty {
             for position in game.placePendingSpecials(allowStarlightLens: true) {
