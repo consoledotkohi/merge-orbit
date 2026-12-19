@@ -6,6 +6,9 @@ struct KitchenBoardCellTests {
     private static let extendedLegacyLines: [(ItemChain, ProductionLine)] = [
         (.cometTank, .drink),
         (.sporeFarm, .mushroom),
+        (.cargoDock, .cargoDock),
+        (.plasma, .plasma),
+        (.relic, .relic),
     ]
 
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -182,6 +185,35 @@ struct KitchenBoardCellTests {
         let before = terminal.board
         #expect(terminal.drag(from: source, to: target) == .swapped)
         #expect(terminal.board == before)
+    }
+
+    @Test(arguments: [(ItemChain.cargoDock, "cargo-dock-8"), (.plasma, "plasma-8"), (.relic, "relic-8")])
+    func extendedLineKeepsLegacyCatalogAndOrderIdentity(chain: ItemChain, key: String) throws {
+        let source = pos(3, 4)
+        let target = pos(4, 4)
+        let spare = pos(5, 4)
+        let previous = Cell.item(Item(chain: chain, level: 7))
+        let legacy = Item(chain: chain, level: 8)
+        let legacyCell = Cell.item(legacy)
+        #expect(legacy.assetName == key)
+        #expect(ProductionCatalog.id(forLegacy: legacy) == key)
+        #expect(ProductionCatalog.entry(id: key)?.artKey == key)
+        #expect(Cell(ingredientID: key) == legacyCell)
+
+        let order = SupplyOrder(id: 1, item: legacy, isDaily: false, freeReplacementAt: now)
+        let restoredOrder = try JSONDecoder().decode(SupplyOrder.self, from: JSONEncoder().encode(order))
+        #expect(restoredOrder.requiredCells == [legacyCell])
+
+        var g = game([(source, previous), (target, previous), (spare, legacyCell)])
+        #expect(g.drag(from: source, to: target) == .merged(into: legacyCell, at: target, clearedScrap: []))
+        #expect(restoredOrder.isReady(on: g.board))
+        let next = Cell.kitchen(try kitchen("\(chain.rawValue)-9"))
+        #expect(g.drag(from: spare, to: target) == .merged(into: next, at: target, clearedScrap: []))
+
+        let restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(g))
+        #expect(restored.board[target] == next)
+        #expect(restored.discovered == [legacy])
+        #expect(!restoredOrder.isReady(on: restored.board))
     }
 
     @Test(arguments: KitchenBoardCellTests.extendedLegacyLines)

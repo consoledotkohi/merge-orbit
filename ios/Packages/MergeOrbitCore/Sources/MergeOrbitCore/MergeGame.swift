@@ -168,8 +168,10 @@ public struct MergeGame: Codable, Sendable {
         case (.energyPiece(let x), .energyPiece(let y)) where x == y:
             x.merged.map(Cell.energyPiece)
         case (.item(let x), .item(let y))
-            where x == y && x.isMaxLevel && (x.chain == .cometTank || x.chain == .sporeFarm):
-            // 음료·버섯의 마지막 기존 Item에서 카탈로그의 다음 생산품으로 이어진다.
+            where x == y && x.isMaxLevel
+                && (x.chain == .cometTank || x.chain == .sporeFarm || x.chain == .cargoDock
+                    || x.chain == .plasma || x.chain == .relic):
+            // 음료·버섯·물류·전력·유물의 마지막 기존 Item에서 카탈로그의 다음 생산품으로 이어진다.
             ProductionCatalog.id(forLegacy: x)
                 .flatMap { BoardIngredient(key: $0)?.mergedResult }
                 .flatMap(Cell.init(ingredient:))
