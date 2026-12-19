@@ -8,11 +8,14 @@ struct MillStockOrderTests {
     private let position = BoardPosition(column: 0, row: 0)
 
     /// 정원(35)과 상단 캠프(33)를 완공한 저장. `garden`이 false면 정원만 뺀다. 주문은 새 묶음으로 다시 발급한다.
-    private func makeStation(board: Board, chapter: Int, garden: Bool = true) throws -> StationProgress {
+    /// `extraStages`는 1장 관제실(15)·라운지(14)처럼 추가로 완공할 건물이다.
+    private func makeStation(board: Board, chapter: Int, garden: Bool = true,
+                             extraStages: [String: Int] = [:]) throws -> StationProgress {
         let seed = StationProgress(board: Board(), chapter: chapter, now: now)
         var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(seed)) as? [String: Any])
         var stages = ["33": 3]
         if garden { stages["35"] = 3 }
+        stages.merge(extraStages) { _, new in new }
         json["construction"] = ["stages": stages]
         json["orders"] = [Any]()
         json["nextID"] = 0
@@ -248,6 +251,45 @@ struct MillStockOrderTests {
         let order = try #require(withStock.orders.first { $0.requiredCells == [stock] })
         #expect(order.guest == (order.id.isMultiple(of: 2) ? .murimuri : .kkumul))
         #expect(!order.hasPreferenceBonus)
+    }
+
+    /// 막힘 구제는 방문자 순번(올드루멘·노바·없음)이 도는 7장에서도 반죽·생면 손님을 짝수·홀수 순으로 정해야 한다.
+    @Test(arguments: ["dough-3", "noodle-9"], [true, false])
+    func chapterSevenRescueIgnoresTheVisitorRotation(id: String, storageFull: Bool) throws {
+        let stock = try #require(Cell(ingredientID: id))
+        var board = try stuckBoard(with: stock)
+        // 1장 건물인 관제실(15)·라운지(14)를 7장 저장에 완공한 상태다(정원 35·상단 캠프 33 포함). 라운지는 호감도 확인용이다.
+        var current = try makeStation(board: Board(), chapter: 7, extraStages: ["14": 3, "15": 2])
+        var slots = Set<Int>()
+        var when = now
+        for _ in 0..<6 {
+            let previous = try #require(current.orders.last)
+            when = previous.freeReplacementAt
+            let replaced = current.replace(id: previous.id, board: board, storageFull: storageFull,
+                                           chapter: 7, now: when, maxCost: 0)
+            try #require(replaced)
+            let order = try #require(current.orders.last)
+            slots.insert((order.id - 1) % 3)
+            #expect(order.requiredCells == [stock])
+            #expect(order.guest == (order.id.isMultiple(of: 2) ? .murimuri : .kkumul))
+            #expect(!order.hasPreferenceBonus)
+            let again = try reloaded(current)
+            #expect(again == current)
+            #expect(again.orders.map(\.guest) == current.orders.map(\.guest))
+        }
+        // 방문자 순번 세 자리가 모두 지나갔는지 확인한다.
+        #expect(slots == [0, 1, 2])
+
+        // 교체 뒤 납품: 호감도는 짝수·홀수 손님만 오르고 방문자는 오르지 않는다.
+        let order = try #require(current.orders.last)
+        let species = order.guest
+        let before = current.affinity.points(species)
+        let result = current.fulfill(id: order.id, board: &board, chapter: 7, now: when)
+        let delivery = try #require(result)
+        #expect(delivery.affinity?.species == species)
+        #expect(current.affinity.points(species) == before + 1)
+        #expect(current.affinity.points(.oldlumen) == 0)
+        #expect(current.affinity.points(.nova) == 0)
     }
 
     private func decodeOrder(_ object: [String: Any]) throws -> SupplyOrder {

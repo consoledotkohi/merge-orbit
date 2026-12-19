@@ -663,8 +663,10 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let preferences = projects.completed(Building.caravanCamp)
         var order: SupplyOrder
         if let production {
+            // 제분소 반죽·생면은 7장 방문자 순번과 무관하게 기존 짝수·홀수 손님(무리무리·꾸물)이 맡는다.
             order = SupplyOrder(id: nextID, productionItem: production, isDaily: isDaily, freeReplacementAt: freeAt,
-                                expressUntil: expressUntil, preferencesUnlocked: preferences, visitor: visitor)
+                                expressUntil: expressUntil, preferencesUnlocked: preferences,
+                                visitor: SupplyOrder.isMillProduction(production) ? nil : visitor)
         } else {
             order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
                                 isDaily: isDaily, freeReplacementAt: freeAt, expressUntil: expressUntil,
