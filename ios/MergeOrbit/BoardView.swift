@@ -674,8 +674,13 @@ struct ItemArt: View {
             }
         }
         guard right > left else { return unit }
-        let rect = CGRect(x: left, y: top, width: right - left, height: bottom - top)
-            .applying(.init(scaleX: 1 / CGFloat(w), y: 1 / CGFloat(h)))
+        // scaledToFit letterboxes a non-square image inside the square frame: express the
+        // ink in that square's coordinates (long axis = 1, short axis gets centered margins).
+        let long = CGFloat(max(w, h))
+        let rect = CGRect(x: CGFloat(left) + (long - CGFloat(w)) / 2,
+                          y: CGFloat(top) + (long - CGFloat(h)) / 2,
+                          width: CGFloat(right - left), height: CGFloat(bottom - top))
+            .applying(.init(scaleX: 1 / long, y: 1 / long))
         bounds[name] = rect
         return rect
     }
