@@ -14,7 +14,7 @@ struct MergeScreen: View {
     @State private var showsCredits = false
     @State private var cooldownConfirmation: ClayConfirmation<CooldownSkipQuote>?
     @State private var saleConfirmation: ClayConfirmation<ItemSaleQuote>?
-    @State private var store: GameStore
+    private let store: GameStore
     @State private var boardFrame = CGRect.zero
     @State private var receipt: Receipt?
     @State private var creditsCenter: CGPoint?
@@ -26,9 +26,8 @@ struct MergeScreen: View {
     @State private var dragLocation: CGPoint?
     @State private var isRecipeOpen = false
 
-    init() {
-        let store = GameStore()
-        _store = State(initialValue: store)
+    init(store: GameStore) {
+        self.store = store
         _page = State(initialValue: store.playLocation == .village ? .village : nil)
     }
 
@@ -1483,7 +1482,7 @@ private struct DiscoveryBanner: View {
 }
 
 #Preview {
-    MergeScreen()
+    MergeOrbitRoot()
 }
 
 private struct StationHeader: View {
