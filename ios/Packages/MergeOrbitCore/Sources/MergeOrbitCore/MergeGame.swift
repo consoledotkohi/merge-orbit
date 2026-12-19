@@ -323,7 +323,7 @@ public struct MergeGame: Codable, Sendable {
 
         var level = multiplier.baseLevel
         let generatorLevel = generator?.level ?? 1
-        let chance = multiplier == .x1 ? Double(generatorLevel + 1) / 20 : multiplier.bonusChance
+        let chance = multiplier.bonusChance(generatorLevel: generatorLevel)
         let tutorialRemaining = tutorialDropsRemaining ?? 0
         if tutorialRemaining <= 0, Double.random(in: 0..<1, using: &rng) < chance {
             level += 1

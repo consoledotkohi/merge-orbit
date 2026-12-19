@@ -123,7 +123,12 @@ public enum EnergyMultiplier: Int, CaseIterable, Codable, Sendable {
     }
 
     /** 한 단계 위 아이템이 나올 확률 */
-    public var bonusChance: Double { self == .x1 ? 0.10 : 0.05 }
+    public var bonusChance: Double { bonusChance(generatorLevel: 1) }
+
+    func bonusChance(generatorLevel: Int) -> Double {
+        let bonusSteps = generatorLevel + (self == .x1 ? 1 : 0)
+        return Double(bonusSteps) / 20
+    }
 
     var requiredBuildingID: Int? {
         switch self {
