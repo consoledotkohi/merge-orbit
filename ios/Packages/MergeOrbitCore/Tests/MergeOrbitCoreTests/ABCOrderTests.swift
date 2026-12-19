@@ -95,7 +95,7 @@ struct ABCOrderTests {
 
     @Test func initDropsInvalidOrConflictingDrinkRequests() {
         let unknown = SupplyOrder(id: 1, item: iron, isDaily: false, freeReplacementAt: now,
-                                  kitchenOutputID: "dish-mixer-020")
+                                  kitchenOutputID: "dish-mixer-999")
         #expect(unknown.kitchenOutputID == nil)
         let withProcessed = SupplyOrder(id: 2, item: iron, isDaily: false, freeReplacementAt: now,
                                         processedItem: .sproutSmoothie, kitchenOutputID: juiceID)
@@ -120,7 +120,7 @@ struct ABCOrderTests {
         var base = try json(order())
         #expect(try decode(base).kitchenOutputID == juiceID)
 
-        for bad in ["dish-mixer-020", "tomato-berry-juice", "", "fruit-3", "dish-mixer-999"] {
+        for bad in ["tomato-berry-juice", "", "fruit-3", "dish-mixer-999"] {
             base["kitchenOutputID"] = bad
             #expect(throws: DecodingError.self) { try decode(base) }
         }

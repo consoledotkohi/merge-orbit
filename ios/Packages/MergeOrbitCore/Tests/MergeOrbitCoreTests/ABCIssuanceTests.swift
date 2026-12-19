@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import MergeOrbitCore
 
-/// 4~6장 가공 슬롯의 ABC 주스·스무디 발급. 기존 8종 순환과 1~3장·7장 발급은 그대로여야 한다.
+/// 4~6장 가공 슬롯의 ABC 주스·스무디 발급과 기존 8종 순환.
 struct ABCIssuanceTests {
     private let now = Date(timeIntervalSince1970: 1_780_000_000)
     private let juiceID = "dish-mixer-021"
@@ -48,7 +48,7 @@ struct ABCIssuanceTests {
     }
 
     private func drinkOrders(_ game: MergeGame) -> [SupplyOrder] {
-        game.station.orders.filter { $0.kitchenOutputID != nil }
+        game.station.orders.filter { $0.kitchenOutputID == juiceID || $0.kitchenOutputID == smoothieID }
     }
 
     // MARK: 발급
@@ -128,7 +128,7 @@ struct ABCIssuanceTests {
     }
 
     @Test(arguments: [1, 2, 3, 7])
-    func otherChaptersNeverIssueDrinks(chapter: Int) throws {
+    func otherChaptersNeverIssueABCDrinks(chapter: Int) throws {
         for batch in [4, 12, 13, 14] {
             let game = try makeGame(chapter: chapter, batch: batch)
             #expect(drinkOrders(game).isEmpty)

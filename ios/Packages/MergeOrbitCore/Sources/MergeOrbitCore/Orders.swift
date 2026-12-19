@@ -18,8 +18,8 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     }
     private var additionalItems: [Item]?
     public private(set) var processedItem: ProcessedItem?
-    /// 일반 주문에 함께 요구하는 ABC 음료 결과 ID(`KitchenInputs.supportedOutputIDs`). 이전 저장에는 없다.
-    /// 기존 `processedItem`·추가 품목·특수 주문과 함께 쓸 수 없고, 아직 발급 경로는 없다.
+    /// 일반 주문에 함께 요구하는 주방 조합 결과 ID. 이전 저장에는 없다.
+    /// 기존 `processedItem`·추가 품목·특수 주문과 함께 쓸 수 없다.
     public private(set) var kitchenOutputID: String?
     fileprivate var processingStarted: Bool?
     public let isDaily: Bool
@@ -134,12 +134,12 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
                 codingPath: values.codingPath, debugDescription: "주문에 기본 요구가 없음"))
         }
         if kitchenOutputID != nil {
-            let valid = KitchenInputs.requiredCells(for: kitchenOutputID ?? "") != nil
+            let valid = Self.acceptsKitchenOutput(kitchenOutputID ?? "")
                 && processedItem == nil && (additionalItems?.isEmpty ?? true)
                 && !isFinale && visitor == nil && !isDaily && expressUntil == nil
             guard valid else {
                 throw DecodingError.dataCorruptedError(
-                    forKey: .kitchenOutputID, in: values, debugDescription: "주문의 주방 음료 요구가 올바르지 않음")
+                    forKey: .kitchenOutputID, in: values, debugDescription: "주문의 주방 조합 요구가 올바르지 않음")
             }
         }
         if !isFinale, processedItem == nil, (additionalItems?.count ?? 0) >= 3 {
@@ -148,11 +148,15 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         limitRequirements()
     }
 
+    private static func acceptsKitchenOutput(_ id: String) -> Bool {
+        id != RecipePlanner.mixerSoupID && KitchenInputs.requiredCells(for: id) != nil
+    }
+
     private mutating func limitRequirements() {
         // 음료 요구는 일반 주문에서 단독 요구로만 유지한다. 맞지 않으면 버린다.
         if kitchenOutputID != nil, isFinale || visitor != nil || processedItem != nil || isDaily || expressUntil != nil
             || !(additionalItems?.isEmpty ?? true)
-            || KitchenInputs.requiredCells(for: kitchenOutputID ?? "") == nil {
+            || !Self.acceptsKitchenOutput(kitchenOutputID ?? "") {
             kitchenOutputID = nil
         }
         if isFinale {
@@ -187,7 +191,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         return items.map(Cell.item) + (processedItem.map { [.processed($0)] } ?? []) + (kitchenCell.map { [$0] } ?? [])
     }
 
-    /// 요구하는 ABC 음료가 놓이는 보드 칸. 요구가 없으면 nil.
+    /// 요구하는 주방 조합 결과가 놓이는 보드 칸. 요구가 없으면 nil.
     public var kitchenCell: Cell? { kitchenOutputID.flatMap { Cell(ingredientID: $0) } }
 
     public var isMixed: Bool { processedItem != nil || kitchenOutputID != nil || additionalItems?.contains { $0.chain != item.chain } == true }
@@ -252,7 +256,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
         return Self.value(of: items) + (processedItem?.value ?? 0) + kitchenValue
     }
 
-    /// 음료 요구의 값. `RecipePlanner.catalogUnitValue`(원재료 환산, 변환 에너지 제외) 기준이다.
+    /// 주방 조합 요구의 값. `RecipePlanner.catalogUnitValue`(원재료 환산, 변환 에너지 제외) 기준이다.
     private var kitchenValue: Int { kitchenOutputID.flatMap { try? RecipePlanner.catalogUnitValue(of: $0) } ?? 0 }
 
     static func value(of items: [Item]) -> Int {
@@ -889,7 +893,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
     }
 
     /// 이전 저장의 미납 주문을 첫 묶음에 편입하고 빈 자리만 채운다.
-    mutating func prepareOrderBatch(board: Board, chapter: Int, now: Date) {
+    mutating func prepareOrderBatch(board: Board, chapter: Int, now: Date, kitchen: KitchenOrderContext? = nil) {
         guard batch == nil else { return }
         let opening = chapter == 1 && nextID == 0 && orders.isEmpty && board == .chapterOneStart()
         let adaptive = lastCompletedOrderBatch != nil && orders.isEmpty
@@ -903,12 +907,14 @@ public struct StationProgress: Codable, Equatable, Sendable {
         while orders.count < count {
             let slot = orders.count
             // 마지막 슬롯은 특수 주문과 2~6장의 최신 생산기 슬롯(4) 뒤에 있다.
-            if adaptive && (1...6).contains(chapter) && orderBatch.number > 3 && slot == count - 1 {
+            if adaptive && orderBatch.number > 3 && slot == count - 1 {
                 if let drink = Self.kitchenDrink(forBatch: orderBatch.number, chapter: chapter),
                    issueKitchenOrder(drink, slot: slot, board: board, chapter: chapter, now: now) {
                     continue
                 }
-                if issueProcessedOrder(slot: slot, board: board, chapter: chapter, now: now) { continue }
+                if let kitchen, let (output, companion) = kitchenCandidate(board: board, chapter: chapter, context: kitchen),
+                   appendKitchenOrder(output, companion: companion, slot: slot, now: now) { continue }
+                if chapter <= 6 && issueProcessedOrder(slot: slot, board: board, chapter: chapter, now: now) { continue }
             }
             issue(slot: slot, board: board, chapter: chapter, now: now,
                   isDaily: slot == 2 && dailyCompleted < dailyLimit,
@@ -917,7 +923,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
     }
 
     /// 4~6장의 가공 슬롯 순환은 기존 8종 뒤에 ABC 주스, ABC 스무디를 덧붙인 10칸이다.
-    /// 1~3장과 7장 이후는 기존 순환만 쓴다. 기존 8종 구간(묶음 4~11)의 순서는 그대로다.
+    /// ABC 차례는 신규 후보를 보기 전에 평가한다.
     private static let kitchenDrinkCycle = ["dish-mixer-021", "dish-mixer-022"]
 
     private static func kitchenDrink(forBatch number: Int, chapter: Int) -> String? {
@@ -932,7 +938,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
     private func canIssueKitchenDrink(_ outputID: String, board: Board) -> Bool {
         let chains = board.generatorChains
         let keys = HydroFarmStages.bundledArtKeys
-        guard KitchenInputs.supportedOutputIDs.contains(outputID),
+        guard Self.kitchenDrinkCycle.contains(outputID),
               chains.contains(.hydrofarm),
               projects.completed(ProcessingMachine.mixer.unlockBuildingID),
               HydroFarmStages.openCount(line: .fruit, availableArtKeys: keys) >= 3,
@@ -951,10 +957,44 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let items = ItemChain.allCases.filter { chains.contains($0) && $0.unlockChapter <= chapter }
             .map { Item(chain: $0, level: level) }
         guard let item = items.first(where: { !committed.contains($0) }) ?? items.first else { return false }
-        nextID += 1
-        let order = SupplyOrder(id: nextID, item: item, isDaily: false, freeReplacementAt: now,
+        return appendKitchenOrder(outputID, companion: item, slot: slot, now: now)
+    }
+
+    private func kitchenCandidate(board: Board, chapter: Int, context: KitchenOrderContext) -> (String, Item)? {
+        guard chapter >= 2, !board.isStuck else { return nil }
+        // Keep the original processed-item rotation in alternating blocks and the ABC slots in both.
+        let span = ProcessedItem.allCases.count + ((4...6).contains(chapter) ? Self.kitchenDrinkCycle.count : 0)
+        let batchIndex = orderBatch.number - 4
+        let block = batchIndex / span
+        let firstABCWrap = (4...6).contains(chapter) && batchIndex == span
+        guard chapter == 7 || (!block.isMultiple(of: 2) && !firstABCWrap) else { return nil }
+        let outputs = KitchenOrderCandidates.outputIDs
+        guard !outputs.isEmpty else { return nil }
+        let chains = board.generatorChains
+        let level = chapter == 7 ? 5 : orderLevels(chapter: chapter).lowerBound
+        let committed = Set(orders.flatMap(\.items))
+        let items = ItemChain.allCases.filter { chains.contains($0) && $0.unlockChapter <= chapter }
+            .map { Item(chain: $0, level: level) }
+        let companions = items.filter { !committed.contains($0) } + items.filter { committed.contains($0) }
+        guard !companions.isEmpty else { return nil }
+        let inventory = KitchenOrderCandidates(board: board, orders: orders, projects: projects,
+                                               chapter: chapter, context: context)
+        let ordinal = chapter == 7 ? batchIndex : (block / 2) * span + batchIndex % span
+        let start = ordinal % outputs.count
+        for offset in outputs.indices {
+            let output = outputs[(start + offset) % outputs.count]
+            if let companion = companions.first(where: { inventory.canIssue(output, companion: $0) }) {
+                return (output, companion)
+            }
+        }
+        return nil
+    }
+
+    private mutating func appendKitchenOrder(_ outputID: String, companion: Item, slot: Int, now: Date) -> Bool {
+        let order = SupplyOrder(id: nextID + 1, item: companion, isDaily: false, freeReplacementAt: now,
                                 kitchenOutputID: outputID)
-        guard order.kitchenOutputID == outputID else { nextID -= 1; return false }
+        guard order.kitchenOutputID == outputID else { return false }
+        nextID += 1
         displaySlots?.append(orders.count)
         orders.append(order)
         batch?.slots.append(slot)
@@ -1016,9 +1056,9 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
     }
 
-    mutating func refreshOrders(board: Board, chapter: Int, now: Date) {
+    mutating func refreshOrders(board: Board, chapter: Int, now: Date, kitchen: KitchenOrderContext? = nil) {
         let newDay = resetDailyCountersIfNeeded(now: now)
-        prepareOrderBatch(board: board, chapter: chapter, now: now)
+        prepareOrderBatch(board: board, chapter: chapter, now: now, kitchen: kitchen)
         updateDailyOrder(board: board, chapter: chapter, now: now, newDay: newDay)
         issueFinaleIfNeeded(board: board, chapter: chapter, now: now)
         rescueLoneFinaleIfStuck(board: board, chapter: chapter, now: now)
@@ -1036,7 +1076,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         guard chapter == 7, !finaleDelivered, !orders.contains(where: \.isFinale),
               let stairs = projects.buildings(chapter: chapter).first(where: { $0.id == Building.lighthouseStairs }),
               stairs.isUnlocked, stairs.finishes,
-              let index = orders.lastIndex(where: { !$0.isDaily }) ?? orders.indices.last else { return }
+              let index = orders.lastIndex(where: { !$0.isDaily && $0.kitchenOutputID == nil })
+                ?? orders.lastIndex(where: { !$0.isDaily }) ?? orders.indices.last else { return }
         let active = board.generatorChains
         let chains = ItemChain.allCases.filter { active.contains($0) }
         let producers = chains.count >= 3 ? chains : ItemChain.allCases
@@ -1218,7 +1259,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return true
     }
 
-    mutating func fulfill(id: Int, board: inout Board, chapter: Int, now: Date) -> Delivery? {
+    mutating func fulfill(id: Int, board: inout Board, chapter: Int, now: Date, kitchen: KitchenOrderContext? = nil) -> Delivery? {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return nil }
         let order = orders[slot]
         guard let positions = order.positions(on: board) else { return nil }
@@ -1265,7 +1306,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             earnedCredits += bonus
             batch = nil
             displaySlots = nil
-            prepareOrderBatch(board: board, chapter: chapter, now: now)
+            prepareOrderBatch(board: board, chapter: chapter, now: now, kitchen: kitchen)
         }
         updateDailyOrder(board: board, chapter: chapter, now: now)
         grantCredits(earnedCredits)
