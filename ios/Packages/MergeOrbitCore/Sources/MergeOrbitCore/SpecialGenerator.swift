@@ -13,6 +13,31 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
         self.level = level
     }
 
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try values.decode(Kind.self, forKey: .kind)
+        level = try values.decode(Int.self, forKey: .level)
+        cooldownUntil = try values.decodeIfPresent(Date.self, forKey: .cooldownUntil)
+        used = try values.decode(Int.self, forKey: .used)
+        guard (1...3).contains(level) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .level, in: values, debugDescription: "Invalid special generator level"
+            )
+        }
+        let maximumUsed = kind == .crate ? capacity - 1 : capacity
+        guard (0...maximumUsed).contains(used) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .used, in: values, debugDescription: "Invalid special generator use count"
+            )
+        }
+        // The board interface displays the time difference as an integer number of seconds.
+        if let cooldownUntil, !(Date.distantPast...Date.distantFuture).contains(cooldownUntil) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .cooldownUntil, in: values, debugDescription: "Invalid special generator cooldown date"
+            )
+        }
+    }
+
     public var assetName: String {
         switch kind {
         case .crate: "supply-crate-lv\(level)"
@@ -49,7 +74,7 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
 
     public func skipCost(at now: Date) -> Int? {
         guard let until = activeCooldownEnd(at: now) else { return nil }
-        return min(15, max(5, Int(ceil(until.timeIntervalSince(now) / 120))))
+        return Int(min(15, max(5, ceil(until.timeIntervalSince(now) / 120))))
     }
 
     func activeCooldownEnd(at now: Date) -> Date? {

@@ -66,6 +66,35 @@ public struct SeasonPass: Codable, Equatable, Sendable {
         self.claimed = []
     }
 
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        season = try values.decode(Int.self, forKey: .season)
+        startedAt = try values.decode(Date.self, forKey: .startedAt)
+        points = try values.decode(Int.self, forKey: .points)
+        claimed = try values.decode([Int].self, forKey: .claimed)
+        guard SeasonInfo.number(season) != nil else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .season, in: values, debugDescription: "Invalid season number"
+            )
+        }
+        guard (Date.distantPast...Date.distantFuture).contains(startedAt) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .startedAt, in: values, debugDescription: "Invalid season start date"
+            )
+        }
+        guard (0...SeasonInfo.maxPoints).contains(points) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .points, in: values, debugDescription: "Invalid season points"
+            )
+        }
+        guard claimed.count <= tier, Set(claimed).count == claimed.count,
+              claimed.allSatisfy({ $0 >= 1 && $0 <= tier }) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .claimed, in: values, debugDescription: "Invalid claimed season tiers"
+            )
+        }
+    }
+
     public var info: SeasonInfo { SeasonInfo.number(season) ?? SeasonInfo.schedule[0] }
     public var endsAt: Date { startedAt.addingTimeInterval(SeasonInfo.length) }
     public func isActive(at now: Date) -> Bool { now >= startedAt && now < endsAt }
@@ -87,7 +116,7 @@ public struct SeasonPass: Codable, Equatable, Sendable {
     mutating func earn(_ amount: Int, at now: Date) -> Int {
         guard isActive(at: now), amount > 0 else { return 0 }
         let before = points
-        points = min(points + amount, SeasonInfo.maxPoints)
+        points += min(amount, SeasonInfo.maxPoints - points)
         return points - before
     }
 

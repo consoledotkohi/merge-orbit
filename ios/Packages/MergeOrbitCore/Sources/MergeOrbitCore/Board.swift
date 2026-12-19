@@ -71,6 +71,16 @@ public enum Cell: Hashable, Codable, Sendable {
 public struct Board: Hashable, Codable, Sendable {
     private var cells: [Cell]
 
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        cells = try values.decode([Cell].self, forKey: .cells)
+        guard cells.count == BoardLayout.columns * BoardLayout.rows else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .cells, in: values, debugDescription: "Invalid board cell count"
+            )
+        }
+    }
+
     public init() {
         cells = Array(repeating: .empty, count: BoardLayout.columns * BoardLayout.rows)
     }

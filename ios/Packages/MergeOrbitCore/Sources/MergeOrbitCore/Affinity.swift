@@ -105,6 +105,16 @@ public struct Affinity: Codable, Equatable, Sendable {
 
     public init() {}
 
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        points = try values.decode([String: Int].self, forKey: .points)
+        guard points.values.allSatisfy({ $0 >= 0 }) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .points, in: values, debugDescription: "Invalid affinity points"
+            )
+        }
+    }
+
     public func points(_ species: GuestSpecies) -> Int { points[species.rawValue] ?? 0 }
 
     public func hearts(_ species: GuestSpecies) -> Int {
@@ -129,7 +139,8 @@ public struct Affinity: Codable, Equatable, Sendable {
     public func isMaxed(_ species: GuestSpecies) -> Bool { hearts(species) == Self.maxHearts }
 
     mutating func add(_ species: GuestSpecies, amount: Int = 1) {
-        points[species.rawValue] = points(species) + max(amount, 0)
+        let current = points(species)
+        points[species.rawValue] = current + min(max(amount, 0), Int.max - current)
     }
 }
 
