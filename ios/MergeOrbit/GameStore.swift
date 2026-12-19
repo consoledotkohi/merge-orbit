@@ -115,6 +115,7 @@ final class GameStore {
     private var pendingCutscene: Cutscene?
     private var pendingStoryScene: PendingStoryScene?
     private var levelUpTask: Task<Void, Never>?
+    private var pendingLevelUp: LevelUpNotice?
     static let introSeenKey = "story.introSeen"
 
     // 연출 상태
@@ -597,15 +598,27 @@ final class GameStore {
     @discardableResult
     func deliver(orderID: Int) -> Delivery? {
         let energyBefore = game.energy.current
+        let levelBefore = game.station.level
         guard let result = game.deliver(orderID: orderID, now: .now) else { return nil }
         if let level = result.newLevel {
-            let notice = LevelUpNotice(level: level, energy: game.energy.current, energyFilled: energyBefore < 100)
+            let credits = result.credits - result.reward.credits - (result.completedOrderBatch?.bonusCredits ?? 0)
+            let darkMatter = result.darkMatter - result.reward.darkMatter
+            let pending = pendingLevelUp
+            pendingLevelUp = LevelUpNotice(
+                level: level, energy: game.energy.current,
+                energyFilled: energyBefore < 100 || pending?.energyFilled == true,
+                credits: credits + (pending?.credits ?? 0),
+                darkMatter: darkMatter + (pending?.darkMatter ?? 0),
+                capsules: level - levelBefore + (pending?.capsules ?? 0)
+            )
             // 카드가 날아가고 보상 숫자가 오른 다음에 띄운다
             levelUpTask?.cancel()
             levelUpTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(1_300))
-                guard !Task.isCancelled else { return }
-                self?.levelUp = notice
+                guard !Task.isCancelled, let self else { return }
+                let notice = self.pendingLevelUp
+                self.pendingLevelUp = nil
+                self.levelUp = notice
             }
         }
         if let change = result.affinity, change.heartRaised || change.movedIn {

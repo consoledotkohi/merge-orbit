@@ -114,13 +114,18 @@ struct LevelUpOverlay: View {
                 .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
                 VStack(alignment: .leading, spacing: 8) {
                     ClayTitle(title: "보상", font: .jua(.headline))
-                    let layout = textSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(spacing: 8))
-                        : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
-                    layout {
-                        reward("toy-planet-hud-coin", "금화", "+\(notice.credits.formatted())")
-                        reward("toy-planet-hud-darkmatter", "다이아", "+5개")
-                        reward("bonus-capsule-s", "작은 캡슐", "1개")
+                    let vertical = VStack(spacing: 8) {
+                        rewards()
+                    }
+                    if textSize.isAccessibilitySize {
+                        vertical
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 8) {
+                                rewards(horizontal: true)
+                            }
+                            vertical
+                        }
                     }
                 }
             }
@@ -136,13 +141,22 @@ struct LevelUpOverlay: View {
         }
     }
 
-    private func reward(_ asset: String, _ title: LocalizedStringKey, _ amount: String) -> some View {
+    @ViewBuilder
+    private func rewards(horizontal: Bool = false) -> some View {
+        reward("toy-planet-hud-coin", "금화", "+\(notice.credits.formatted())", horizontal: horizontal)
+        reward("toy-planet-hud-darkmatter", "다이아", "+\(notice.darkMatter.formatted())개", horizontal: horizontal)
+        reward("bonus-capsule-s", "작은 캡슐", "\(notice.capsules.formatted())개", horizontal: horizontal)
+    }
+
+    private func reward(_ asset: String, _ title: LocalizedStringKey, _ amount: String, horizontal: Bool) -> some View {
         VStack(spacing: 4) {
             Image(asset).resizable().scaledToFit()
                 .frame(width: 36, height: 36)
                 .accessibilityHidden(true)
             Text(title).font(.jua(.footnote))
-            Text(amount).font(.subheadline.bold().monospacedDigit())
+            Text(amount)
+                .font(.subheadline.bold().monospacedDigit())
+                .fixedSize(horizontal: horizontal, vertical: true)
         }
         .padding(8)
         .frame(maxWidth: .infinity)
@@ -155,8 +169,19 @@ struct LevelUpNotice: Identifiable, Equatable {
     let level: Int
     let energy: Int
     let energyFilled: Bool
+    let credits: Int
+    let darkMatter: Int
+    let capsules: Int
     var id: Int { level }
-    var credits: Int { level * 50 }
+
+    init(level: Int, energy: Int, energyFilled: Bool, credits: Int? = nil, darkMatter: Int = 5, capsules: Int = 1) {
+        self.level = level
+        self.energy = energy
+        self.energyFilled = energyFilled
+        self.credits = credits ?? level * 50
+        self.darkMatter = darkMatter
+        self.capsules = capsules
+    }
 }
 
 // MARK: - O4 건설 완료
