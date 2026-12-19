@@ -437,6 +437,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
     public private(set) var deliveries = 0
     private var nextID = 0
 
+    private static let maximumDecodedLevel = 1_000_000
     private var attainedLevel: Int?
     public var level: Int { attainedLevel ?? 1 }
     public var experiencePerLevel: Int { Int((50 * pow(Double(level), 1.3)).rounded(.up)) }
@@ -479,7 +480,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         supplyEnergyRefills = try values.decodeIfPresent(Int.self, forKey: .supplyEnergyRefills)
         claimedAdRewards = try values.decodeIfPresent([String].self, forKey: .claimedAdRewards)
         resetSchedule = try values.decodeIfPresent(Int.self, forKey: .resetSchedule)
-        attainedLevel = try values.decodeIfPresent(Int.self, forKey: .attainedLevel)
+        // 손상된 단계는 경험치 계산(거듭제곱)을 깨뜨리므로 정상 도달 불가능한 범위 밖은 맞춘다
+        attainedLevel = try values.decodeIfPresent(Int.self, forKey: .attainedLevel).map { min(max($0, 1), Self.maximumDecodedLevel) }
 
         if try values.decodeIfPresent(Bool.self, forKey: .goldBalanceMigrated) != true {
             let legacy = try decoder.container(keyedBy: LegacyCurrencyKey.self)

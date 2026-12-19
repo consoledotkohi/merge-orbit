@@ -878,7 +878,8 @@ extension MergeGame {
         multiplier = try values.decode(EnergyMultiplier.self, forKey: .multiplier)
         storage = try values.decode([Item].self, forKey: .storage)
         storageCapacity = try values.decode(Int.self, forKey: .storageCapacity)
-        chapter = try values.decode(Int.self, forKey: .chapter)
+        // 손상된 값이 챕터 분기와 건물 조회를 벗어나지 않게 1~7로 맞춘다 (정상 저장은 이 범위 안)
+        chapter = min(max(try values.decode(Int.self, forKey: .chapter), 1), 7)
         discovered = try values.decode(Set<Item>.self, forKey: .discovered)
         starlightSlots = try values.decodeIfPresent([StarlightFusion?].self, forKey: .starlightSlots)
             ?? Array(repeating: nil, count: Self.starlightSlotCount)
@@ -1120,11 +1121,11 @@ extension MergeGame {
         let upgraded = SpecialGenerator(kind: .crate, level: level)
         for position in BoardLayout.allPositions {
             guard case .special(let current) = board[position], current.kind == .crate else { continue }
-            if level > current.level { board[position] = .special(upgraded) }
+            if level > current.level { board[position] = .special(current.upgraded(toLevel: level)) }
             return
         }
         if let index = pendingSpecials.firstIndex(where: { $0.kind == .crate }) {
-            if level > pendingSpecials[index].level { pendingSpecials[index] = upgraded }
+            if level > pendingSpecials[index].level { pendingSpecials[index] = pendingSpecials[index].upgraded(toLevel: level) }
         } else {
             grant(upgraded)
         }

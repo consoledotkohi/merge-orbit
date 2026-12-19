@@ -72,6 +72,14 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
         }
     }
 
+    /// 상자 단계 상승. 이미 쓴 횟수와 진행 중인 대기를 그대로 이어 받는다.
+    func upgraded(toLevel newLevel: Int) -> Self {
+        var next = Self(kind: kind, level: newLevel)
+        next.used = min(used, next.capacity - 1)
+        next.cooldownUntil = cooldownUntil
+        return next
+    }
+
     func merged(with other: Self) -> Self? {
         guard kind == .capsule, other.kind == .capsule, level == other.level, level < 3 else { return nil }
         var upgraded = Self(kind: .capsule, level: level + 1)
