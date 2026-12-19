@@ -152,8 +152,10 @@ struct ProcessedOrderTests {
         var game = try gameBeforeNextBatch(greenhouse: true, packed: true, recipe: output)
         let started = game.startProcessing(firstIngredientPosition, secondIngredientPosition, now: now)
         #expect(started)
-        _ = game.tapGenerator(at: producerPosition, now: now)
-        _ = game.tapGenerator(at: producerPosition, now: now)
+        // 실제 난수면 약 10% 확률로 철(레벨 2)이 생산돼 도감에 들어가므로 상위 레벨 굴림을 고정해 막는다
+        var rng = FixedRandom(value: .max)
+        _ = game.tapGenerator(at: producerPosition, now: now, using: &rng)
+        _ = game.tapGenerator(at: producerPosition, now: now, using: &rng)
         let readyAt = now + 15
         #expect(game.claimProcessing(now: readyAt) == .boardFull)
         game = try reload(game)
