@@ -17,7 +17,7 @@ struct KitchenCatalogListView: View {
     var body: some View {
         let results = KitchenCatalogBrowser.filtered(machine: machine, query: query)
         let searching = !KitchenCatalogBrowser.normalize(query).isEmpty
-        VStack(spacing: Theme.Spacing.regular) {
+        VStack(spacing: 12) {
             searchField
             if !searching { machineChips }
             HStack {
@@ -34,10 +34,10 @@ struct KitchenCatalogListView: View {
             if results.isEmpty {
                 Text("찾는 가공품이 없어요. 다른 이름으로 검색해 보세요.")
                     .font(.system(size: 14, weight: .medium))
-                    .frame(maxWidth: .infinity, minHeight: Theme.Touch.actionHeight)
+                    .frame(maxWidth: .infinity, minHeight: 48)
                     .clayCard(radius: 25)
             } else {
-                LazyVStack(spacing: Theme.Spacing.small) {
+                LazyVStack(spacing: 8) {
                     ForEach(results) { entry in row(entry) }
                 }
             }
@@ -45,7 +45,7 @@ struct KitchenCatalogListView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: Theme.Spacing.small) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(Self.muted).accessibilityHidden(true)
             TextField("가공품 이름 검색", text: $query)
                 .font(.jua(.body))
@@ -60,31 +60,31 @@ struct KitchenCatalogListView: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Self.muted)
-                        .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("검색어 지우기")
             }
         }
         .padding(.leading, 14)
-        .frame(minHeight: Theme.Touch.minimum)
+        .frame(minHeight: 44)
         .clayTile(radius: 19, fill: .white.opacity(0.57))
     }
 
     private var machineChips: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.tight), count: 3),
-                  spacing: Theme.Spacing.tight) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3),
+                  spacing: 4) {
             ForEach(KitchenCatalogMachineFilter.options, id: \.self) { option in
                 ClayTabButton(id: option, selected: machine == option, elevation: .low) {
                     machine = option
                 } label: {
                     VStack(spacing: 0) {
-                        Text(option.title).font(Theme.Typography.compactLabel)
+                        Text(option.title).font(.jua(14))
                         Text("\(KitchenCatalogBrowser.count(for: option))종")
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                     }
                     .lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum)
+                    .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .accessibilityLabel("\(option.title) \(KitchenCatalogBrowser.count(for: option))종")
                 .accessibilityAddTraits(machine == option ? .isSelected : [])
@@ -102,7 +102,7 @@ struct KitchenCatalogListView: View {
             searchFocused = false
             select(entry)
         } label: {
-            HStack(spacing: Theme.Spacing.regular) {
+            HStack(spacing: 12) {
                 ItemArt(name: entry.artKey)
                     .frame(width: 52, height: 52)
                     .accessibilityHidden(true)
@@ -118,8 +118,8 @@ struct KitchenCatalogListView: View {
                 Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
                     .foregroundStyle(Self.muted).accessibilityHidden(true)
             }
-            .padding(.horizontal, Theme.Inset.card)
-            .padding(.vertical, Theme.Spacing.small)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 16)
@@ -156,15 +156,15 @@ struct KitchenCatalogDetailView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, Theme.Inset.chip)
-            .clayCard(radius: Theme.Radius.popup, inset: 14)
+            .padding(.vertical, 4)
+            .clayCard(radius: 24, inset: 14)
             VStack(alignment: .leading, spacing: 5) {
-                Text("가공기").font(Theme.Typography.detailHeading).accessibilityAddTraits(.isHeader)
+                Text("가공기").font(.jua(18)).accessibilityAddTraits(.isHeader)
                 Text(entry.machineName).font(.system(size: 14, weight: .medium))
                 Divider().padding(.vertical, 5)
-                Text("재료").font(Theme.Typography.detailHeading).accessibilityAddTraits(.isHeader)
+                Text("재료").font(.jua(18)).accessibilityAddTraits(.isHeader)
                 ForEach(entry.ingredients) { ingredient in
-                    HStack(spacing: Theme.Spacing.small) {
+                    HStack(spacing: 8) {
                         // 정식 원화 키 그대로 쓴다. plasma/relic 9~12 원화가 등록되면 자동으로 보인다(대체 이미지 없음).
                         ItemArt(name: ingredient.artKey)
                             .frame(width: 44, height: 44)
@@ -172,20 +172,20 @@ struct KitchenCatalogDetailView: View {
                         Text(ingredient.name).font(.jua(.callout))
                         Spacer(minLength: 0)
                         Text("× \(ingredient.quantity)")
-                            .font(Theme.Typography.roundedDigits(17))
+                            .font(.system(size: 17, weight: .heavy, design: .rounded).monospacedDigit())
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(ingredient.name) \(ingredient.quantity)개")
                 }
                 Divider().padding(.vertical, 5)
-                Text("제작법").font(Theme.Typography.detailHeading).accessibilityAddTraits(.isHeader)
+                Text("제작법").font(.jua(18)).accessibilityAddTraits(.isHeader)
                 Text("\(entry.machineName)에 \(entry.recipeLine)를 넣어 \(entry.name)을(를) 만들어요.")
                     .font(.system(size: 14, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
             }
             .clayCard()
             BoundedClayAction(actionID: entry.id,
-                              style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum, surfaceTone: .selected),
+                              style: ClayActionStyle(tone: .action, height: 44, surfaceTone: .selected),
                               isCurrent: { acceptsInput }) {
                 back()
             } label: {

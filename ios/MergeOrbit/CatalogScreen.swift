@@ -9,12 +9,19 @@ struct CatalogScreen: View {
     @State private var isPresented = false
     @State private var chain: ItemChain
     @State private var detail: Item?
+    @State private var mode: Mode = .basic
+    @State private var processedMachine: KitchenCatalogMachineFilter = .all
+    @State private var processedQuery = ""
+    @State private var processedDetail: KitchenCatalogEntry?
+    @AccessibilityFocusState private var focusedProcessed: String?
     @AccessibilityFocusState private var detailFocused: Bool
     @AccessibilityFocusState private var focusedItem: Item?
 
     private var acceptsInput: Bool {
         isPresented && scenePhase == .active && UIApplication.shared.applicationState == .active
     }
+
+    private enum Mode: Hashable { case basic, processed }
 
     private static let ink = ToyPlanetSurface.ink
     private static let accent = Color(red: 0.60, green: 0.38, blue: 0.72)
@@ -41,22 +48,33 @@ struct CatalogScreen: View {
         GeometryReader { geometry in
             let expansion = min(1, max(0, (geometry.size.height - 634) / 226))
             let target = detail
+            let detailOpen = detail != nil || processedDetail != nil
             VStack(spacing: 11 + 5 * expansion) {
-                ClayTitle(title: detail == nil ? "도감" : "아이템 상세", font: .jua(31))
+                ClayTitle(title: !detailOpen ? "도감" : (processedDetail != nil ? "가공품 상세" : "아이템 상세"),
+                          font: .jua(31))
                     .frame(maxWidth: .infinity, minHeight: 51)
                     .accessibilityFocused($detailFocused)
                     .overlay(alignment: .trailing) {
-                        CloseButton(label: target == nil ? "도감 닫기" : "아이템 상세 닫기") {
+                        CloseButton(label: !detailOpen ? "도감 닫기" : (processedDetail != nil ? "가공품 상세 닫기" : "아이템 상세 닫기")) {
                             close(target)
                         }
-                        .id(target)
+                        .id(target?.assetName ?? processedDetail?.id)
                     }
                     .padding(.horizontal, 16)
                 catalog(expansion: expansion)
-                    .accessibilityHidden(detail != nil)
-                    .allowsHitTesting(detail == nil)
+                    .accessibilityHidden(detailOpen)
+                    .allowsHitTesting(!detailOpen)
                     .overlay {
-                        if let detail {
+                        if let processedDetail {
+                            ScrollView {
+                                KitchenCatalogDetailView(entry: processedDetail, expansion: expansion,
+                                                         acceptsInput: acceptsInput) { close(nil) }
+                                    .padding(.horizontal, 16)
+                                    .padding(.bottom, 12)
+                            }
+                            .scrollIndicators(.hidden)
+                            .background(CollectionDaylight().ignoresSafeArea())
+                        } else if let detail {
                             ScrollView {
                                 detailContent(detail, expansion: expansion)
                                     .padding(.horizontal, 16)
@@ -74,12 +92,16 @@ struct CatalogScreen: View {
         .background(CollectionDaylight().ignoresSafeArea())
         .preferredColorScheme(.light)
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
-        .interactiveDismissDisabled(detail != nil)
+        .interactiveDismissDisabled(detail != nil || processedDetail != nil)
         .onAppear { isPresented = true }
         .onDisappear { isPresented = false }
         .onChange(of: detail) { previous, current in
             detailFocused = current != nil
             focusedItem = current == nil ? previous : nil
+        }
+        .onChange(of: processedDetail) { previous, current in
+            detailFocused = current != nil
+            focusedProcessed = current == nil ? previous?.id : nil
         }
     }
 
@@ -88,6 +110,13 @@ struct CatalogScreen: View {
         let rewards = store.game.catalogRewards(now: store.now)
         return ScrollView {
             VStack(spacing: 11 + 5 * expansion) {
+                modePicker
+                if mode == .processed {
+                    KitchenCatalogListView(machine: $processedMachine, query: $processedQuery,
+                                           acceptsInput: acceptsInput, isDetailOpen: processedDetail != nil,
+                                           select: { processedDetail = $0 },
+                                           focusedEntry: $focusedProcessed)
+                } else {
                 summary(discovered: Self.items.count(where: discovered.contains), rewards: rewards)
                 categories(expansion: expansion)
                 section(discovered, cardHeight: 89 + 17 * expansion)
@@ -103,11 +132,33 @@ struct CatalogScreen: View {
                 .padding(.horizontal, 5)
                 .frame(minHeight: 35)
                 .accessibilityElement(children: .combine)
+                }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 14)
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    /// 기본 도감과 가공품 도감 전환. 두 도감의 발견·보상 상태는 서로 영향을 주지 않는다.
+    private var modePicker: some View {
+        HStack(spacing: 4) {
+            ForEach([(Mode.basic, "기본 \(Self.items.count)종"),
+                     (Mode.processed, "가공품 \(KitchenCatalogBrowser.entries.count)종")], id: \.0) { option, title in
+                ClayTabButton(id: option, selected: mode == option, elevation: .low) {
+                    mode = option
+                } label: {
+                    Text(title).font(.jua(14))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .accessibilityAddTraits(mode == option ? .isSelected : [])
+                .accessibilityIdentifier("catalog-mode-\(option == .basic ? "basic" : "processed")")
+            }
+        }
+        .padding(5)
+        .clayTile(radius: 19, fill: .white.opacity(0.29))
     }
 
     private var bolt: some View {
@@ -324,6 +375,7 @@ struct CatalogScreen: View {
 
     private func close(_ target: Item?) {
         guard acceptsInput, detail == target else { return }
+        if processedDetail != nil { processedDetail = nil; return }
         if target == nil { dismiss() } else { detail = nil }
     }
 
