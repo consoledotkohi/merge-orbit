@@ -76,6 +76,47 @@ struct RanchGeneratorTests {
         #expect(game.board.emptyCount == BoardLayout.allPositions.count - 2)
     }
 
+    @Test func completedCargoDockSaveKeepsMovedGeneratorsAcrossTwoReloads() throws {
+        let sporeStart = BoardPosition(column: 3, row: 6)
+        let cargoStart = BoardPosition(column: 4, row: 7)
+        let cargoTarget = BoardPosition(column: 2, row: 0)
+        let spore = Cell.generator(Generator(chain: .sporeFarm, level: 2))
+        let cargo = Cell.generator(Generator(chain: .cargoDock, level: 3))
+        var board = Board()
+        board[origin] = .ranch
+        board[sporeStart] = spore
+        board[cargoStart] = cargo
+
+        // 조기 해금 이전 저장의 완공 단계를 고정한다.
+        let stages = [
+            11: 3, 12: 3, 13: 2, 14: 3, 15: 2, 16: 2,
+            21: 3, 22: 3, 23: 3, 24: 2, 25: 3, 26: 2,
+            31: 3, 32: 3, 33: 3, 34: 3, 35: 3, 36: 2,
+            41: 3, 42: 3,
+        ]
+        var game = try savedGame(board: board, stages: stages, chapter: 4)
+        try #require(game.drag(from: origin, to: top) == .moved)
+        try #require(game.drag(from: sporeStart, to: next) == .moved)
+        try #require(game.drag(from: cargoStart, to: cargoTarget) == .moved)
+
+        for _ in 0..<2 {
+            game = try reload(game)
+            game.resume(now: now)
+            #expect(game.chapter == 4)
+            #expect(game.buildings.contains { $0.id == 42 && $0.isComplete })
+            #expect(BoardLayout.allPositions.filter { game.board[$0] == .ranch } == [top])
+            #expect(!game.isRanchPending)
+            for (chain, target, savedCell) in [(ItemChain.sporeFarm, next, spore), (.cargoDock, cargoTarget, cargo)] {
+                let positions = BoardLayout.allPositions.filter {
+                    guard case .generator(let generator) = game.board[$0] else { return false }
+                    return generator.chain == chain
+                }
+                #expect(positions == [target])
+                #expect(game.board[target] == savedCell)
+            }
+        }
+    }
+
     @Test func fullBoardRetainsGrantAcrossReloadAndPlacesAfterMerge() throws {
         var board = Board()
         for position in BoardLayout.allPositions { board[position] = .scrap }
