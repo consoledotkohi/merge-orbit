@@ -1556,7 +1556,7 @@ private struct SeasonPassTab: View {
             }
 
             if !store.game.previousSeasonPasses.allSatisfy({ $0.claimableTiers.isEmpty }) {
-                LazyVStack(alignment: .leading, spacing: Theme.Spacing.medium) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(store.game.previousSeasonPasses, id: \.season) { pass in
                         claimRows(pass, previous: true)
                     }
@@ -1595,7 +1595,7 @@ private struct SeasonPassTab: View {
     private func claimRows(_ pass: SeasonPass, previous: Bool) -> some View {
         let claimable = pass.claimableTiers
         if !claimable.isEmpty {
-            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            VStack(alignment: .leading, spacing: 8) {
                 if previous {
                     Text("\(pass.info.title) · 받을 수 있는 무료 보상")
                         .font(.jua(.headline))
