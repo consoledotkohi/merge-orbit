@@ -1190,9 +1190,28 @@ final class GameStore {
         // 생성기 레벨업은 고단계 아이템만큼 화려하게
         case .generator(let generator): (generator.chain, min(generator.chain.maximumLevel, generator.level + 4))
         case .special(let source): (.relic, source.level + 3)
-        case .empty, .scrap, .processed, .converted, .kitchen, .energyBox, .energyPiece, .ranch, .mill: (.miner, 1)
+        // 접지 효과는 기존 색을 쓰고, 효과음과 진동에는 결과 재료의 단계를 쓴다.
+        case .converted(let ingredient): (.miner, convertedIngredientTiers[ingredient] ?? 1)
+        case .kitchen(let item): (.miner, item.production?.level ?? 1)
+        case .empty, .scrap, .processed, .energyBox, .energyPiece, .ranch, .mill: (.miner, 1)
         }
     }
+
+    private static let convertedIngredientTiers: [ConvertedIngredient: Int] = {
+        var tiers: [ConvertedIngredient: Int] = [:]
+        for source in DoubleTouchIngredient.allCases {
+            // 더블터치 결과를 1단계로 두고 기존 변환 계열을 따라간다.
+            var ingredient = source.result
+            var tier = 1
+            while let next = ingredient.merged {
+                tiers[ingredient] = tier
+                ingredient = next
+                tier += 1
+            }
+            tiers[ingredient] = tier
+        }
+        return tiers
+    }()
 
     // MARK: 더블 터치 변환
 
