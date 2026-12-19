@@ -112,12 +112,17 @@ struct GeneratorPurchaseTests {
     @Test func changedBalanceAndFullBoardPreserveState() throws {
         let source = BoardPosition(column: 0, row: 0)
         let empty = BoardPosition(column: 1, row: 0)
+        let ranch = BoardPosition(column: 3, row: 7)
+        let sporeFarm = BoardPosition(column: 3, row: 6)
         var board = Board()
-        for p in BoardLayout.allPositions where p != empty {
+        for p in BoardLayout.allPositions where p != empty && p != ranch && p != sporeFarm {
             board[p] = .item(Item(chain: .miner, level: 1))
         }
         board[source] = .generator(Generator(chain: .miner))
         var game = try marketGame(board: board, credits: 800)
+        #expect(game.board[ranch] == .ranch)
+        #expect(game.board[sporeFarm] == .generator(Generator(chain: .sporeFarm)))
+        try #require(game.board.emptyCount == 1)
         let quote = try game.generatorPurchaseQuote(for: .miner).get()
         var rng = FixedRandom(value: .max)
         let production = game.tapGenerator(at: source, now: now, using: &rng)

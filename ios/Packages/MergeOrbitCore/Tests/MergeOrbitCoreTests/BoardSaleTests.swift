@@ -186,8 +186,8 @@ struct BoardSaleTests {
         var board = Board()
         for position in BoardLayout.allPositions { board[position] = .scrap }
         board[target] = ore
-        let original = MergeGame(board: board, energy: Energy(now: now), chapter: 3)
-        var game = try restoredFixture(original, credits: 7, campCompleted: true)
+        let original = MergeGame(board: board, energy: Energy(now: now), chapter: 2)
+        var game = try restoredFixture(original, credits: 7, pierCompleted: true)
         try #require(game.isRanchPending)
         let before = game
         try #require(game.sell(at: target, expected: ore))
@@ -204,13 +204,13 @@ struct BoardSaleTests {
         try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
     }
 
-    private func restoredFixture(_ game: MergeGame, credits: Int, campCompleted: Bool = false) throws -> MergeGame {
+    private func restoredFixture(_ game: MergeGame, credits: Int, pierCompleted: Bool = false) throws -> MergeGame {
         let encoded = try JSONEncoder().encode(game)
         var save = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         var station = try #require(save["station"] as? [String: Any])
         station["credits"] = credits
-        if campCompleted {
-            station["construction"] = ["stages": [String(Building.caravanCamp): 3]]
+        if pierCompleted {
+            station["construction"] = ["stages": [String(Building.icePier): 3]]
         }
         save["station"] = station
         return try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: save))

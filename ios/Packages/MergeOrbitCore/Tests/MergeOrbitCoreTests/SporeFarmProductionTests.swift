@@ -29,7 +29,7 @@ struct SporeFarmProductionTests {
     }
 
     @Test func usesTheSavedChapterAtTheUnlockBoundary() throws {
-        let unlockChapter = ItemChain.sporeFarm.unlockChapter
+        #expect(ItemChain.sporeFarm.unlockChapter == 2)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let source = BoardPosition(column: 3, row: 4)
         let farm = Cell.generator(Generator(chain: .sporeFarm))
@@ -38,9 +38,9 @@ struct SporeFarmProductionTests {
         var rng = Rolls([1, 0])
 
         for (chapter, line, draws) in [
-            (unlockChapter - 1, ProductionLine.mushroom, 0),
-            (unlockChapter, .dumpling, 1),
-            (unlockChapter + 1, .mushroom, 2),
+            (1, ProductionLine.mushroom, 0),
+            (2, .dumpling, 1),
+            (3, .mushroom, 2),
         ] {
             let original = MergeGame(board: board, energy: Energy(now: now), chapter: chapter)
             let restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(original))
@@ -111,8 +111,8 @@ struct SporeFarmProductionTests {
 
     @Test func lockedChapterAndLegacyTapKeepMushroomsAndOnlyUseBonusRoll() throws {
         let item = Item(chain: .sporeFarm, level: 2)
-        var locked = MergeGame(board: farmBoard(), energy: Energy(now: now), chapter: 2)
-        var unlocked = MergeGame(board: farmBoard(), energy: Energy(now: now), chapter: 3)
+        var locked = MergeGame(board: farmBoard(), energy: Energy(now: now), chapter: 1)
+        var unlocked = MergeGame(board: farmBoard(), energy: Energy(now: now), chapter: 2)
         let target = try #require(locked.board.nearestEmpty(to: source))
         var lockedRng = Rolls([0, 1])
         var legacyRng = Rolls([0, 1])

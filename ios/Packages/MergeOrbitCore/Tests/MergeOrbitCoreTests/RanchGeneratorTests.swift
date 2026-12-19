@@ -4,7 +4,7 @@ import Testing
 
 struct RanchGeneratorTests {
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
-    private let camp = Building.caravanCamp
+    private let pier = Building.icePier
     private let origin = BoardPosition(column: 3, row: 7)
     private let top = BoardPosition(column: 0, row: 0)
     private let next = BoardPosition(column: 1, row: 0)
@@ -22,7 +22,7 @@ struct RanchGeneratorTests {
     }
 
     private func savedGame(board: Board = Board(), stages: [Int: Int] = [:], energy: Int = 100,
-                           chapter: Int = 3) throws -> MergeGame {
+                           chapter: Int = 2) throws -> MergeGame {
         let original = MergeGame(board: board, energy: Energy(current: energy, now: now), chapter: chapter)
         var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
         var station = try #require(json["station"] as? [String: Any])
@@ -37,15 +37,15 @@ struct RanchGeneratorTests {
         try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
     }
 
-    @Test func campCompletionPlacesOneFreeRanch() throws {
+    @Test func icePierCompletionPlacesOneFreeRanch() throws {
         var game = try savedGame()
         for _ in 0..<2 {
-            let building = try #require(game.buildings.first { $0.id == camp })
+            let building = try #require(game.buildings.first { $0.id == pier })
             #expect(game.build(building, now: now))
             #expect(game.ranchPosition == nil)
             #expect(!game.isRanchPending)
         }
-        let building = try #require(game.buildings.first { $0.id == camp })
+        let building = try #require(game.buildings.first { $0.id == pier })
         let cost = try #require(building.cost)
         let credits = game.station.credits
         #expect(game.build(building, now: now))
@@ -58,11 +58,11 @@ struct RanchGeneratorTests {
         #expect(game.board.generatorChains.isEmpty)
     }
 
-    @Test func earlierCompletedCampRestoresRanchAndKeepsItsNewPosition() throws {
+    @Test func earlierCompletedPierRestoresRanchAndKeepsItsNewPosition() throws {
         var board = Board()
         let item = Cell.item(Item(chain: .miner, level: 1))
         board[top] = item
-        var game = try savedGame(board: board, stages: [camp: 3], chapter: 5)
+        var game = try savedGame(board: board, stages: [pier: 3], chapter: 5)
         #expect(game.ranchPosition == origin)
         #expect(game.station.credits == 4_000)
         #expect(game.drag(from: origin, to: top) == .swapped)
@@ -74,6 +74,98 @@ struct RanchGeneratorTests {
         game = try reload(game)
         #expect(game.ranchPosition == next)
         #expect(game.board.emptyCount == BoardLayout.allPositions.count - 2)
+    }
+
+    @Test(arguments: [(23, 2, ItemChain.sporeFarm), (31, 3, .cargoDock)])
+    func earlyGeneratorAppearsOnlyOnCompletion(_ sample: (Int, Int, ItemChain)) throws {
+        let (id, chapter, chain) = sample
+        #expect(chain.unlockChapter == chapter)
+        var game = try savedGame(chapter: chapter)
+        let initialBoard = game.board
+        for _ in 0..<2 {
+            let building = try #require(game.buildings.first { $0.id == id })
+            try #require(game.build(building, now: now))
+            #expect(game.board == initialBoard)
+            #expect(game.pendingGeneratorChains.isEmpty)
+        }
+        let final = try #require(game.buildings.first { $0.id == id })
+        let cost = try #require(final.cost)
+        let credits = game.station.credits
+        try #require(game.build(final, now: now))
+        #expect(game.station.credits == credits - cost)
+        #expect(!game.build(final, now: now))
+        #expect(game.station.credits == credits - cost)
+
+        var expected = initialBoard
+        expected[origin] = .generator(Generator(chain: chain))
+        #expect(game.board == expected)
+        #expect(game.pendingGeneratorChains.isEmpty)
+        #expect(try reload(game).board == expected)
+    }
+
+    @Test func oldBuildingsKeepPanWithoutGrantingProducers() throws {
+        var game = try savedGame(stages: [32: 2, 33: 3, 42: 3], chapter: 3)
+        let initialBoard = game.board
+        #expect(!game.isProcessingUnlocked(.mushroomSaute))
+        #expect(!game.isRanchPending)
+        #expect(game.pendingGeneratorChains.isEmpty)
+        #expect(initialBoard == Board())
+        let panSite = try #require(game.buildings.first { $0.id == 32 })
+        try #require(game.build(panSite, now: now))
+        #expect(game.isProcessingUnlocked(.mushroomSaute))
+        #expect(game.board == initialBoard)
+        let restored = try reload(game)
+        #expect(restored.isProcessingUnlocked(.mushroomSaute))
+        #expect(restored.board == initialBoard)
+    }
+
+    @Test func earlierSaveGrantsOnlyMissingProducers() throws {
+        let existingSpore = Cell.generator(Generator(chain: .sporeFarm, level: 2))
+        var board = Board()
+        board[top] = existingSpore
+        let stages = [21: 3, 23: 3, 31: 3]
+        var game = try savedGame(board: board, stages: stages, chapter: 4)
+
+        board[origin] = .generator(Generator(chain: .cargoDock))
+        let ranch = try #require(board.nearestEmpty(to: origin))
+        board[ranch] = .ranch
+        for _ in 0..<2 {
+            #expect(game.board == board)
+            #expect(game.station.credits == 4_000)
+            #expect(game.pendingGeneratorChains.isEmpty)
+            #expect(!game.isRanchPending)
+            game = try reload(game)
+        }
+        #expect(game.board == board)
+    }
+
+    @Test func fullLegacySavePlacesEachPendingProducerOnceAsCellsFreeUp() throws {
+        var board = Board()
+        for position in BoardLayout.allPositions { board[position] = .scrap }
+        let positions = [top, next, BoardPosition(column: 2, row: 0)]
+        let item = Item(chain: .miner, level: 1)
+        for position in positions { board[position] = .item(item) }
+        var game = try savedGame(board: board, stages: [21: 3, 23: 3, 31: 3], chapter: 4)
+        game = try reload(game)
+        #expect(game.board == board)
+        #expect(game.isRanchPending)
+        #expect(game.pendingGeneratorChains == [.sporeFarm, .cargoDock])
+
+        let grants: [Cell] = [
+            .generator(Generator(chain: .sporeFarm)), .generator(Generator(chain: .cargoDock)), .ranch,
+        ]
+        let remaining: [[ItemChain]] = [[.cargoDock], [], []]
+        for (index, position) in positions.enumerated() {
+            try #require(game.store(from: position) == .success)
+            board[position] = grants[index]
+            #expect(game.board == board)
+            game = try reload(game)
+            #expect(game.board == board)
+            #expect(game.storage == Array(repeating: item, count: index + 1))
+            #expect(game.station.credits == 4_000)
+            #expect(game.pendingGeneratorChains == remaining[index])
+            #expect(game.isRanchPending == (index < 2))
+        }
     }
 
     @Test func completedCargoDockSaveKeepsMovedGeneratorsAcrossTwoReloads() throws {
@@ -123,8 +215,8 @@ struct RanchGeneratorTests {
         let item = Cell.item(Item(chain: .miner, level: 1))
         board[top] = item
         board[next] = item
-        var game = try savedGame(board: board, stages: [camp: 2])
-        let building = try #require(game.buildings.first { $0.id == camp })
+        var game = try savedGame(board: board, stages: [pier: 2])
+        let building = try #require(game.buildings.first { $0.id == pier })
         #expect(game.build(building, now: now))
         #expect(game.isRanchPending)
         #expect(game.board == board)
@@ -149,7 +241,7 @@ struct RanchGeneratorTests {
         var board = Board()
         for position in BoardLayout.allPositions { board[position] = .scrap }
         board[top] = .item(Item(chain: .miner, level: 1))
-        var game = try savedGame(board: board, stages: [camp: 3])
+        var game = try savedGame(board: board, stages: [pier: 3])
         #expect(game.isRanchPending)
         #expect(game.board == board)
         #expect(game.store(from: top) == .success)
@@ -170,7 +262,7 @@ struct RanchGeneratorTests {
         let poultry = try #require(Cell(ingredientID: "poultry-1"))
         var board = Board()
         board[top] = poultry
-        var game = try savedGame(board: board, stages: [camp: 3, Building.boilerRoom: 2])
+        var game = try savedGame(board: board, stages: [pier: 3, Building.boilerRoom: 2])
         var rng = Rolls(values: [.max, 0, .max, 0, .max, 1, 0, 1])
         #expect(game.tapGenerator(at: origin, now: now, using: &rng) == .notAGenerator)
         #expect(rng.draws == 0)
@@ -192,7 +284,7 @@ struct RanchGeneratorTests {
     }
 
     @Test func insufficientEnergyLeavesRanchAndRandomnessUntouched() throws {
-        var game = try savedGame(stages: [camp: 3, Building.boilerRoom: 2], energy: 0)
+        var game = try savedGame(stages: [pier: 3, Building.boilerRoom: 2], energy: 0)
         game.cycleMultiplier()
         let board = game.board
         let energy = game.energy

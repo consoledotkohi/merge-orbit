@@ -22,7 +22,7 @@ struct RanchProcessingRecoveryTests {
         var game = try edited(original) { save, station in
             station["construction"] = ["stages": [
                 String(ProcessingMachine.mixer.unlockBuildingID): 3,
-                String(Building.caravanCamp): 3,
+                String(Building.icePier): 3,
             ]]
             save.removeValue(forKey: "processing")
             save.removeValue(forKey: "processingMachines")
@@ -95,7 +95,7 @@ struct RanchProcessingRecoveryTests {
         var game = try edited(original) { save, station in
             station["construction"] = ["stages": [
                 String(ProcessingMachine.mixer.unlockBuildingID): 3,
-                String(Building.caravanCamp): 3,
+                String(Building.icePier): 3,
             ]]
             save["storage"] = encodedStorage
             save.removeValue(forKey: "processing")
