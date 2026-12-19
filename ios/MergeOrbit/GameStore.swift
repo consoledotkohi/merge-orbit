@@ -1297,7 +1297,6 @@ final class GameStore {
     /// 서버에 올릴 현재 저장 바이트. 기기 저장 파일과 같은 JSON이다.
     func exportSaveData() -> Data? {
         let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene, playLocation: playLocation,
-                                celebratedVillageArrivals: celebratedVillageArrivals,
                                 hasAnnouncedRanchPlacement: hasAnnouncedRanchPlacement)
         return try? JSONEncoder().encode(stored)
     }
@@ -1343,7 +1342,6 @@ final class GameStore {
         isEnergyPanelOpen = false
         game = saved.game
         hasAnnouncedRanchPlacement = saved.hasAnnouncedRanchPlacement
-        celebratedVillageArrivals = saved.celebratedVillageArrivals
         pendingStoryScene = saved.pendingStoryScene
         cutscene = pendingStoryScene?.cutscene
         playLocation = pendingStoryScene == .intro ? .board : saved.playLocation

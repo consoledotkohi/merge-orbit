@@ -12,7 +12,7 @@ struct AccountConnectionSection: View {
     private let captionInk = Color(red: 110 / 255, green: 90 / 255, blue: 129 / 255)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.regular) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("계정 연결")
                 .font(.body.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -35,11 +35,11 @@ struct AccountConnectionSection: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, Theme.Inset.card)
+        .padding(.vertical, 12)
         .onChange(of: model.message) { messageFocused = true }
         .onChange(of: scenePhase) { if scenePhase != .active { model.hideKey() } }
         .onDisappear { model.hideKey() }
-        .overlay(alignment: .bottom) { Divider().overlay(Theme.Palette.lavender) }
+        .overlay(alignment: .bottom) { Divider().overlay(Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)) }
         .alert("서버 저장을 덮어쓸까요?", isPresented: binding(for: .overwrite)) {
             Button("취소", role: .cancel) { model.cancelConfirmation() }
             Button("덮어쓰기", role: .destructive) { Task { await model.confirmOverwriteServer(store: store) } }
@@ -80,10 +80,10 @@ struct AccountConnectionSection: View {
                 .autocorrectionDisabled()
                 .textContentType(.password)
                 .font(.body.monospaced())
-                .padding(Theme.Inset.card)
-                .frame(minHeight: Theme.Touch.minimum)
+                .padding(12)
+                .frame(minHeight: 44)
                 .clayTile(fill: ToyPlanetPanels.lavender)
-            HStack(spacing: Theme.Spacing.small) {
+            HStack(spacing: 8) {
                 action("취소", tone: .grey) { entersKey = false; keyInput = "" }
                 action("연결", enabled: !keyInput.isEmpty && !model.isBusy) {
                     Task {
@@ -103,14 +103,14 @@ struct AccountConnectionSection: View {
         action("서버에 저장", enabled: !model.isBusy) { Task { await model.save(store: store) } }
         action("서버에서 불러오기", tone: .sky, enabled: !model.isBusy) { Task { await model.prepareLoad() } }
         if let key = model.revealedKey {
-            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text("복구키").font(.subheadline.weight(.semibold))
                 Text(key)
                     .font(.body.monospaced())
                     .privacySensitive()
                     .fixedSize(horizontal: false, vertical: true)
                 note("다른 사람에게 보여 주지 마세요. 이 키가 있으면 저장을 불러올 수 있어요.")
-                HStack(spacing: Theme.Spacing.small) {
+                HStack(spacing: 8) {
                     action("복사", tone: .sky) {
                         UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: key]],
                                                       options: [.localOnly: true,
@@ -119,7 +119,7 @@ struct AccountConnectionSection: View {
                     action("숨기기", tone: .grey) { model.hideKey() }
                 }
             }
-            .padding(Theme.Inset.card)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .clayTile(fill: ToyPlanetPanels.lavender)
         } else {
