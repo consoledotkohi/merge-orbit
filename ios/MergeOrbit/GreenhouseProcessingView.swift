@@ -69,10 +69,11 @@ struct ProcessingMachineGrid: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { clock in
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let timestamp = store.gameplayTime
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(ProcessingMachine.allCases, id: \.self) { machine in
-                    let job = store.processingJob(for: machine, at: clock.date)
+                    let job = store.processingJob(for: machine, at: timestamp)
                     let isUnlocked = ProcessedItem.allCases.contains {
                         $0.machine == machine && store.game.isProcessingUnlocked($0)
                     }
@@ -184,9 +185,10 @@ struct GreenhouseProcessingView: View {
                 }
             }
 
-            TimelineView(.periodic(from: .now, by: 1)) { clock in
-                let job = store.processingJob(for: item.machine, at: clock.date)
-                let phase = store.processingPhase(for: item.machine, at: clock.date)
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let timestamp = store.gameplayTime
+                let job = store.processingJob(for: item.machine, at: timestamp)
+                let phase = store.processingPhase(for: item.machine, at: timestamp)
                 let actionPhase = ActionPhase(phase)
                 let isUnlocked = store.game.isProcessingUnlocked(item)
                 if !isUnlocked {
@@ -258,7 +260,7 @@ struct GreenhouseProcessingView: View {
             action("가공 취소", phase: phase) {
                 if store.cancelProcessing(item) {
                     failure = nil
-                } else if case .running = store.processingPhase(for: item.machine, at: .now) {
+                } else if case .running = store.processingPhase(for: item.machine, at: store.gameplayTime) {
                     failure = .running
                 } else {
                     failure = nil
@@ -303,7 +305,7 @@ struct GreenhouseProcessingView: View {
         BoundedClayAction(actionID: ActionID(item: item, phase: phase),
                           style: ClayActionStyle(tone: .action, height: 44, surfaceTone: .mint),
                           isCurrent: {
-            guard ActionPhase(store.processingPhase(for: item.machine, at: .now)) == phase else { return false }
+            guard ActionPhase(store.processingPhase(for: item.machine, at: store.gameplayTime)) == phase else { return false }
             if phase == .idle {
                 return store.game.isProcessingUnlocked(item) && hasIngredients
             }
@@ -340,8 +342,9 @@ struct KitchenMixerRecipeView: View {
                 ingredientRow(requirements[index].cell, required: requirements[index].quantity)
             }
 
-            TimelineView(.periodic(from: .now, by: 1)) { clock in
-                let job = store.processingJob(for: .mixer, at: clock.date)
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let timestamp = store.gameplayTime
+                let job = store.processingJob(for: .mixer, at: timestamp)
                 switch job {
                 case .kitchen(let active, let phase) where active == item:
                     let actionPhase = ActionPhase(phase)
@@ -437,7 +440,7 @@ struct KitchenMixerRecipeView: View {
             action("가공 취소", phase: phase) {
                 if store.cancelKitchenProcessing(item) {
                     failure = nil
-                } else if case .kitchen(let active, .running) = store.processingJob(for: .mixer, at: .now), active == item {
+                } else if case .kitchen(let active, .running) = store.processingJob(for: .mixer, at: store.gameplayTime), active == item {
                     // KitchenInputs.restore reserves three board cells before it can return the ice.
                     let message = store.game.board.emptyCount < 3
                         ? "보드 빈 칸이 부족해요.\n사과·비트·당근을 돌려받으려면 보드에 총 3칸을 비워 주세요."
@@ -482,7 +485,7 @@ struct KitchenMixerRecipeView: View {
         BoundedClayAction(actionID: ActionID(item: item, phase: phase),
                           style: ClayActionStyle(tone: .action, height: 44, surfaceTone: .mint),
                           isCurrent: {
-            switch (phase, store.processingJob(for: .mixer, at: .now)) {
+            switch (phase, store.processingJob(for: .mixer, at: store.gameplayTime)) {
             case (.idle, .idle): store.isKitchenRecipeAvailable(item) && hasIngredients
             case (.running, .kitchen(let active, .running)), (.ready, .kitchen(let active, .ready)): active == item
             default: false

@@ -404,7 +404,7 @@ struct OrderStrip: View {
                                     surfaceTone: .custom(top: fill, bottom: fill))
         return BoundedClayAction(actionID: quote, style: style, isCurrent: {
             replacement?.id == quote.presentationID
-                && store.canReplaceOrder(quote.order, cost: quote.cost, now: .now)
+                && store.canReplaceOrder(quote.order, cost: quote.cost, now: store.gameplayTime)
         }) {
             if replacement?.id == quote.presentationID, store.replaceOrder(quote.order, cost: quote.cost) {
                 replacement = nil
@@ -429,10 +429,14 @@ struct OrderStrip: View {
     private func cell(_ order: SupplyOrder, departing: Bool, layout: OrderCounterLayout) -> some View {
         let groups = requirements(order)
         let ready = departing || order.isReady(on: store.game.board)
+        let displayedExpress = order.isExpress(at: store.now)
+        let revision = store.restoreRevision
         let row = RequirementRow(layout: layout, count: groups.count)
         return GeometryReader { proxy in
             card(order, groups: groups, ready: ready, departing: departing, layout: layout, row: row) {
-                deliver(order, groups: groups, row: row, layout: layout, frame: proxy.frame(in: .named("station")))
+                guard revision == store.restoreRevision else { return }
+                deliver(order, displayedExpress: displayedExpress, groups: groups, row: row,
+                        layout: layout, frame: proxy.frame(in: .named("station")))
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
@@ -444,12 +448,12 @@ struct OrderStrip: View {
         .accessibilityHidden(departing)
     }
 
-    private func deliver(_ order: SupplyOrder, groups: [Requirement], row: RequirementRow,
+    private func deliver(_ order: SupplyOrder, displayedExpress: Bool, groups: [Requirement], row: RequirementRow,
                          layout: OrderCounterLayout, frame: CGRect) {
         guard !cardInputLocked, order.isReady(on: store.game.board),
               let index = slots.firstIndex(where: { $0.id == order.id && $0.leaving == nil }) else { return }
         let previousCredits = store.game.station.credits
-        guard let result = store.deliver(orderID: order.id) else { return }
+        guard let result = store.deliver(order, displayedExpress: displayedExpress) else { return }
 
         if reduced {
             presentDelivery(.finished(result))
@@ -468,20 +472,25 @@ struct OrderStrip: View {
         slots[index].leaving = order
         let creditIncrease = store.game.station.credits - previousCredits
         presentDelivery(.started(result, targets: targets, guest: guest, creditIncrease: creditIncrease, at: start))
+        let revision = store.restoreRevision
         deliveryTask = Task {
             do {
                 try await clock.sleep(until: start + DeliveryTiming.itemArrival(count: result.positions.count))
                 try Task.checkCancellation()
+                guard revision == store.restoreRevision else { return }
                 Haptics.land()
                 withAnimation(.easeOut(duration: 0.075)) { guestResponding = true }
                 try await Task.sleep(for: .milliseconds(DeliveryTiming.guestMilliseconds / 2))
+                guard revision == store.restoreRevision else { return }
                 withAnimation(.easeInOut(duration: 0.075)) { guestResponding = false }
                 try await Task.sleep(for: .milliseconds(DeliveryTiming.guestMilliseconds / 2))
                 try Task.checkCancellation()
+                guard revision == store.restoreRevision else { return }
                 let coinStart = clock.now
                 presentDelivery(.coinStarted(at: coinStart))
                 try await clock.sleep(until: coinStart + .milliseconds(DeliveryTiming.coinMilliseconds))
                 try Task.checkCancellation()
+                guard revision == store.restoreRevision else { return }
                 presentDelivery(.finished(result))
                 flushArrivals(afterDelivery: true)
                 await unlockAfterReflow()
@@ -493,8 +502,9 @@ struct OrderStrip: View {
 
     // A rapid second tap at the same position must not deliver the next card.
     private func unlockAfterReflow() async {
+        let revision = store.restoreRevision
         try? await Task.sleep(for: .milliseconds(DeliveryTiming.settleMilliseconds))
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, revision == store.restoreRevision else { return }
         deliveryTask = nil
         flushArrivals()
     }
@@ -1257,10 +1267,11 @@ struct OrderRecipePopup: View {
     }
 
     private func machineRecipes(_ machine: ProcessingMachine, store: GameStore) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { clock in
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let timestamp = store.gameplayTime
             let active = store.game.processingItem(for: machine)
-            let phase = store.processingPhase(for: machine, at: clock.date)
-            let job = store.processingJob(for: machine, at: clock.date)
+            let phase = store.processingPhase(for: machine, at: timestamp)
+            let job = store.processingJob(for: machine, at: timestamp)
             VStack(spacing: 8) {
                 ForEach(ProcessedItem.allCases.filter { $0.machine == machine }, id: \.self) { item in
                     let detail: String? = if item == active {

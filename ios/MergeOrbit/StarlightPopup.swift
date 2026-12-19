@@ -40,8 +40,9 @@ struct StarlightLensPopup: View {
         StarlightPanel(title: panelTitle, close: dismiss, showsClose: acceleration == nil,
                        titleFocus: $titleFocused) { width in
             if let acceleration {
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    accelerationContent(acceleration, at: clock.date)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let timestamp = store.gameplayTime
+                    accelerationContent(acceleration, at: timestamp)
                 }
             } else if let startConfirmation {
                 confirmation(startConfirmation, width: width)
@@ -50,10 +51,11 @@ struct StarlightLensPopup: View {
                 materials
             } else {
                 lensSummary
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let timestamp = store.gameplayTime
                     HStack(alignment: .top, spacing: 8) {
                         ForEach(store.game.starlightSlots.indices, id: \.self) { index in
-                            slot(index, at: clock.date)
+                            slot(index, at: timestamp)
                         }
                     }
                     .onAppear {
@@ -177,7 +179,7 @@ struct StarlightLensPopup: View {
                 style: ClayActionStyle(tone: .action, height: 44, surfaceTone: fusion == nil ? .cream : .mint),
                 isCurrent: {
                     acceptsInput && store.game.starlightSlots[index] == fusion
-                        && (fusion.map { $0.remaining(at: .now) <= 0 } ?? false) == ready
+                        && (fusion.map { $0.remaining(at: store.gameplayTime) <= 0 } ?? false) == ready
                 }
             ) {
                 message = nil
@@ -189,7 +191,7 @@ struct StarlightLensPopup: View {
                         case .board: message = "\(fusion.output.name) 수령 완료"
                         case .waiting, .unavailable: break
                         }
-                    } else if let offer = accelerationOffer(slot: index, fusion: fusion, at: .now) {
+                    } else if let offer = accelerationOffer(slot: index, fusion: fusion, at: store.gameplayTime) {
                         acceleration = ClayConfirmation(value: offer)
                     }
                 } else {
@@ -395,7 +397,7 @@ struct StarlightLensPopup: View {
                 id: current.id, spacing: 8,
                 isCurrent: {
                     acceptsInput && acceleration?.id == current.id
-                        && accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: .now) == offer
+                        && accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: store.gameplayTime) == offer
                 },
                 cancel: { returnToSlots(offer.slot) },
                 confirm: { accelerate(current) }
@@ -432,7 +434,7 @@ struct StarlightLensPopup: View {
     private func accelerate(_ current: ClayConfirmation<Acceleration>) {
         let offer = current.value
         guard acceptsInput, acceleration?.id == current.id else { return }
-        let timestamp = Date.now
+        let timestamp = store.gameplayTime
         let latest = accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: timestamp)
         guard latest == offer, offer.balance >= offer.cost else {
             refreshAcceleration(offer, latest: latest)

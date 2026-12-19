@@ -81,6 +81,8 @@ final class GameStore {
     private(set) var game: MergeGame
     private(set) var localAlerts: LocalGameAlerts?
     private(set) var now: Date
+    var gameplayTime: Date { gameplayClock.now }
+    private(set) var restoreRevision = 0
     private var armedEnergyPieceID: Int?
     private(set) var selectionRevision = 0
     /** 더블 터치 첫 탭 기록. 선택 변경, 드래그 시작, 보드 저장, 모달·비활성·이탈 때 비운다 */
@@ -133,7 +135,7 @@ final class GameStore {
     private(set) var isSorting = false
     /** 연속 합치기 콤보 */
     private(set) var combo = 0
-    private var lastMergeAt: Date = .distantPast
+    private var lastMergeAt: ContinuousClock.Instant?
     static let comboWindow: TimeInterval = 2.0
 
     private var nextID = 0
@@ -316,6 +318,7 @@ final class GameStore {
     /** 반환값: 실제로 무언가 바뀌었는지 (아니면 말이 제자리로 돌아감) */
     @discardableResult
     func drag(from: BoardPosition, to: BoardPosition) -> Bool {
+        guard from != to else { return false }
         let before = game.discovered
         let sourceID = pieceID(at: from)
         let targetID = pieceID(at: to)
@@ -336,8 +339,9 @@ final class GameStore {
             }
 
             let (chain, level) = Self.chainAndTier(of: cell)
-            let mergedAt = Date.now
-            combo = mergedAt.timeIntervalSince(lastMergeAt) < Self.comboWindow ? combo + 1 : 1
+            let mergedAt = ContinuousClock().now
+            combo = lastMergeAt.map { $0.duration(to: mergedAt) < .seconds(Self.comboWindow) } == true
+                ? combo + 1 : 1
             lastMergeAt = mergedAt
             addEffect(.mergeContact(chain: chain), at: position)
             for scrap in cleared { addEffect(.scrap, at: scrap) }
@@ -435,9 +439,9 @@ final class GameStore {
 
     // MARK: 가공
 
-    func processingPhase(for machine: ProcessingMachine, at _: Date) -> Processing.Phase {
+    func processingPhase(for machine: ProcessingMachine, at timestamp: Date) -> Processing.Phase {
         var snapshot = game
-        return snapshot.processingPhase(for: machine, now: gameplayClock.now)
+        return snapshot.processingPhase(for: machine, now: timestamp)
     }
 
     private func processingInputs(for item: ProcessedItem) -> [BoardPosition] {
@@ -498,9 +502,8 @@ final class GameStore {
 
     /// 기기 하나의 현재 작업. 믹서기는 ABC > 기존 작업 > 대기 순서로 한 번만 판정한다.
     /// 읽기 전용 사본으로 시간을 갱신하므로 뷰를 그리는 중에 `game`을 바꾸지 않는다.
-    func processingJob(for machine: ProcessingMachine, at _: Date) -> ProcessingJob {
+    func processingJob(for machine: ProcessingMachine, at timestamp: Date) -> ProcessingJob {
         var snapshot = game
-        let timestamp = gameplayClock.now
         if machine == .mixer,
            let phase = snapshot.kitchenProcessingPhase(now: timestamp),
            let item = KitchenBoardItem(id: phase.outputID) {
@@ -611,10 +614,12 @@ final class GameStore {
     }
 
     @discardableResult
-    func deliver(orderID: Int) -> Delivery? {
+    func deliver(_ order: SupplyOrder, displayedExpress: Bool) -> Delivery? {
         let energyBefore = game.energy.current
         let levelBefore = game.station.level
-        guard let result = game.deliver(orderID: orderID, now: gameplayClock.now) else { return nil }
+        now = gameplayClock.now
+        guard game.station.orders.contains(order), order.isExpress(at: now) == displayedExpress,
+              let result = game.deliver(orderID: order.id, now: now) else { return nil }
         if let level = result.newLevel {
             let credits = result.credits - result.reward.credits - (result.completedOrderBatch?.bonusCredits ?? 0)
             let darkMatter = result.darkMatter - result.reward.darkMatter
@@ -638,9 +643,11 @@ final class GameStore {
         }
         if let change = result.affinity, change.heartRaised || change.movedIn {
             let notice = AffinityNotice(species: change.species, hearts: change.heartsAfter, movedIn: change.movedIn)
+            let revision = restoreRevision
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(1_300))
-                self?.affinityNotices.append(notice)
+                guard let self, self.restoreRevision == revision else { return }
+                self.affinityNotices.append(notice)
             }
         }
         for position in result.positions {
@@ -653,8 +660,8 @@ final class GameStore {
         return result
     }
 
-    func canReplaceOrder(_ order: SupplyOrder, cost: Int, now _: Date) -> Bool {
-        Self.canReplaceOrder(order, cost: cost, now: gameplayClock.now, in: game)
+    func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date) -> Bool {
+        Self.canReplaceOrder(order, cost: cost, now: now, in: game)
     }
 
     private static func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date, in game: MergeGame) -> Bool {
@@ -839,8 +846,11 @@ final class GameStore {
         isSorting = true
         Haptics.sort()
         save()
+        let revision = restoreRevision
+        let token = sortToken
         Task {
             try? await Task.sleep(for: .milliseconds(700))
+            guard restoreRevision == revision, sortToken == token else { return }
             isSorting = false
         }
     }
@@ -1022,8 +1032,7 @@ final class GameStore {
     }
 
     @discardableResult
-    func skipStarlightFusion(slot: Int, lens: BoardPosition, quotedCost: Int, at _: Date) -> Bool {
-        let timestamp = gameplayClock.now
+    func skipStarlightFusion(slot: Int, lens: BoardPosition, quotedCost: Int, at timestamp: Date) -> Bool {
         guard game.starlightSlots.indices.contains(slot),
               let cost = game.starlightSlots[slot]?.skipCost(at: timestamp),
               cost == quotedCost else { return false }
@@ -1038,11 +1047,7 @@ final class GameStore {
 
     // MARK: 내부
 
-    func cooldownSkipQuote(for route: CooldownSkipQuote.Route, at _: Date) -> CooldownSkipQuote? {
-        cooldownSkipQuote(for: route, gameplayTime: gameplayClock.now)
-    }
-
-    private func cooldownSkipQuote(for route: CooldownSkipQuote.Route, gameplayTime timestamp: Date) -> CooldownSkipQuote? {
+    func cooldownSkipQuote(for route: CooldownSkipQuote.Route, at timestamp: Date) -> CooldownSkipQuote? {
         let position = route == .overlay ? cooldownPosition : selected
         guard let position, route == .overlay || cooldownPosition == nil,
               case .special(let source) = game.board[position],
@@ -1064,10 +1069,9 @@ final class GameStore {
     }
 
     @discardableResult
-    func skipCooldown(_ quote: CooldownSkipQuote, at _: Date) -> Bool {
+    func skipCooldown(_ quote: CooldownSkipQuote, at timestamp: Date) -> Bool {
         guard UIApplication.shared.applicationState == .active else { return false }
-        let timestamp = gameplayClock.now
-        guard cooldownSkipQuote(for: quote.route, gameplayTime: timestamp) == quote else {
+        guard cooldownSkipQuote(for: quote.route, at: timestamp) == quote else {
             showCooldownQuoteChanged()
             return false
         }
@@ -1168,8 +1172,10 @@ final class GameStore {
         nextID += 1
         effects.append(BoardEffect(id: nextID, kind: kind, position: position, start: .now))
         let duration = effects.last?.duration ?? 0
+        let revision = restoreRevision
         Task {
             try? await Task.sleep(for: .seconds(duration))
+            guard restoreRevision == revision else { return }
             removeExpiredEffects()
         }
     }
@@ -1361,6 +1367,17 @@ final class GameStore {
         } catch {
             return false
         }
+        restoreRevision += 1
+        toastTask?.cancel()
+        bannerTask?.cancel()
+        levelUpTask?.cancel()
+        toast = nil
+        discoveryBanner = nil
+        needsSaveWarning = false
+        resetDoubleTouch()
+        cancelEnergyRefill()
+        isSorting = false
+        lastMergeAt = nil
         isSaveBlocked = false
         for id in Array(pieces.keys) { removePiece(id) }
         selected = nil

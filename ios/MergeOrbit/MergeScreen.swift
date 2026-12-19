@@ -77,6 +77,17 @@ struct MergeScreen: View {
         .onChange(of: boardInputPaused) { _, paused in
             if paused { store.resetDoubleTouch() }
         }
+        .onChange(of: store.restoreRevision) {
+            receipt = nil
+            batchBonus = nil
+            cooldownConfirmation = nil
+            saleConfirmation = nil
+            showsCredits = false
+            dockingOrderID = nil
+            orderToReveal = nil
+            dragLocation = nil
+            isRecipeOpen = false
+        }
         .onDisappear { store.resetDoubleTouch() }
         .onChange(of: showsCredits) { _, visible in
             if !visible { creditsFocus = canInspectCredits ? .chip : nil }
@@ -122,7 +133,8 @@ struct MergeScreen: View {
     }
 
     private func station(_ layout: StationLayout) -> some View {
-        VStack(spacing: 0) {
+        let revision = store.restoreRevision
+        return VStack(spacing: 0) {
             StationHUD(store: store, width: layout.width, spacing: layout.controlGap, showsMultiplier: true,
                        onProfile: { page = .profile },
                        onEnergy: { store.isEnergyPanelOpen.toggle() },
@@ -136,6 +148,7 @@ struct MergeScreen: View {
                        onCredits: { showsCredits = true },
                        isCreditsCurrent: { canInspectCredits && !showsCredits },
                        creditsFocus: $creditsFocus)
+                .id(revision)
                 .frame(width: layout.width, height: StationLayout.minimumTouch)
             HStack(alignment: .top, spacing: layout.controlGap) {
                 orderNavigation(layout)
@@ -146,8 +159,10 @@ struct MergeScreen: View {
                     OrderStrip(store: store, portraitHeight: layout.portraitHeight,
                                ticketHeight: layout.ticketHeight, orderToReveal: $orderToReveal,
                                promotionSuspended: dragLocation != nil || showsCredits || !canInspectCredits) {
+                        guard revision == store.restoreRevision else { return }
                         presentDelivery($0, layout: layout)
                     }
+                    .id(revision)
                 }
             }
             .frame(width: layout.width)
@@ -161,12 +176,13 @@ struct MergeScreen: View {
                 },
                 onDragMove: { dragLocation = $0 }
             )
+            .id(revision)
             .frame(width: layout.width, height: layout.boardHeight)
             .padding(.top, layout.rowGap)
             .task(id: batchBonus?.number) {
                 guard batchBonus != nil else { return }
                 try? await Task.sleep(for: .milliseconds(1_200))
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, revision == store.restoreRevision else { return }
                 batchBonus = nil
             }
             BottomBar(page: $page, store: store, layout: layout,
@@ -174,6 +190,7 @@ struct MergeScreen: View {
                       cooldownFocus: $cooldownFocus, openCooldownConfirmation: openCooldownConfirmation,
                       openSaleConfirmation: openSaleConfirmation,
                       onRecipeVisibility: { isRecipeOpen = $0 })
+                .id(revision)
                 .frame(width: layout.width, height: layout.footerHeight)
                 .padding(.top, StationLayout.boardFooterGap)
         }
@@ -208,6 +225,7 @@ struct MergeScreen: View {
                 if store.isEnergyPanelOpen {
                     ModalBackdrop()
                     EnergyPanel(store: store)
+                        .id(revision)
                         .padding(.top, 42)
                         .padding(.bottom, layout.footerHeight)
                         .transition(reduced ? .opacity : .scale(scale: 0.95).combined(with: .opacity))
@@ -243,6 +261,7 @@ struct MergeScreen: View {
         .task {
             guard let name = UserDefaults.standard.string(forKey: "screen") else { return }
             try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, revision == store.restoreRevision else { return }
             page = StationPage.allCases.first { "\($0)" == name }
             switch name {
             case "intro": store.cutscene = .intro
@@ -268,12 +287,16 @@ struct MergeScreen: View {
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .fullScreenCover(item: coverPage, onDismiss: {
+            guard revision == store.restoreRevision else { return }
             if let dockingOrderID {
                 orderToReveal = dockingOrderID
                 self.dockingOrderID = nil
             }
         }) { page in
-            StationCover(store: store, page: page) { dockingOrderID = $0 }
+            StationCover(store: store, page: page) { orderID in
+                guard revision == store.restoreRevision else { return }
+                dockingOrderID = orderID
+            }
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .fullScreenCover(isPresented: Binding(get: { store.isStorageOpen }, set: { store.isStorageOpen = $0 })) {
@@ -288,13 +311,21 @@ struct MergeScreen: View {
         )) {
             if let lens = store.starlightLensPosition {
                 StarlightLensPopup(store: store, lens: lens) { store.starlightLensPosition = nil }
+                    .id(revision)
                     .presentationBackground(.clear)
                     .interactiveDismissDisabled()
             }
         }
         // 마을이 열려 있으면 마을 화면이 컷신을 띄운다
-        .fullScreenCover(item: Binding(get: { page == nil ? store.cutscene : nil }, set: { store.cutscene = $0 })) { scene in
-            CutscenePlayer(scene: scene) { store.finishCutscene(scene) }
+        .fullScreenCover(item: Binding(
+            get: { page == nil ? store.cutscene : nil },
+            set: { if revision == store.restoreRevision { store.cutscene = $0 } }
+        )) { scene in
+            CutscenePlayer(scene: scene) {
+                guard revision == store.restoreRevision else { return }
+                store.finishCutscene(scene)
+            }
+                .id(revision)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .overlay {
@@ -386,7 +417,7 @@ struct MergeScreen: View {
 
     private func openCooldownConfirmation(_ quote: CooldownSkipQuote) {
         guard cooldownConfirmation == nil, saleConfirmation == nil, acceptsCooldownInput,
-              store.cooldownSkipQuote(for: quote.route, at: .now) == quote else { return }
+              store.cooldownSkipQuote(for: quote.route, at: store.gameplayTime) == quote else { return }
         cooldownConfirmation = ClayConfirmation(value: quote)
     }
 
@@ -399,7 +430,7 @@ struct MergeScreen: View {
 
     private func confirmCooldownSkip(_ confirmation: ClayConfirmation<CooldownSkipQuote>) {
         guard cooldownConfirmation?.id == confirmation.id else { return }
-        let timestamp = Date.now
+        let timestamp = store.gameplayTime
         let quote = confirmation.value
         let accepts = acceptsCooldownInput
         let isCurrent = accepts && store.cooldownSkipQuote(for: quote.route, at: timestamp) == quote
@@ -1366,8 +1397,9 @@ private struct EnergyPanel: View {
         let id = UUID()
         request = id
         let revision = inputRevision
+        let restoreRevision = store.restoreRevision
         Task { @MainActor in
-            guard request == id else { return }
+            guard request == id, store.restoreRevision == restoreRevision else { return }
             guard acceptsInput, inputRevision == revision, store.pendingEnergyRefill == nil else {
                 request = nil
                 return
@@ -1381,7 +1413,7 @@ private struct EnergyPanel: View {
             rewarded = false
             feedback = nil
             let result = await store.refillEnergy(source, quote: status.quote)
-            guard request == id else { return }
+            guard request == id, store.restoreRevision == restoreRevision else { return }
             request = nil
             switch result {
             case .success(let receipt):

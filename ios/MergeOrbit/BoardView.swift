@@ -179,6 +179,7 @@ struct BoardView: View {
         }
         .frame(width: grid.size.width, height: grid.size.height)
         .environment(\.connectedConversions, connected)
+        .environment(\.boardGameplayTime, store.now)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("station")) } action: { boardFrame = $0 }
         .coordinateSpace(name: "board")
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { boardOrigin = $0 }
@@ -294,9 +295,11 @@ struct BoardView: View {
     }
 
     private func dragGesture(from position: BoardPosition, grid: BoardGrid) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named("board"))
+        let revision = store.restoreRevision
+        return DragGesture(minimumDistance: 0, coordinateSpace: .named("board"))
             .updating($isTouchActive) { _, active, _ in active = true }
             .onChanged { value in
+                guard revision == store.restoreRevision else { return }
                 if hypot(value.translation.width, value.translation.height) >= 5 { exceededTapDistance = true }
                 guard UIApplication.shared.applicationState == .active,
                       store.game.board[position].isMovable else { return }
@@ -318,6 +321,7 @@ struct BoardView: View {
                 onDragMove(global(value.location))
             }
             .onEnded { value in
+                guard revision == store.restoreRevision else { return }
                 guard dragState == nil || dragState?.from == position else { return }
                 let travelled = exceededTapDistance
                 exceededTapDistance = false
@@ -329,6 +333,7 @@ struct BoardView: View {
                 }
                 guard store.game.board[position].isMovable else { return }
                 if let target = dropPosition(for: value, from: position, grid: grid) {
+                    guard target != position else { return }
                     store.drag(from: position, to: target)
                 } else {
                     onDropOutside(position, global(value.location))
@@ -488,6 +493,7 @@ private struct CellView: View {
 struct CellContent: View {
     let cell: Cell
     @Environment(\.connectedConversions) private var connectedConversions
+    @Environment(\.boardGameplayTime) private var gameplayTime
 
     /** 변환 결과가 지금 플레이 가능한 소비처로 이어질 때만 번개를 보인다 */
     private var hasConnectedConversion: Bool {
@@ -540,14 +546,12 @@ struct CellContent: View {
                 case .special(let source):
                     ItemArt(name: source.assetName)
                         .overlay(alignment: .topLeading) {
-                            TimelineView(.explicit([Date.now, source.cooldownUntil].compactMap { $0 }.sorted())) { context in
-                                Text("\(source.remaining(at: context.date))")
-                                    .font(.system(size: side * 0.2, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 4)
-                                    .background(Theme.boardFrame, in: Capsule())
-                                    .padding(2)
-                            }
+                            Text("\(source.remaining(at: gameplayTime))")
+                                .font(.system(size: side * 0.2, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .background(Theme.boardFrame, in: Capsule())
+                                .padding(2)
                         }
                 }
             }
@@ -598,6 +602,8 @@ private struct ConnectedConversionsKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var boardGameplayTime: Date = .distantPast
+
     /** 활성 주문 등 실제 소비처가 있는 변환 결과 목록. 보드가 채우고 칸 내용이 번개 표시에 쓴다 */
     var connectedConversions: Set<ConvertedIngredient> {
         get { self[ConnectedConversionsKey.self] }
