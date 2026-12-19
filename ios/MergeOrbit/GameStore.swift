@@ -797,15 +797,23 @@ final class GameStore {
     }
 
     func sortBoard() {
-        // 정리 전 말 목록을 같은 아이템끼리 묶어 두고, 정리 후 자리에 다시 배정 → 말이 새 자리로 미끄러짐
-        var pool: [Cell: [Int]] = [:]
-        for piece in pieceList where piece.cell != .empty {
-            pool[piece.cell, default: []].append(piece.id)
-        }
+        // 정리 전후 보드를 비교해 값이 바뀐 칸만 다시 배정한다. 고정 칸과 제자리 말은 ID와 토큰을 그대로 둔다.
+        let before = game.board
         game.sortBoard()
-        for position in BoardLayout.allPositions {
+        let changed = BoardLayout.allPositions.filter { before[$0] != game.board[$0] }
+        let changedSet = Set(changed)
+        var idAt: [BoardPosition: Int] = [:]
+        for piece in pieceList where changedSet.contains(piece.position) && piece.cell != .empty {
+            idAt[piece.position] = piece.id
+        }
+        // 같은 값의 말은 기존 칸 순서대로 새 위치에 배정한다.
+        var pool: [Cell: [Int]] = [:]
+        for position in changed {
+            if let id = idAt[position] { pool[before[position], default: []].append(id) }
+        }
+        for position in changed {
             let cell = game.board[position]
-            guard cell.isMovable, var ids = pool[cell], !ids.isEmpty else { continue }
+            guard cell != .empty, var ids = pool[cell], !ids.isEmpty else { continue }
             let id = ids.removeFirst()
             pool[cell] = ids
             pieces[id]?.position = position
