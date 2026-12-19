@@ -65,7 +65,7 @@ struct ProductionCatalogTests {
         }
     }
 
-    @Test func cometDrinksUseOneItemPerSavedLevelThroughEight() {
+    @Test func cometDrinksUseOneItemPerSavedLevelThroughEight() throws {
         let names = ["얼음조각", "물병", "우유", "혜성 주스", "오로라 소다", "무지개 에이드", "성운 펀치", "은하수 칵테일"]
         let art = ["comet-tank-1", "comet-tank-3", "drink-3", "comet-tank-4", "comet-tank-5",
                    "drink-6", "drink-7", "drink-8"]
@@ -79,8 +79,10 @@ struct ProductionCatalogTests {
             #expect(item.assetName == art[level - 1])
             #expect(Cell(ingredientID: id) == cell)
             #expect(KitchenBoardItem(id: id) == nil)
-            #expect(MergeGame.merge(cell, cell) == (level == 8 ? nil : Cell(ingredientID: "drink-\(level + 1)")))
+            let mergedCell = try #require(Cell(ingredientID: "drink-\(level + 1)"))
+            #expect(MergeGame.merge(cell, cell) == mergedCell)
         }
+        #expect(Item(chain: .cometTank, level: 8).merged == nil)
         #expect(ProductionCatalog.legacyItem(forID: "drink-9") == nil)
     }
 
