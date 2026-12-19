@@ -27,7 +27,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public let expressUntil: Date?
     private let preferencesUnlocked: Bool?
     /** 체인과 무관하게 찾아온 손님 (챕터 7의 올드 루멘, 노바). 이전 저장에는 없다 */
-    private let visitor: GuestSpecies?
+    private var visitor: GuestSpecies?
     private var finale: Bool?
     fileprivate var keepsLegacyDailyRequest: Bool?
     public var isFinale: Bool { finale == true }
@@ -71,6 +71,23 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
 
     fileprivate static func acceptsProduction(_ item: KitchenBoardItem) -> Bool {
         item.production?.line == .iceCream || item.production?.line == .dumpling
+    }
+
+    /// 신규 발급 전용. 앞당겨 열린 2장 포자·만두와 3장 화물 주문만 그 장에 이미 등장한 손님이 기존 순번(짝수·홀수)으로 대신 찾아온다.
+    /// 다른 계열과 기존 저장 주문, 음료 주문, 이미 방문자인 주문은 바꾸지 않는다.
+    fileprivate func withEarlyVisitor(chapter: Int) -> Self {
+        let early: Set<GuestSpecies>
+        switch chapter {
+        case 2: early = [.murimuri, .kkumul]
+        case 3: early = [.octo, .lumiwhale]
+        default: return self
+        }
+        guard visitor == nil, kitchenOutputID == nil, early.contains(guest) else { return self }
+        let present = GuestSpecies.allCases.filter { $0.chapter == chapter }
+        guard present.count == 2 else { return self }
+        var order = self
+        order.visitor = present[id.isMultiple(of: 2) ? 0 : 1]
+        return order
     }
 
     private var productionChain: ItemChain { productionItem?.production?.line == .dumpling ? .sporeFarm : .cometTank }
@@ -627,7 +644,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let freeAt = now.addingTimeInterval(Self.freeWait)
         let expressUntil = express ? now.addingTimeInterval(Self.expressWindow) : nil
         let preferences = projects.completed(Building.caravanCamp)
-        let order: SupplyOrder
+        var order: SupplyOrder
         if let production {
             order = SupplyOrder(id: nextID, productionItem: production, isDaily: isDaily, freeReplacementAt: freeAt,
                                 expressUntil: expressUntil, preferencesUnlocked: preferences, visitor: visitor)
@@ -636,6 +653,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
                                 isDaily: isDaily, freeReplacementAt: freeAt, expressUntil: expressUntil,
                                 preferencesUnlocked: preferences, visitor: visitor)
         }
+        order = order.withEarlyVisitor(chapter: chapter)
         if let index {
             orders[index] = order
         } else {
@@ -945,7 +963,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
                 nextID += 1
                 displaySlots?.append(orders.count)
                 orders.append(SupplyOrder(id: nextID, item: item, isDaily: false, freeReplacementAt: now,
-                                          processedItem: output))
+                                          processedItem: output).withEarlyVisitor(chapter: chapter))
                 batch?.slots.append(slot)
                 if chapter == 1 { issuedChapterOneProcessedOrder = true }
                 return true
