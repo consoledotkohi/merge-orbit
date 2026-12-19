@@ -1,5 +1,6 @@
 package com.mergegame.server
 
+import com.mergegame.server.save.RequestProtectionFilter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -8,11 +9,15 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import java.io.ByteArrayInputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
@@ -20,15 +25,41 @@ import java.util.concurrent.Executors
 @ActiveProfiles("test")
 class SaveApiTests {
 
+    companion object {
+        private val proxyToken = UUID.randomUUID().toString()
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun proxyProperties(registry: DynamicPropertyRegistry) {
+            registry.add("merge-orbit.account-proxy-token") { proxyToken }
+        }
+    }
+
     @LocalServerPort var port: Int = 0
     @Autowired lateinit var jdbc: JdbcClient
-    private val http = HttpClient.newHttpClient()
+    private val http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()
 
-    private fun call(method: String, path: String, token: String? = null, body: String? = null): HttpResponse<String> {
+    private fun call(
+        method: String,
+        path: String,
+        token: String? = null,
+        body: String? = null,
+        chunked: Boolean = false,
+        proxyClient: String? = null,
+    ): HttpResponse<String> {
         val b = HttpRequest.newBuilder(URI("http://127.0.0.1:$port$path"))
         if (token != null) b.header("Authorization", "Bearer $token")
         if (body != null) b.header("Content-Type", "application/json")
-        b.method(method, if (body == null) HttpRequest.BodyPublishers.noBody() else HttpRequest.BodyPublishers.ofString(body))
+        if (proxyClient != null) {
+            b.header("X-Merge-Orbit-Proxy-Token", proxyToken)
+            b.header("X-Merge-Orbit-Client-IP", proxyClient)
+        }
+        val publisher = when {
+            body == null -> HttpRequest.BodyPublishers.noBody()
+            chunked -> HttpRequest.BodyPublishers.ofInputStream { ByteArrayInputStream(body.toByteArray()) }
+            else -> HttpRequest.BodyPublishers.ofString(body)
+        }
+        b.method(method, publisher)
         return http.send(b.build(), HttpResponse.BodyHandlers.ofString())
     }
 
@@ -41,6 +72,21 @@ class SaveApiTests {
     private fun b64(s: String) = Base64.getEncoder().encodeToString(s.toByteArray())
     private fun put(t: String?, rev: Long, payload: String) =
         call("PUT", "/api/v1/save", t, """{"revision":$rev,"payload":"$payload"}""")
+
+    @Test
+    fun `요청 한도를 초과한 계정은 생성되지 않음`() {
+        fun accountCount() = jdbc.sql("SELECT count(*) FROM accounts").query(Long::class.java).single()
+
+        val before = accountCount()
+        repeat(10) {
+            assertEquals(201, call("POST", "/api/v1/accounts", proxyClient = "192.0.2.1").statusCode())
+        }
+        val limited = call("POST", "/api/v1/accounts", proxyClient = "192.0.2.1")
+        assertEquals(429, limited.statusCode())
+        assertTrue(limited.headers().firstValue("Retry-After").orElseThrow().toInt() in 1..60)
+        assertEquals(201, call("POST", "/api/v1/accounts", proxyClient = "192.0.2.2").statusCode())
+        assertEquals(before + 11, accountCount())
+    }
 
     @Test
     fun `토큰 형식과 해시만 저장`() {
@@ -128,5 +174,14 @@ class SaveApiTests {
         assertEquals(413, put(t, 0, big).statusCode())
         val ok = Base64.getEncoder().encodeToString(ByteArray(1024 * 1024) { 1 })
         assertEquals(200, put(t, 0, ok).statusCode())
+
+        val escaped = Base64.getEncoder().encodeToString(ByteArray(1024 * 1024) { -1 }).replace("/", "\\/")
+        val escapedBody = """{"revision":1,"payload":"$escaped"}"""
+        assertEquals(200, call("PUT", "/api/v1/save", t, escapedBody, chunked = true).statusCode())
+
+        val oversized = "!".repeat(RequestProtectionFilter.MAX_SAVE_BODY_BYTES + 1)
+        assertEquals(413, call("PUT", "/api/v1/save", t, oversized).statusCode())
+        assertEquals(413, call("PUT", "/api/v1/save", t, oversized, chunked = true).statusCode())
+        assertTrue(call("GET", "/api/v1/save", t).body().contains("\"revision\":2"))
     }
 }

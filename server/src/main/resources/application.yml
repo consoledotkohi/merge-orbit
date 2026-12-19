@@ -22,8 +22,13 @@ spring:
 server:
   address: 127.0.0.1
   port: 18080
+  forward-headers-strategy: none
   tomcat:
     max-swallow-size: 3MB
+
+merge-orbit:
+  # When configured, the loopback proxy must overwrite both X-Merge-Orbit request headers.
+  account-proxy-token: ${MERGE_ORBIT_ACCOUNT_PROXY_TOKEN:}
 
 logging:
   level:
