@@ -616,6 +616,18 @@ public struct StationProgress: Codable, Equatable, Sendable {
                           let distinct = (available + fallback).first(where: { !committed.contains($0) }) {
                     requested = [distinct]
                 }
+                if slot == 4, orderBatch.number <= 3, requested[0].level == 4,
+                   projects.buildings(chapter: chapter).contains(where: { $0.id == Building.dockingGate && $0.stage > 0 }) {
+                    // 첫 수리 이후에는 같은 가치의 두 중간품으로 마지막 합치기를 줄인다.
+                    let component = Item(chain: requested[0].chain, level: 3)
+                    let pair = [component, component]
+                    let inventory = OrderCandidateInventory(board: board, committed: committed)
+                    let singleCost = inventory.cost(of: requested)
+                    let pairCost = inventory.cost(of: pair)
+                    if pairCost.production <= singleCost.production, pairCost.merges < singleCost.merges {
+                        requested = pair
+                    }
+                }
             } else {
                 // 슬롯 4는 일일·급행·스토리·대량 주문과 쉬운 슬롯을 건드리지 않는다.
                 let unlocked = chains.filter { $0.unlockChapter <= chapter }
