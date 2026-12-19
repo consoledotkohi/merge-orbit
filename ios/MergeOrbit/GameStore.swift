@@ -145,6 +145,7 @@ final class GameStore {
 
     private(set) var playLocation: PlayLocation = .board
     private let saveURL: URL
+    private let gameplayClock: GameplayClock
     private var isSaveBlocked: Bool
     private var needsSaveWarning = false
     /** 알림 구독 토큰. 스토어가 사라질 때 해제한다 */
@@ -157,11 +158,14 @@ final class GameStore {
     private(set) var pendingRefillID: UUID?
 
     init(
-        now: Date = .now,
         saveURL: URL = GameStore.defaultSaveURL,
+        clock: GameplayClock? = nil,
         adRewards: any AdRewardProviding = UnavailableAdRewards(),
         supplyEligibility: any SupplyEligibilityProviding = UnverifiedSupply()
     ) {
+        let gameplayClock = clock ?? GameplayClock(localAnchorURL: saveURL.appendingPathExtension("clock"))
+        let now = gameplayClock.now
+        self.gameplayClock = gameplayClock
         self.now = now
         self.saveURL = saveURL
         self.adRewards = adRewards
@@ -238,11 +242,11 @@ final class GameStore {
             needsSaveWarning = false
             showToast("기존 저장을 불러오지 못했어요. 이번 플레이는 저장되지 않아요.", duration: .seconds(5))
         }
-        now = .now
-        localAlerts?.checkDue(at: now)
+        now = gameplayClock.now
+        localAlerts?.checkDue(at: .now)
         var energy = game.energy
         energy.regenerate(now: now)
-        // 가득 차기 전에는 회복 기준 시각만 바뀌어도(시계를 되돌린 경우 등) 저장한다
+        // 이전 저장을 읽을 때 회복 기준만 보정된 경우도 저장한다
         let energyChanged = energy.current != game.energy.current
             || (!energy.isFull && energy.lastRegenAt != game.energy.lastRegenAt)
         if energyChanged || now >= game.station.nextReset {
@@ -431,9 +435,9 @@ final class GameStore {
 
     // MARK: 가공
 
-    func processingPhase(for machine: ProcessingMachine, at date: Date) -> Processing.Phase {
+    func processingPhase(for machine: ProcessingMachine, at _: Date) -> Processing.Phase {
         var snapshot = game
-        return snapshot.processingPhase(for: machine, now: date)
+        return snapshot.processingPhase(for: machine, now: gameplayClock.now)
     }
 
     private func processingInputs(for item: ProcessedItem) -> [BoardPosition] {
@@ -450,7 +454,7 @@ final class GameStore {
     @discardableResult
     func startProcessing(_ item: ProcessedItem) -> Bool {
         let inputs = processingInputs(for: item)
-        guard inputs.count == 2, game.startProcessing(inputs[0], inputs[1], now: .now) else { return false }
+        guard inputs.count == 2, game.startProcessing(inputs[0], inputs[1], now: gameplayClock.now) else { return false }
         for position in inputs {
             removePiece(pieceID(at: position))
             if selected == position { selected = nil }
@@ -465,7 +469,7 @@ final class GameStore {
         guard game.processingItem(for: item.machine) == item else { return false }
         let emptyBefore = BoardLayout.allPositions.filter { game.board[$0] == .empty }
         let storedBefore = game.storage.count
-        guard game.cancelProcessing(for: item.machine, now: .now) else { return false }
+        guard game.cancelProcessing(for: item.machine, now: gameplayClock.now) else { return false }
         for position in emptyBefore where game.board[position] != .empty {
             addPiece(at: position, entrance: .pop)
         }
@@ -478,7 +482,7 @@ final class GameStore {
     @discardableResult
     func claimProcessing(_ item: ProcessedItem) -> ProcessingClaimResult {
         guard game.processingItem(for: item.machine) == item else { return .notReady }
-        let result = game.claimProcessing(for: item.machine, now: .now)
+        let result = game.claimProcessing(for: item.machine, now: gameplayClock.now)
         if case .claimed(let position) = result {
             addPiece(at: position, entrance: .pop)
             save()
@@ -494,16 +498,16 @@ final class GameStore {
 
     /// 기기 하나의 현재 작업. 믹서기는 ABC > 기존 작업 > 대기 순서로 한 번만 판정한다.
     /// 읽기 전용 사본으로 시간을 갱신하므로 뷰를 그리는 중에 `game`을 바꾸지 않는다.
-    func processingJob(for machine: ProcessingMachine, at date: Date) -> ProcessingJob {
-        if machine == .mixer {
-            var snapshot = game
-            if let phase = snapshot.kitchenProcessingPhase(now: date),
-               let item = KitchenBoardItem(id: phase.outputID) {
-                return .kitchen(item, phase)
-            }
+    func processingJob(for machine: ProcessingMachine, at _: Date) -> ProcessingJob {
+        var snapshot = game
+        let timestamp = gameplayClock.now
+        if machine == .mixer,
+           let phase = snapshot.kitchenProcessingPhase(now: timestamp),
+           let item = KitchenBoardItem(id: phase.outputID) {
+            return .kitchen(item, phase)
         }
         if let item = game.processingItem(for: machine) {
-            return .legacy(item, processingPhase(for: machine, at: date))
+            return .legacy(item, snapshot.processingPhase(for: machine, now: timestamp))
         }
         return .idle
     }
@@ -569,7 +573,7 @@ final class GameStore {
     func startKitchenProcessing(_ item: KitchenBoardItem) -> Bool {
         guard isKitchenRecipeAvailable(item) else { return false }
         let inputs = kitchenInputs(for: item)
-        guard !inputs.isEmpty, game.startKitchenProcessing(item.id, at: inputs, now: .now) else { return false }
+        guard !inputs.isEmpty, game.startKitchenProcessing(item.id, at: inputs, now: gameplayClock.now) else { return false }
         for position in inputs {
             removePiece(pieceID(at: position))
             if selected == position { selected = nil }
@@ -584,7 +588,7 @@ final class GameStore {
         guard game.kitchenProcessingOutputID() == item.id else { return false }
         let emptyBefore = BoardLayout.allPositions.filter { game.board[$0] == .empty }
         let storedBefore = game.storage.count
-        guard game.cancelProcessing(for: .mixer, now: .now) else { return false }
+        guard game.cancelProcessing(for: .mixer, now: gameplayClock.now) else { return false }
         for position in emptyBefore where game.board[position] != .empty {
             addPiece(at: position, entrance: .pop)
         }
@@ -597,7 +601,7 @@ final class GameStore {
     @discardableResult
     func claimKitchenProcessing(_ item: KitchenBoardItem) -> ProcessingClaimResult {
         guard game.kitchenProcessingOutputID() == item.id else { return .notReady }
-        let result = game.claimProcessing(for: .mixer, now: .now)
+        let result = game.claimProcessing(for: .mixer, now: gameplayClock.now)
         if case .claimed(let position) = result {
             addPiece(at: position, entrance: .pop)
             save()
@@ -610,7 +614,7 @@ final class GameStore {
     func deliver(orderID: Int) -> Delivery? {
         let energyBefore = game.energy.current
         let levelBefore = game.station.level
-        guard let result = game.deliver(orderID: orderID, now: .now) else { return nil }
+        guard let result = game.deliver(orderID: orderID, now: gameplayClock.now) else { return nil }
         if let level = result.newLevel {
             let credits = result.credits - result.reward.credits - (result.completedOrderBatch?.bonusCredits ?? 0)
             let darkMatter = result.darkMatter - result.reward.darkMatter
@@ -649,8 +653,8 @@ final class GameStore {
         return result
     }
 
-    func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date) -> Bool {
-        Self.canReplaceOrder(order, cost: cost, now: now, in: game)
+    func canReplaceOrder(_ order: SupplyOrder, cost: Int, now _: Date) -> Bool {
+        Self.canReplaceOrder(order, cost: cost, now: gameplayClock.now, in: game)
     }
 
     private static func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date, in game: MergeGame) -> Bool {
@@ -662,7 +666,7 @@ final class GameStore {
 
     @discardableResult
     func replaceOrder(_ order: SupplyOrder, cost: Int) -> Bool {
-        let now = Date.now
+        let now = gameplayClock.now
         var current = game
         current.refreshDay(now: now)
         guard Self.canReplaceOrder(order, cost: cost, now: now, in: current),
@@ -724,7 +728,7 @@ final class GameStore {
     }
 
     func claimAllCatalogRewards() -> CatalogRewardClaimResult {
-        now = .now
+        now = gameplayClock.now
         let result = game.claimAllCatalogRewards(now: now)
         if case .claimed = result {
             energyBumpToken += 1
@@ -738,7 +742,7 @@ final class GameStore {
     /** 무료 트랙 보상 받기. 캡슐은 저장할 때 빈칸에 놓인다 */
     @discardableResult
     func claimSeasonReward(tier: Int) -> SeasonReward? {
-        now = .now
+        now = gameplayClock.now
         guard case .claimed(let reward) = game.claimSeasonReward(tier: tier, now: now) else { return nil }
         if case .energy = reward { energyBumpToken += 1 }
         Haptics.drop()
@@ -759,7 +763,7 @@ final class GameStore {
     func build(_ building: Building) -> Bool {
         let residentsBefore = game.station.residents
         let storageCount = game.storage.count
-        guard game.build(building, now: .now) else {
+        guard game.build(building, now: gameplayClock.now) else {
             if game.board.emptyCount == 0 && game.buildings.contains(building) && building.isUnlocked,
                let cost = building.cost, game.station.credits >= cost {
                 showToast("생성기를 놓을 빈칸이 필요해요")
@@ -851,7 +855,7 @@ final class GameStore {
 
     /** 앱 재개: 회복(100까지)과 05시 갱신을 반영한다 */
     func resume() {
-        now = .now
+        now = gameplayClock.now
         game.resume(now: now)
         save()
         refreshLocalAlerts()
@@ -870,7 +874,7 @@ final class GameStore {
     /// 지급 직전에 회복과 날짜 변경을 다시 반영하고, 실패하면 아무것도 차감하지 않는다.
     func refillEnergy(_ source: EnergyRefillSource, quote: EnergyPurchaseQuote?) async -> Result<EnergyRefillResult, EnergyRefillBlock> {
         guard pendingEnergyRefill == nil else { return .failure(.inProgress) }
-        now = .now
+        now = gameplayClock.now
         if let block = energyRefillStatus(source).block { return .failure(block) }
         let result: Result<EnergyRefillResult, EnergyRefillBlock>
         switch source {
@@ -889,7 +893,7 @@ final class GameStore {
             guard pendingRefillID == id else { return .failure(.cancelled) }
             pendingEnergyRefill = nil
             pendingRefillID = nil
-            now = .now
+            now = gameplayClock.now
             result = game.claimAdRefill(outcome, now: now)
         }
         if case .success = result {
@@ -909,7 +913,7 @@ final class GameStore {
     var energyBoxQuote: EnergyPurchaseQuote { game.energyBoxPurchaseQuote(now: now) }
 
     func buyEnergyBox(quote: EnergyPurchaseQuote) -> Result<BoardPosition, EnergyRefillBlock> {
-        now = .now
+        now = gameplayClock.now
         let result = game.buyEnergyBox(quoted: quote, now: now)
         if case .success(let position) = result {
             addPiece(at: position, entrance: .pop)
@@ -958,7 +962,7 @@ final class GameStore {
             bump(&squishTokens, id)
             return
         }
-        now = .now
+        now = gameplayClock.now
         switch game.collectEnergyPiece(at: position, now: now) {
         case .collected(let amount):
             removePiece(id)
@@ -985,7 +989,7 @@ final class GameStore {
 
     @discardableResult
     func startStarlightFusion(_ quote: StarlightFusionQuote, slot: Int) -> Bool {
-        guard game.startStarlightFusion(quote, slot: slot, now: .now) else { return false }
+        guard game.startStarlightFusion(quote, slot: slot, now: gameplayClock.now) else { return false }
         removePiece(pieceID(at: quote.first))
         removePiece(pieceID(at: quote.second))
         if selected == quote.first || selected == quote.second { selected = nil }
@@ -996,7 +1000,7 @@ final class GameStore {
     @discardableResult
     func claimStarlightFusion(slot: Int, lens: BoardPosition) -> StarlightClaimResult {
         let discovered = game.discovered
-        let result = game.claimStarlightFusion(slot: slot, lens: lens, now: .now)
+        let result = game.claimStarlightFusion(slot: slot, lens: lens, now: gameplayClock.now)
         let item: Item
         switch result {
         case .board(let claimed, let position):
@@ -1018,7 +1022,8 @@ final class GameStore {
     }
 
     @discardableResult
-    func skipStarlightFusion(slot: Int, lens: BoardPosition, quotedCost: Int, at timestamp: Date) -> Bool {
+    func skipStarlightFusion(slot: Int, lens: BoardPosition, quotedCost: Int, at _: Date) -> Bool {
+        let timestamp = gameplayClock.now
         guard game.starlightSlots.indices.contains(slot),
               let cost = game.starlightSlots[slot]?.skipCost(at: timestamp),
               cost == quotedCost else { return false }
@@ -1033,7 +1038,11 @@ final class GameStore {
 
     // MARK: 내부
 
-    func cooldownSkipQuote(for route: CooldownSkipQuote.Route, at timestamp: Date) -> CooldownSkipQuote? {
+    func cooldownSkipQuote(for route: CooldownSkipQuote.Route, at _: Date) -> CooldownSkipQuote? {
+        cooldownSkipQuote(for: route, gameplayTime: gameplayClock.now)
+    }
+
+    private func cooldownSkipQuote(for route: CooldownSkipQuote.Route, gameplayTime timestamp: Date) -> CooldownSkipQuote? {
         let position = route == .overlay ? cooldownPosition : selected
         guard let position, route == .overlay || cooldownPosition == nil,
               case .special(let source) = game.board[position],
@@ -1055,9 +1064,10 @@ final class GameStore {
     }
 
     @discardableResult
-    func skipCooldown(_ quote: CooldownSkipQuote, at timestamp: Date) -> Bool {
+    func skipCooldown(_ quote: CooldownSkipQuote, at _: Date) -> Bool {
         guard UIApplication.shared.applicationState == .active else { return false }
-        guard cooldownSkipQuote(for: quote.route, at: timestamp) == quote else {
+        let timestamp = gameplayClock.now
+        guard cooldownSkipQuote(for: quote.route, gameplayTime: timestamp) == quote else {
             showCooldownQuoteChanged()
             return false
         }
@@ -1075,7 +1085,7 @@ final class GameStore {
     private func openSpecial(at position: BoardPosition) {
         let before = game.discovered
         let id = pieceID(at: position)
-        switch game.openSpecial(at: position, now: .now) {
+        switch game.openSpecial(at: position, now: gameplayClock.now) {
         case .produced(let item, let target):
             addPiece(at: target, entrance: .fly(from: position))
             addEffect(.spawn(chain: item.chain), at: position)
@@ -1114,7 +1124,7 @@ final class GameStore {
     private func produce(at position: BoardPosition) {
         let before = game.discovered
         let generatorID = pieceID(at: position)
-        switch game.tapGeneratorCell(at: position, now: .now) {
+        switch game.tapGeneratorCell(at: position, now: gameplayClock.now) {
         case .produced(let cell, let target):
             addPiece(at: target, entrance: .none, productionOrigin: position)
             if let generatorID { bump(&squishTokens, generatorID) }
@@ -1224,7 +1234,7 @@ final class GameStore {
             if toast != "아직 사용할 수 없는 재료예요" { showToast("아직 사용할 수 없는 재료예요") }
             return
         }
-        switch game.doubleTouch(at: position, expected: expected, now: .now) {
+        switch game.doubleTouch(at: position, expected: expected, now: gameplayClock.now) {
         case .converted(_, _, let convertedAt):
             if let id {
                 pieces[id]?.cell = game.board[convertedAt]
@@ -1281,7 +1291,7 @@ final class GameStore {
             addPiece(at: position, entrance: .none)
         }
         if !game.pendingSpecials.isEmpty {
-            for position in game.placePendingSpecials(allowStarlightLens: true, now: now) {
+            for position in game.placePendingSpecials(allowStarlightLens: true, now: gameplayClock.now) {
                 addPiece(at: position, entrance: .pop)
             }
         }
@@ -1369,7 +1379,7 @@ final class GameStore {
         pendingStoryScene = saved.pendingStoryScene
         cutscene = pendingStoryScene?.cutscene
         playLocation = pendingStoryScene == .intro ? .board : saved.playLocation
-        now = .now
+        now = gameplayClock.now
         game.resume(now: now)
         _ = game.placePendingSpecials(allowStarlightLens: true, now: now)
         Appearance.shared.update(game.station.wardrobe)
