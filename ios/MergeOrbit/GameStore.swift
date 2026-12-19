@@ -189,7 +189,9 @@ final class GameStore {
             needsSaveWarning = true
             game = .newGame(now: now)
         }
-        if !game.placePendingSpecials(allowStarlightLens: true).isEmpty { writeSave() }
+        if !game.placePendingSpecials(allowStarlightLens: true, now: now).isEmpty {
+            writeSave()
+        }
         Appearance.shared.update(game.station.wardrobe)
         for position in BoardLayout.allPositions where game.board[position].isMovable {
             addPiece(at: position, entrance: .none)
@@ -1257,7 +1259,7 @@ final class GameStore {
             addPiece(at: position, entrance: .none)
         }
         if !game.pendingSpecials.isEmpty {
-            for position in game.placePendingSpecials(allowStarlightLens: true) {
+            for position in game.placePendingSpecials(allowStarlightLens: true, now: now) {
                 addPiece(at: position, entrance: .pop)
             }
         }

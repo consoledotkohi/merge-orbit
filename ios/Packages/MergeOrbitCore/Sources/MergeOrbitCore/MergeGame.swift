@@ -1093,12 +1093,16 @@ extension MergeGame {
 
     /// 렌즈 조작을 제공하는 호출자가 명시적으로 허용하기 전까지 렌즈는 보드 칸을 사용하지 않는다.
     @discardableResult
-    public mutating func placePendingSpecials(allowStarlightLens: Bool = false) -> [BoardPosition] {
+    public mutating func placePendingSpecials(allowStarlightLens: Bool = false, now: Date? = nil) -> [BoardPosition] {
         var placed: [BoardPosition] = []
         while let index = pendingSpecials.firstIndex(where: { allowStarlightLens || $0.kind != .starlightLens }),
               let spot = board.nearestEmpty(to: BoardPosition(column: 3, row: 6)) {
             board[spot] = .special(pendingSpecials.remove(at: index))
             placed.append(spot)
+        }
+        // 실제로 칸을 채운 경우에만, 피날레만 남은 막힌 보드의 구제 판정을 다시 한다.
+        if !placed.isEmpty, let now {
+            station.rescueLoneFinaleIfStuck(board: board, chapter: chapter, now: now)
         }
         return placed
     }

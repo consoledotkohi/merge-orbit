@@ -1019,7 +1019,11 @@ public struct StationProgress: Codable, Equatable, Sendable {
         prepareOrderBatch(board: board, chapter: chapter, now: now)
         updateDailyOrder(board: board, chapter: chapter, now: now, newDay: newDay)
         issueFinaleIfNeeded(board: board, chapter: chapter, now: now)
-        // Keep a replaceable route for clearing a stuck board if only the finale remains.
+        rescueLoneFinaleIfStuck(board: board, chapter: chapter, now: now)
+    }
+
+    /// Keep a replaceable route for clearing a stuck board if only the finale remains.
+    mutating func rescueLoneFinaleIfStuck(board: Board, chapter: Int, now: Date) {
         if orders.count == 1, let finale = orders.first, finale.isFinale,
            board.isStuck, !finale.isReady(on: board) {
             issue(slot: 0, board: board, chapter: chapter, now: now, freeWithFullStorage: true)

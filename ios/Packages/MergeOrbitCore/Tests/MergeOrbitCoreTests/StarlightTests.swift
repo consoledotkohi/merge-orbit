@@ -340,3 +340,60 @@ extension StarlightTests {
         #expect(game.station.cooldownAdSkipsRemaining == 3)
     }
 }
+
+extension StarlightTests {
+    /// 렌즈 공방 완공 저장을 불러온 뒤 resume 이후에 대기 렌즈가 마지막 칸을 채우면 피날레 단독 구제 판정이 다시 이뤄져야 한다.
+    @Test func pendingLensFillingLastCellRescuesLoneFinale() throws {
+        let positions = BoardLayout.allPositions
+        let stockItem = Item(chain: .hydrofarm, level: 1)
+        var board = Board()
+        for position in positions.dropLast(2) { board[position] = .scrap }
+        board[positions[positions.count - 2]] = .item(stockItem)
+        let finale = SupplyOrder(id: 7001, item: Item(chain: .miner, level: 6), additionalItems: [.lighthouseEmber],
+                                 isDaily: false, freeReplacementAt: now, visitor: .oldlumen, isFinale: true)
+        let source = MergeGame(board: board, energy: Energy(now: now), chapter: 7)
+        var snapshot = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(source)) as? [String: Any])
+        var station = try #require(snapshot["station"] as? [String: Any])
+        station["orders"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([finale]))
+        station["batch"] = ["slots": [0], "completed": 7, "earnedCredits": 100]
+        station["displaySlots"] = nil
+        station["nextID"] = 7001
+        // 렌즈 공방 완공 저장은 대기 렌즈를 소급 지급받는다.
+        station["construction"] = ["stages": ["72": 4]]
+        snapshot["station"] = station
+        snapshot["pendingSpecials"] = nil
+        var game = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        #expect(game.pendingSpecials.filter { $0.kind == .starlightLens }.count == 1)
+
+        game.resume(now: now)
+        #expect(!game.board.isStuck)
+        #expect(game.station.orders.map(\.isFinale) == [true])
+        let withoutNow = game.placePendingSpecials(allowStarlightLens: true)
+        #expect(withoutNow.count == 1)
+        #expect(game.board.isStuck)
+        #expect(game.station.orders.map(\.isFinale) == [true], "now 없이 배치하면 구제 판정은 하지 않는다")
+
+        // 같은 조건을 now 전달로 다시 만든다.
+        var again = try JSONDecoder().decode(MergeGame.self, from: JSONSerialization.data(withJSONObject: snapshot))
+        again.resume(now: now)
+        let placed = again.placePendingSpecials(allowStarlightLens: true, now: now)
+        #expect(placed.count == 1)
+        #expect(again.station.orders.count == 2)
+        #expect(again.station.orders.filter(\.isFinale).count == 1)
+        let ordinary = try #require(again.station.orders.first { !$0.isFinale })
+        #expect(ordinary.isReady(on: again.board))
+
+        let idsBeforeRepeat = again.station.orders.map(\.id)
+        let repeated = again.placePendingSpecials(allowStarlightLens: true, now: now)
+        #expect(repeated.isEmpty)
+        again.refreshDay(now: now)
+        let ids = again.station.orders.map(\.id)
+        #expect(ids == idsBeforeRepeat)
+        #expect(Set(ids).count == ids.count)
+
+        let delivered = again.deliver(orderID: ordinary.id, now: now) != nil
+        #expect(delivered)
+        let afterIDs = again.station.orders.map(\.id)
+        #expect(Set(afterIDs).count == afterIDs.count)
+    }
+}
