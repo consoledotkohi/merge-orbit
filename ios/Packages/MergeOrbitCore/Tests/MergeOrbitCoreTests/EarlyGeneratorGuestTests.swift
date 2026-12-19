@@ -330,3 +330,42 @@ struct EarlyGuestAffinityTests {
         #expect(next.station.affinity.points(guest) == 41)
     }
 }
+
+// MARK: - 05시 일일 주문 갱신
+
+struct EarlyDailyResetTests {
+    /// 포자 농장(2장) 또는 화물 도크(3장)만 설치하면 후보가 그 체인 하나로 고정되어 탐색 없이 검증한다.
+    @Test(arguments: [(2, ItemChain.sporeFarm, GuestSpecies.pengla, GuestSpecies.fros),
+                      (3, ItemChain.cargoDock, GuestSpecies.murimuri, GuestSpecies.kkumul)])
+    func dailyOrderRenewsOnlyAtFiveWithEarlyChainAndGuestAndSurvivesReload(
+        chapter: Int, chain: ItemChain, even: GuestSpecies, odd: GuestSpecies
+    ) throws {
+        let initial = MergeGame(board: generatorBoard([chain]), energy: Energy(current: 12, now: start), chapter: chapter)
+        var game = try rewritten(initial, stages: ["15": 2])
+        game.refreshDay(now: start)
+        let before = game.station
+        let oldDaily = try #require(before.orders.first(where: \.isDaily))
+        let reset = before.nextReset
+
+        // 05시 직전에는 저장을 복원해도 같은 주문이 유지된다.
+        game.refreshDay(now: reset - 1)
+        #expect(game.station == before)
+        var early = try reloaded(game)
+        early.refreshDay(now: reset - 1)
+        #expect(early.station == before)
+
+        game.refreshDay(now: reset)
+        let daily = try #require(game.station.orders.first(where: \.isDaily))
+        #expect(daily.id != oldDaily.id)
+        #expect(daily.items.first?.chain == chain)
+        #expect(daily.guest == (daily.id.isMultiple(of: 2) ? even : odd))
+        #expect(game.station.orders.filter { !$0.isDaily } == before.orders.filter { !$0.isDaily })
+        #expect(game.station.nextReset == StationProgress.nextReset(after: reset))
+
+        // 갱신 뒤 복원하고 같은 시각에 다시 갱신해도 새 주문이 유지된다.
+        var restored = try reloaded(game)
+        restored.refreshDay(now: reset)
+        #expect(restored.station == game.station)
+        #expect(restored.station.orders.first(where: \.isDaily) == daily)
+    }
+}
