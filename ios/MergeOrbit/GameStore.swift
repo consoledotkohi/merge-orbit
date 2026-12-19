@@ -145,7 +145,7 @@ final class GameStore {
 
     private(set) var playLocation: PlayLocation = .board
     private let saveURL: URL
-    private let isSaveBlocked: Bool
+    private var isSaveBlocked: Bool
     private var needsSaveWarning = false
     /** 실광고·결제 연동 전까지 본앱은 미연동 기본값을 쓰고, 테스트에서만 주입한다 */
     private let adRewards: any AdRewardProviding
@@ -1290,6 +1290,73 @@ final class GameStore {
         } catch {
             print("저장 실패: \(error)")
         }
+    }
+
+    // MARK: - 서버 저장 연동
+
+    /// 서버에 올릴 현재 저장 바이트. 기기 저장 파일과 같은 JSON이다.
+    func exportSaveData() -> Data? {
+        let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene, playLocation: playLocation,
+                                celebratedVillageArrivals: celebratedVillageArrivals,
+                                hasAnnouncedRanchPlacement: hasAnnouncedRanchPlacement)
+        return try? JSONEncoder().encode(stored)
+    }
+
+    /// 크기와 형식이 맞아 이 앱이 읽을 수 있는 저장인지 확인한다.
+    nonisolated static func isRestorableSave(_ data: Data) -> Bool {
+        guard !data.isEmpty, data.count <= CloudSaveClient.maxSaveBytes else { return false }
+        return (try? JSONDecoder().decode(StoredGame.self, from: data)) != nil
+    }
+
+    /// 받은 저장으로 현재 게임을 바꾼다. 먼저 기기 저장을 백업하고, 새 저장이 기록된 뒤에만 화면 상태를 바꾼다.
+    func restoreSave(from data: Data) -> Bool {
+        guard Self.isRestorableSave(data),
+              let saved = try? JSONDecoder().decode(StoredGame.self, from: data) else { return false }
+        let manager = FileManager.default
+        let folder = saveURL.deletingLastPathComponent()
+        do {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            if manager.fileExists(atPath: saveURL.path) {
+                let stamp = String(format: "%015d", Int(Date().timeIntervalSince1970 * 1000))
+                let backup = folder.appending(path: "merge-game.backup-\(stamp)-\(UUID().uuidString.prefix(8)).json")
+                try manager.copyItem(at: saveURL, to: backup)
+                let old = ((try? manager.contentsOfDirectory(atPath: folder.path)) ?? [])
+                    .filter { $0.hasPrefix("merge-game.backup-") }.sorted()
+                for name in old.dropLast(3) { try? manager.removeItem(at: folder.appending(path: name)) }
+            }
+            try data.write(to: saveURL, options: .atomic)
+        } catch {
+            return false
+        }
+        isSaveBlocked = false
+        for id in Array(pieces.keys) { removePiece(id) }
+        selected = nil
+        effects = []
+        combo = 0
+        levelUp = nil
+        pendingLevelUp = nil
+        affinityNotices = []
+        pendingCutscene = nil
+        cooldownPosition = nil
+        starlightLensPosition = nil
+        isStorageOpen = false
+        isEnergyPanelOpen = false
+        game = saved.game
+        hasAnnouncedRanchPlacement = saved.hasAnnouncedRanchPlacement
+        celebratedVillageArrivals = saved.celebratedVillageArrivals
+        pendingStoryScene = saved.pendingStoryScene
+        cutscene = pendingStoryScene?.cutscene
+        playLocation = pendingStoryScene == .intro ? .board : saved.playLocation
+        now = .now
+        game.resume(now: now)
+        _ = game.placePendingSpecials(allowStarlightLens: true, now: now)
+        Appearance.shared.update(game.station.wardrobe)
+        for position in BoardLayout.allPositions where game.board[position].isMovable {
+            addPiece(at: position, entrance: .none)
+        }
+        writeSave()
+        refreshLocalAlerts()
+        return true
     }
 
     nonisolated static var defaultSaveURL: URL {

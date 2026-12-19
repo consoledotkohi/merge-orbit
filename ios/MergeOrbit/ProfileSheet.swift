@@ -622,7 +622,7 @@ private struct SettingsPanel: View {
                 notificationRows(alerts)
             }
             row("언어") { value("한국어") }
-            row("계정 연결") { value("준비 중") }
+            AccountConnectionSection(store: store)
             row("자동 저장") { value("이 기기에만 저장") }
             Text("버전 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 .font(.caption)
