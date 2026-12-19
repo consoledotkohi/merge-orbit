@@ -254,7 +254,7 @@ struct KitchenBoardCellTests {
 
     // MARK: 조작
 
-    @Test(arguments: [ProductionLine.iceCream, .dumpling], 1...12)
+    @Test(arguments: [ProductionLine.iceCream, .dumpling, .dough, .noodle], 1...12)
     func restoredKitchenPairsMergeByDragThroughLevelTwelve(line: ProductionLine, level: Int) throws {
         let source = pos(3, 4)
         let target = pos(4, 4)
@@ -294,6 +294,21 @@ struct KitchenBoardCellTests {
             #expect(g.drag(from: source, to: target) == .swapped)
             #expect(g.board == before)
         }
+    }
+
+    @Test(arguments: 1...12)
+    func doughAndNoodleSwapAtTheSameLevelInBothDirections(level: Int) throws {
+        let source = pos(3, 4)
+        let target = pos(4, 4)
+        let dough = Cell.kitchen(try kitchen("dough-\(level)"))
+        let noodle = Cell.kitchen(try kitchen("noodle-\(level)"))
+        var g = game([(source, dough), (target, noodle)])
+        let before = g.board
+        #expect(g.drag(from: source, to: target) == .swapped)
+        #expect(g.board[source] == noodle)
+        #expect(g.board[target] == dough)
+        #expect(g.drag(from: source, to: target) == .swapped)
+        #expect(g.board == before)
     }
 
     @Test func isMovableAndMovesToEmptyCell() throws {
