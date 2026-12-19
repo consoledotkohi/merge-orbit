@@ -48,8 +48,8 @@ struct NotificationPolicyTests {
         let input = candidates(energy: now, generators: [now - 60, now])
 
         #expect(plan(input, now: now) == nil)
-        #expect(plan(input, season: now - 1, now: now) == nil)
-        #expect(plan(input, season: now, now: now) == nil)
+        #expect(plan(input, season: now - 1, now: now)?.fireAt == now - 1 + SeasonInfo.length)
+        #expect(plan(input, season: now, now: now)?.fireAt == now + SeasonInfo.length)
         #expect(plan(input, season: now + 0.25, now: now)?.fireAt == now + 0.25)
     }
 

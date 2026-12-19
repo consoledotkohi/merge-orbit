@@ -22,10 +22,10 @@ public struct SeasonInfo: Equatable, Sendable {
     public static let pointsPerTier = 350
     public static var maxPoints: Int { tiers * pointsPerTier }
 
-    /** 시즌 1 시작일(첫 실행)부터 이 시즌이 시작하기까지 */
+    /** 확정된 출시 개시 시각부터 이 시즌이 시작하기까지 */
     public var startOffset: TimeInterval { TimeInterval(number - 1) * Self.length }
 
-    /// 출시 후 첫 3개 시즌 (기획서 "시즌"). 시즌 전환은 아직 하지 않고 데이터만 둔다.
+    /// 출시 후 첫 3개 시즌 (기획서 "시즌").
     public static let schedule: [SeasonInfo] = [
         SeasonInfo(number: 1, title: "별빛 소풍", cosmetic: "decor-picnic"),
         SeasonInfo(number: 2, title: "프로스티아 겨울 축제", cosmetic: nil),
@@ -54,7 +54,7 @@ public struct SeasonInfo: Equatable, Sendable {
 /** 시즌 패스 진행: 주문 아이템 가치 합만큼 포인트, 350포인트마다 한 단계 */
 public struct SeasonPass: Codable, Equatable, Sendable {
     public private(set) var season: Int
-    /** 이 시즌 시작 시각. 시즌 1은 첫 실행 시각 */
+    /** 이 시즌의 시작 시각. 기존 저장의 시즌 1은 첫 실행 시각을 사용한다. */
     public private(set) var startedAt: Date
     public private(set) var points: Int
     private var claimed: [Int]
@@ -122,6 +122,51 @@ public struct SeasonPass: Codable, Equatable, Sendable {
 
     mutating func markClaimed(_ tier: Int) {
         claimed.append(tier)
+    }
+
+    func startingAt(_ date: Date) -> SeasonPass {
+        var pass = self
+        pass.startedAt = date
+        return pass
+    }
+}
+
+/// 확정된 출시 개시 시각과 기존 패스만으로 전환과 다음 개시를 계산한다.
+struct SeasonSchedule {
+    private let windows: [SeasonPass]
+
+    init(confirmedSeasonStartsAt: Date?) {
+        if let launch = confirmedSeasonStartsAt,
+           launch >= .distantPast,
+           launch + SeasonInfo.length * Double(SeasonInfo.schedule.count) <= .distantFuture {
+            windows = SeasonInfo.schedule.map {
+                SeasonPass(season: $0.number, startedAt: launch + $0.startOffset)
+            }
+        } else {
+            windows = []
+        }
+    }
+
+    func activePass(current: SeasonPass?, now: Date) -> SeasonPass? {
+        if let current, current.isActive(at: now) { return current }
+        guard let window = windows.first(where: { $0.isActive(at: now) }) else { return nil }
+        guard let current else { return window }
+        guard window.season >= current.season else { return nil }
+        if window.season == current.season { return current.startingAt(window.startedAt) }
+        return window
+    }
+
+    func nextStart(current: SeasonPass?, now: Date) -> Date? {
+        let current = activePass(current: current, now: now) ?? current
+        for window in windows where window.season > (current?.season ?? 0) {
+            var start = window.startedAt
+            if let current, current.isActive(at: start) { start = current.endsAt }
+            guard start > now, activePass(current: current, now: start)?.season == window.season else {
+                continue
+            }
+            return start
+        }
+        return nil
     }
 }
 

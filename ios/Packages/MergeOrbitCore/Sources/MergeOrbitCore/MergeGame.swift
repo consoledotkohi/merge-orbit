@@ -73,7 +73,8 @@ public struct MergeGame: Codable, Sendable {
     private var processingMachines: [String: Processing] = [:]
     private var catalogRewardClaims = CatalogRewardClaims()
     /** 이전 저장에는 없다. 처음 불러온 시각을 시즌 1 시작으로 둔다 */
-    private var seasonPassState: SeasonPass?
+    private(set) var seasonPassState: SeasonPass?
+    public private(set) var previousSeasonPasses: [SeasonPass] = []
     /** 시즌 패스. 시작 전이면 지금 시작한 것으로 본다 (포인트 0) */
     public var seasonPass: SeasonPass { seasonPassState ?? SeasonPass(startedAt: energy.lastRegenAt) }
 
@@ -81,7 +82,8 @@ public struct MergeGame: Codable, Sendable {
         board: Board = .chapterOneStart(),
         energy: Energy,
         chapter: Int = 1,
-        storageCapacity: Int = MergeGame.defaultStorageCapacity
+        storageCapacity: Int = MergeGame.defaultStorageCapacity,
+        confirmedSeasonStartsAt: Date? = nil
     ) {
         self.board = board
         self.energy = energy
@@ -91,11 +93,11 @@ public struct MergeGame: Codable, Sendable {
         self.chapter = chapter
         self.station = StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
         self.discovered = []
-        self.seasonPassState = SeasonPass(startedAt: energy.lastRegenAt)
+        startSeasonIfNeeded(now: energy.lastRegenAt, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
     }
 
-    public static func newGame(now: Date) -> MergeGame {
-        var game = MergeGame(energy: Energy(now: now))
+    public static func newGame(now: Date, confirmedSeasonStartsAt: Date? = nil) -> MergeGame {
+        var game = MergeGame(energy: Energy(now: now), confirmedSeasonStartsAt: confirmedSeasonStartsAt)
         game.tutorialDropsRemaining = 4
         return game
     }
@@ -554,7 +556,7 @@ public struct MergeGame: Codable, Sendable {
     }
 
     /** 앱 재개: 자리를 비운 동안의 회복(100까지)과 05시 갱신을 반영한다 */
-    public mutating func resume(now: Date) {
+    public mutating func resume(now: Date, confirmedSeasonStartsAt: Date? = nil) {
         energy.regenerate(now: now)
         starlightSlots = starlightSlots.map { $0?.normalized(at: now) }
         processing.update(at: now)
@@ -562,23 +564,42 @@ public struct MergeGame: Codable, Sendable {
             processingMachines[machine]?.update(at: now)
         }
         refreshDay(now: now)
-        startSeasonIfNeeded(now: now)
+        startSeasonIfNeeded(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
     }
 
     // MARK: 시즌 패스
 
-    /** 시즌 패스가 없던 저장을 이행했을 때만 true를 돌려준다 */
+    public func activeSeasonPass(now: Date, confirmedSeasonStartsAt: Date? = nil) -> SeasonPass? {
+        SeasonSchedule(confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+            .activePass(current: seasonPassState, now: now)
+    }
+
+    /** 기존 저장을 이행하거나 시즌 진행 상태가 전환되면 true를 돌려준다 */
     @discardableResult
-    public mutating func startSeasonIfNeeded(now: Date) -> Bool {
-        guard seasonPassState == nil else { return false }
-        seasonPassState = SeasonPass(startedAt: now)
+    public mutating func startSeasonIfNeeded(now: Date, confirmedSeasonStartsAt: Date? = nil) -> Bool {
+        let next: SeasonPass?
+        if confirmedSeasonStartsAt == nil, seasonPassState == nil {
+            next = SeasonPass(startedAt: now)
+        } else {
+            next = activeSeasonPass(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+        }
+        guard let next, next != seasonPassState else { return false }
+        if let current = seasonPassState, current.season != next.season {
+            previousSeasonPasses.append(current)
+        }
+        seasonPassState = next
         return true
     }
 
     /** 무료 트랙 tier단계 보상 받기. 캡슐은 빈칸이 없으면 대기했다가 놓인다 */
-    public mutating func claimSeasonReward(tier: Int, now: Date) -> SeasonClaimResult {
-        startSeasonIfNeeded(now: now)
-        guard var pass = seasonPassState else { return .notReached }
+    public mutating func claimSeasonReward(
+        tier: Int, now: Date, season: Int? = nil, confirmedSeasonStartsAt: Date? = nil
+    ) -> SeasonClaimResult {
+        let requestedSeason = season ?? seasonPassState?.season
+        startSeasonIfNeeded(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+        let previousIndex = previousSeasonPasses.firstIndex { $0.season == requestedSeason }
+        let target = previousIndex.map { previousSeasonPasses[$0] } ?? seasonPassState
+        guard var pass = target, requestedSeason == nil || pass.season == requestedSeason else { return .notReached }
         guard !pass.isClaimed(tier) else { return .alreadyClaimed }
         guard pass.canClaim(tier), pass.info.freeTrack.indices.contains(tier - 1) else { return .notReached }
         let reward = pass.info.freeTrack[tier - 1]
@@ -590,7 +611,11 @@ public struct MergeGame: Codable, Sendable {
         case .cosmetic(let id): station.grantCosmetic(id)
         }
         pass.markClaimed(tier)
-        seasonPassState = pass
+        if let previousIndex {
+            previousSeasonPasses[previousIndex] = pass
+        } else {
+            seasonPassState = pass
+        }
         return .claimed(reward)
     }
 
@@ -899,6 +924,15 @@ extension MergeGame {
         pendingSpecials = try values.decodeIfPresent([SpecialGenerator].self, forKey: .pendingSpecials) ?? []
         tutorialDropsRemaining = try values.decodeIfPresent(Int.self, forKey: .tutorialDropsRemaining)
         seasonPassState = try values.decodeIfPresent(SeasonPass.self, forKey: .seasonPassState)
+        previousSeasonPasses = try values.decodeIfPresent([SeasonPass].self, forKey: .previousSeasonPasses) ?? []
+        let previousNumbers = previousSeasonPasses.map(\.season)
+        let currentNumber = seasonPassState?.season ?? 0
+        guard previousNumbers == Array(Set(previousNumbers)).sorted(),
+              previousNumbers.allSatisfy({ $0 < currentNumber }) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .previousSeasonPasses, in: values, debugDescription: "Invalid previous seasons"
+            )
+        }
         // 주문이 없던 버전도 보드, 창고, 도감을 유지한다.
         station = try values.decodeIfPresent(StationProgress.self, forKey: .station)
             ?? StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
@@ -1060,13 +1094,13 @@ extension MergeGame {
         station.refreshOrders(board: board, chapter: chapter, now: now, kitchen: kitchenOrderContext(now: now))
     }
 
-    public mutating func deliver(orderID: Int, now: Date) -> Delivery? {
+    public mutating func deliver(orderID: Int, now: Date, confirmedSeasonStartsAt: Date? = nil) -> Delivery? {
         var rng = SystemRandomNumberGenerator()
-        return deliver(orderID: orderID, now: now, using: &rng)
+        return deliver(orderID: orderID, now: now, using: &rng, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
     }
 
     public mutating func deliver<R: RandomNumberGenerator>(
-        orderID: Int, now: Date, using rng: inout R
+        orderID: Int, now: Date, using rng: inout R, confirmedSeasonStartsAt: Date? = nil
     ) -> Delivery? {
         refreshDay(now: now)
         let oldLevel = station.level
@@ -1075,7 +1109,7 @@ extension MergeGame {
         else { return nil }
         placePendingProducers()
         // 시즌 패스 포인트 = 주문 아이템 가치 합 (2^(단계-1))
-        startSeasonIfNeeded(now: now)
+        startSeasonIfNeeded(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
         seasonPassState?.earn(delivery.order.value, at: now)
         if delivery.leveledUp {
             energy.refill(now: now)

@@ -10,6 +10,13 @@ public struct NotificationCandidates: Equatable, Sendable {
     public let energyFullAt: Date?
     /// 보드 순서대로 나열한 각 특수 생성기의 쿨다운 종료 시각.
     public let specialGeneratorCompletions: [SpecialGeneratorCompletion]
+    let seasonPass: SeasonPass?
+
+    init(energyFullAt: Date?, specialGeneratorCompletions: [SpecialGeneratorCompletion], seasonPass: SeasonPass? = nil) {
+        self.energyFullAt = energyFullAt
+        self.specialGeneratorCompletions = specialGeneratorCompletions
+        self.seasonPass = seasonPass
+    }
 }
 
 extension MergeGame {
@@ -26,7 +33,8 @@ extension MergeGame {
 
         return NotificationCandidates(
             energyFullAt: energyFullAt > now ? energyFullAt : nil,
-            specialGeneratorCompletions: completions
+            specialGeneratorCompletions: completions,
+            seasonPass: seasonPassState
         )
     }
 }

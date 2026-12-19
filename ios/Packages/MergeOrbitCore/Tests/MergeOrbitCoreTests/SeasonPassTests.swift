@@ -157,4 +157,122 @@ struct SeasonPassTests {
             #expect(loaded.seasonPass.startedAt == firstLaunch)
         }
     }
+
+    @Test func confirmedScheduleHasThreeWindowsAndNeverBackfillsSkippedSeasons() {
+        let launch = start + 60
+        let length = SeasonInfo.length
+        var game = MergeGame.newGame(now: start, confirmedSeasonStartsAt: launch)
+        #expect(game.activeSeasonPass(now: start, confirmedSeasonStartsAt: launch) == nil)
+        #expect(seasonAlert(game, launch: launch, now: start) == launch)
+        game.resume(now: start, confirmedSeasonStartsAt: launch)
+        #expect(game.activeSeasonPass(now: start, confirmedSeasonStartsAt: launch) == nil)
+        #expect(game.startSeasonIfNeeded(now: launch, confirmedSeasonStartsAt: launch) == true)
+        #expect(game.seasonPass.season == 1)
+        #expect(game.seasonPass.startedAt == launch)
+        #expect(seasonAlert(game, launch: launch, now: launch) == launch + length)
+
+        let thirdStart = launch + 2 * length
+        #expect(game.startSeasonIfNeeded(now: thirdStart + 1, confirmedSeasonStartsAt: launch) == true)
+        #expect(game.seasonPass.season == 3)
+        #expect(game.seasonPass.startedAt == thirdStart)
+        #expect(game.previousSeasonPasses.map(\.season) == [1])
+        #expect(seasonAlert(game, launch: launch, now: thirdStart) == nil)
+        #expect(game.activeSeasonPass(now: launch + 3 * length, confirmedSeasonStartsAt: launch) == nil)
+        #expect(seasonAlert(game, launch: launch, now: launch + 3 * length) == nil)
+        #expect(game.startSeasonIfNeeded(now: launch + length, confirmedSeasonStartsAt: launch) == false)
+        #expect(seasonAlert(game, launch: launch, now: launch + length) == nil)
+    }
+
+    @Test func activeLegacyPassDelaysEntryAndKeepsClaimsThroughTransitionAndReload() throws {
+        var game = try withPoints(1_050, claimed: [1])
+        let length = SeasonInfo.length
+        let launch = start - length - 60
+        let thirdStart = launch + 2 * length
+        let legacyEnd = start + length
+        #expect(seasonAlert(game, launch: launch, now: thirdStart - 1) == legacyEnd)
+        #expect(game.startSeasonIfNeeded(now: thirdStart, confirmedSeasonStartsAt: launch) == false)
+        #expect(game.seasonPass.points == 1_050)
+        #expect(game.seasonPass.isClaimed(1))
+
+        let credits = game.station.credits
+        let energy = game.energy.current
+        #expect(game.claimSeasonReward(tier: 2, now: legacyEnd, confirmedSeasonStartsAt: launch) == .claimed(.energy(30)))
+        #expect(game.seasonPass.season == 3)
+        #expect(game.seasonPass.startedAt == thirdStart)
+        #expect(game.seasonPass.points == 0)
+        #expect(game.station.credits == credits)
+        #expect(game.energy.current >= energy + 30)
+        #expect(game.previousSeasonPasses.first?.claimableTiers == [3])
+
+        var restored = try JSONDecoder().decode(MergeGame.self, from: JSONEncoder().encode(game))
+        #expect(restored.startSeasonIfNeeded(now: legacyEnd, confirmedSeasonStartsAt: launch) == false)
+        #expect(restored.claimSeasonReward(tier: 1, now: legacyEnd, season: 1, confirmedSeasonStartsAt: launch) == .alreadyClaimed)
+        #expect(restored.claimSeasonReward(tier: 2, now: legacyEnd, season: 1, confirmedSeasonStartsAt: launch) == .alreadyClaimed)
+        #expect(restored.claimSeasonReward(tier: 3, now: legacyEnd, season: 1, confirmedSeasonStartsAt: launch) == .claimed(.capsule(level: 1)))
+        #expect(restored.claimSeasonReward(tier: 3, now: legacyEnd, season: 1, confirmedSeasonStartsAt: launch) == .alreadyClaimed)
+        #expect(restored.claimSeasonReward(tier: 1, now: legacyEnd, season: 3, confirmedSeasonStartsAt: launch) == .notReached)
+    }
+
+    @Test func missingLegacyPassUsesOnlyTheExplicitScheduleWhenProvided() throws {
+        var game = try edited(MergeGame.newGame(now: start)) { json, _ in
+            json.removeValue(forKey: "seasonPassState")
+        }
+        let invalid = Date(timeIntervalSinceReferenceDate: .infinity)
+        #expect(seasonAlert(game, launch: nil, now: start) == nil)
+        #expect(seasonAlert(game, launch: invalid, now: start) == nil)
+        #expect(game.startSeasonIfNeeded(now: start, confirmedSeasonStartsAt: invalid) == false)
+        let launch = start - SeasonInfo.length
+        game.resume(now: start, confirmedSeasonStartsAt: launch)
+        #expect(game.seasonPass.season == 2)
+        #expect(game.seasonPass.startedAt == start)
+        #expect(seasonAlert(game, launch: launch, now: start) == start + SeasonInfo.length)
+        #expect(game.previousSeasonPasses.isEmpty)
+    }
+
+    @Test func sameSeasonKeepsItsPointsAndReceiptsWhenAdoptingTheConfirmedWindow() throws {
+        var game = try withPoints(700, claimed: [1])
+        let launch = start + 60
+        let end = start + SeasonInfo.length
+        #expect(seasonAlert(game, launch: launch, now: start) == launch + SeasonInfo.length)
+        #expect(game.startSeasonIfNeeded(now: launch, confirmedSeasonStartsAt: launch) == false)
+        #expect(game.startSeasonIfNeeded(now: end, confirmedSeasonStartsAt: launch) == true)
+        #expect(game.seasonPass.startedAt == launch)
+        #expect(game.seasonPass.points == 700)
+        #expect(game.seasonPass.isClaimed(1))
+        #expect(game.seasonPass.claimableTiers == [2])
+        #expect(game.startSeasonIfNeeded(now: end, confirmedSeasonStartsAt: launch) == false)
+        #expect(game.previousSeasonPasses.isEmpty)
+    }
+
+    @Test func deliveryAtTheBoundaryEarnsPointsInTheNewSeason() throws {
+        var game = try withPoints(350)
+        let boundary = start + SeasonInfo.length
+        game.refreshDay(now: boundary)
+        let order = try #require(game.station.orders.first { $0.isReady(on: game.board) })
+        let result = game.deliver(orderID: order.id, now: boundary, confirmedSeasonStartsAt: start)
+        let delivery = try #require(result)
+        #expect(game.seasonPass.season == 2)
+        #expect(game.seasonPass.points == delivery.order.value)
+        #expect(game.previousSeasonPasses.first?.claimableTiers == [1])
+
+        #expect(throws: DecodingError.self) {
+            try edited(game) { json, _ in
+                if let passes = json["previousSeasonPasses"] as? [[String: Any]] {
+                    json["previousSeasonPasses"] = passes + passes
+                }
+            }
+        }
+    }
+
+    private func seasonAlert(_ game: MergeGame, launch: Date?, now: Date) -> Date? {
+        NotificationPolicy.nextPlan(
+            candidates: game.notificationCandidates(now: now),
+            confirmedSeasonStartsAt: launch,
+            consent: .init(seasonStart: true),
+            osAllowsNotifications: true,
+            lastDeliveredAt: nil,
+            now: now,
+            timeZone: TimeZone(secondsFromGMT: 0)!
+        )?.fireAt
+    }
 }

@@ -44,7 +44,24 @@ public enum NotificationPolicy {
         now: Date,
         timeZone: TimeZone
     ) -> Plan? {
-        guard osAllowsNotifications, now.timeIntervalSinceReferenceDate.isFinite else { return nil }
+        guard osAllowsNotifications else { return nil }
+        return nextPlan(
+            candidates: candidates,
+            seasonStartAt: SeasonSchedule(confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+                .nextStart(current: candidates.seasonPass, now: now),
+            consent: consent, lastDeliveredAt: lastDeliveredAt, now: now, timeZone: timeZone
+        )
+    }
+
+    private static func nextPlan(
+        candidates: NotificationCandidates,
+        seasonStartAt: Date?,
+        consent: NotificationConsent,
+        lastDeliveredAt: Date?,
+        now: Date,
+        timeZone: TimeZone
+    ) -> Plan? {
+        guard now.timeIntervalSinceReferenceDate.isFinite else { return nil }
 
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
@@ -75,7 +92,7 @@ public enum NotificationPolicy {
             }
         }
         if consent.seasonStart {
-            consider(.seasonStart, at: confirmedSeasonStartsAt)
+            consider(.seasonStart, at: seasonStartAt)
         }
 
         guard let earliest else { return nil }
@@ -110,11 +127,12 @@ public enum NotificationPolicy {
             candidateAfter = max(now, justBeforeReset)
         }
 
+        let seasonStartAt = SeasonSchedule(confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+            .nextStart(current: candidates.seasonPass, now: now)
         while let plan = nextPlan(
             candidates: candidates,
-            confirmedSeasonStartsAt: confirmedSeasonStartsAt,
+            seasonStartAt: seasonStartAt,
             consent: consent,
-            osAllowsNotifications: true,
             lastDeliveredAt: lastDeliveredAt,
             now: candidateAfter,
             timeZone: timeZone
