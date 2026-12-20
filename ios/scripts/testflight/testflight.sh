@@ -8,8 +8,13 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd -P)
 mode=${1:-}
 build=${BUILD_NUMBER:-2}
-team=${TEAM_ID:-}
-bundle=com.mergeorbit.app
+team=57YRTNAYVV
+scheme=${SCHEME:-MergeOrbit}
+case "$scheme" in
+    MergeOrbit) bundle=com.mergeorbit.app; display="Merge Orbit" ;;
+    MergeOrbitSandbox) bundle=com.mergeorbit.app.sandbox; display="Merge Orbit Sandbox" ;;
+    *) echo "Unsupported scheme" >&2; exit 2 ;;
+esac
 version=1.0.0
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -22,9 +27,6 @@ case "$mode" in
     *) fail 'Usage: testflight.sh {preflight|unsigned|inspect|archive} IOS_SOURCE_DIR | testflight.sh export ARCHIVE_PATH' ;;
 esac
 [[ $# == 2 ]] || fail 'Supply exactly one iOS source directory or archive path.'
-if [[ "$mode" == archive || "$mode" == export ]]; then
-    [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail 'Set TEAM_ID to an existing 10-character Apple Developer Team ID.'
-fi
 
 lint_manifest() {
     plutil -lint "$1"
@@ -35,11 +37,12 @@ lint_manifest() {
 
 inspect_archive() {
     local archive=$1
-    local app="$archive/Products/Applications/MergeOrbit.app"
+    local app="$archive/Products/Applications/${scheme}.app"
     local info="$app/Info.plist"
     local executable dsym platform
     executable="$app/$(plist "$info" CFBundleExecutable)"
-    dsym="$archive/dSYMs/MergeOrbit.app.dSYM"
+    dsym="$archive/dSYMs/${scheme}.app.dSYM"
+    require_value "$(plist "$info" CFBundleDisplayName)" "$display" 'archive display name'
     require_value "$(plist "$info" CFBundleIdentifier)" "$bundle" 'archive bundle ID'
     require_value "$(plist "$info" CFBundleShortVersionString)" "$version" 'archive version'
     require_value "$(plist "$info" CFBundleVersion)" "$build" 'archive build number'
@@ -83,10 +86,6 @@ if [[ "$mode" == export ]]; then
     trap 'rm -f "$options"' EXIT
     cp "$root/ExportOptions.plist" "$options"
     /usr/libexec/PlistBuddy -c "Add :teamID string $team" "$options"
-    if [[ -n "${PROFILE_UUID:-}" ]]; then
-        /usr/libexec/PlistBuddy -c "Set :signingStyle manual" -c "Add :provisioningProfiles dict" \
-            -c "Add :provisioningProfiles:$bundle string $PROFILE_UUID" "$options"
-    fi
     xcodebuild -exportArchive -archivePath "$archive" -exportPath "$export_run/Export" \
         -exportOptionsPlist "$options"
     compgen -G "$export_run/Export/*.ipa" >/dev/null || fail 'Exported IPA missing.'
@@ -121,14 +120,16 @@ for item in 'format: png' 'pixelWidth: 1024' 'pixelHeight: 1024' 'hasAlpha: no';
 done
 
 xcodegen generate --spec project.yml --project "$PWD" --quiet
-args=(-project MergeOrbit.xcodeproj -scheme MergeOrbit -configuration Release -jobs 2
+args=(-project MergeOrbit.xcodeproj -scheme "$scheme" -configuration Release -jobs 2
       -destination 'generic/platform=iOS' -sdk iphoneos -derivedDataPath "$stage/DerivedData"
       -clonedSourcePackagesDirPath "$stage/SourcePackages" -disableAutomaticPackageResolution
-      "CURRENT_PROJECT_VERSION=$build" MERGE_ORBIT_SERVER_URL=)
+      "CURRENT_PROJECT_VERSION=$build")
 
 if [[ "$mode" == preflight ]]; then
     settings=$(xcodebuild "${args[@]}" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -showBuildSettings)
     setting() { awk -v key="$1" '$1 == key && $2 == "=" {sub(/^[^=]*= */, ""); print; exit}' <<< "$settings"; }
+    require_value "$(setting DEVELOPMENT_TEAM)" "$team" 'development team'
+    require_value "$(setting INFOPLIST_KEY_CFBundleDisplayName)" "$display" 'display name'
     require_value "$(setting PRODUCT_BUNDLE_IDENTIFIER)" "$bundle" 'bundle ID'
     require_value "$(setting MARKETING_VERSION)" "$version" 'marketing version'
     require_value "$(setting CURRENT_PROJECT_VERSION)" "$build" 'build number'
@@ -144,15 +145,12 @@ if [[ "$mode" == preflight ]]; then
 fi
 
 archive_run=$(mktemp -d "$out/archive.XXXXXXXX")
-archive="$archive_run/MergeOrbit.xcarchive"
+archive="$archive_run/${scheme}.xcarchive"
 if [[ "$mode" == unsigned ]]; then
     xcodebuild "${args[@]}" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -archivePath "$archive" archive
     inspect_archive "$archive"
     printf 'Verified unsigned archive %s\n' "$archive"
     exit
-fi
-if [[ -n "${PROFILE_UUID:-}" ]]; then
-    args+=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" "PROVISIONING_PROFILE_SPECIFIER=$PROFILE_UUID")
 fi
 xcodebuild "${args[@]}" "DEVELOPMENT_TEAM=$team" -archivePath "$archive" archive
 inspect_archive "$archive"

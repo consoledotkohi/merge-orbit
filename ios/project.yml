@@ -16,8 +16,8 @@ packages:
   MergeOrbitCore:
     path: Packages/MergeOrbitCore
 
-targets:
-  MergeOrbit:
+targetTemplates:
+  OrbitApp:
     type: application
     platform: iOS
     sources:
@@ -42,15 +42,12 @@ targets:
           fi
     settings:
       base:
+        DEVELOPMENT_TEAM: 57YRTNAYVV
         CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: NO
-        # 외부 HTTPS 저장 서버 주소. 기본은 빈 값(외부 연결 없음)이며 빌드 때 MERGE_ORBIT_SERVER_URL=https://... 로만 지정한다.
-        MERGE_ORBIT_SERVER_URL: ""
-        PRODUCT_BUNDLE_IDENTIFIER: com.mergeorbit.app
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: MergeOrbit/Info.plist
-        INFOPLIST_KEY_CFBundleDisplayName: Merge Orbit
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -60,4 +57,26 @@ targets:
           MARKETING_VERSION: "1.0.0"
           CURRENT_PROJECT_VERSION: "2"
           DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
-          MERGE_ORBIT_SERVER_URL: ""
+
+# Both schemes start with local saves. Set each HTTPS endpoint separately when enabled.
+targets:
+  MergeOrbit:
+    templates: [OrbitApp]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mergeorbit.app
+        INFOPLIST_KEY_CFBundleDisplayName: Merge Orbit
+        MERGE_ORBIT_PROD_SERVER_URL: ""
+        MERGE_ORBIT_SERVER_URL: "$(MERGE_ORBIT_PROD_SERVER_URL)"
+    scheme:
+      gatherCoverageData: false
+  MergeOrbitSandbox:
+    templates: [OrbitApp]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mergeorbit.app.sandbox
+        INFOPLIST_KEY_CFBundleDisplayName: Merge Orbit Sandbox
+        MERGE_ORBIT_SANDBOX_SERVER_URL: ""
+        MERGE_ORBIT_SERVER_URL: "$(MERGE_ORBIT_SANDBOX_SERVER_URL)"
+    scheme:
+      gatherCoverageData: false
