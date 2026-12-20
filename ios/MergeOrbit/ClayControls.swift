@@ -6,10 +6,8 @@ struct ClayCheckBadge: View {
     let size: CGFloat
 
     var body: some View {
-        Image(decorative: "clay-check")
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
+        ClayIcon(kind: .check, size: size)
+            .modifier(ClayPop())
             .shadow(color: ToyPlanetSurface.ink.opacity(0.26), radius: 1, y: 1)
             .accessibilityHidden(true)
             .allowsHitTesting(false)
@@ -497,5 +495,115 @@ struct ClayTabButton<Label: View>: View {
                 .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// 주문, 창고, 마을의 숫자를 같은 배지로 표시한다.
+struct ClayCountBadge: View {
+    let text: String
+    var complete = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .heavy, design: .rounded).monospacedDigit())
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .padding(.horizontal, 4).padding(.vertical, 2)
+            .background(complete ? ToyPlanetPanels.panelMint : .white, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.8)))
+            .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 1, y: 1)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct ClayMessage: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(decorative: "toy-planet-hud-star").resizable().scaledToFit()
+                .frame(width: 19, height: 19)
+            Text(text).font(.jua(.subheadline)).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background { ClaySurface(radius: 16, elevation: .low) }
+        .allowsHitTesting(false)
+    }
+}
+
+struct ClayPop: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var appeared = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(appeared || reduced ? 1 : 0.35)
+            .animation(reduced ? nil : .spring(duration: 0.46, bounce: 0.43), value: appeared)
+            .onAppear { appeared = true }
+    }
+}
+
+/// 손끝이 실제 입력 좌표에 닿는다. 목적지가 없으면 제자리에서 한 번 누른다.
+struct ClayGestureGuide: View {
+    let start: CGPoint
+    let end: CGPoint?
+    let side: CGFloat
+    @State private var began = Date()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+            let t = max(0, tick.date.timeIntervalSince(began)).truncatingRemainder(dividingBy: 2.45)
+            let phase = min(1, max(0, (t - 0.58) / 0.92))
+            let travel = phase * phase * (3 - 2 * phase)
+            let point = end ?? start
+            let press = min(1, max(0, min((t - 0.27) * 5, ((end == nil ? 0.77 : 1.7) - t) * 5)))
+            let alpha = min(1, max(0, min(t * 6, ((end == nil ? 1.18 : 2.0) - t) * 4)))
+            let x = start.x + (point.x - start.x) * travel
+            let y = start.y + (point.y - start.y) * travel
+            ZStack {
+                Circle().stroke(ToyPlanetPanels.panelGold, lineWidth: 3)
+                    .frame(width: side, height: side)
+                    .scaleEffect(0.35 + press * 0.6).opacity(press)
+                Image(systemName: "hand.point.up.left.fill")
+                    .font(.system(size: side * 0.64, weight: .heavy))
+                    .foregroundStyle(ToyPlanetSurface.cream)
+                    .shadow(color: ToyPlanetSurface.ink, radius: 1.2, y: 2)
+                    .shadow(color: ToyPlanetSurface.edge, radius: 1)
+                    .scaleEffect(1 - press * 0.18)
+                    .offset(x: side * 0.28, y: side * 0.28 - (1 - press) * 7)
+            }
+            .opacity(alpha).position(x: x, y: y)
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct ClayReveal: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var finished = false
+    var body: some View {
+        if !reduced && !finished {
+            Burst().allowsHitTesting(false).accessibilityHidden(true)
+                .task {
+                    try? await Task.sleep(for: .milliseconds(850))
+                    finished = true
+                }
+        }
+    }
+
+    private struct Burst: View {
+        @State private var spread = false
+        var body: some View {
+            ZStack {
+                ForEach(0..<5, id: \.self) { index in
+                    Image(decorative: "toy-planet-hud-star").resizable().scaledToFit()
+                        .frame(width: 15, height: 15)
+                        .offset(y: spread ? -27 : -4)
+                        .rotationEffect(.degrees(Double(index) * 72 + (spread ? 24 : 0)))
+                }
+            }
+            .opacity(spread ? 0 : 1)
+            .onAppear { withAnimation(.easeOut(duration: 0.8)) { spread = true } }
+        }
     }
 }

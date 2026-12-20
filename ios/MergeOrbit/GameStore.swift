@@ -349,8 +349,13 @@ final class GameStore {
         let sourceID = pieceID(at: from)
         let targetID = pieceID(at: to)
 
+        let openedLock = game.board[to]
+        let adjacentLocks = Board.neighbors(of: to).filter { game.board[$0] == .sealed }
         switch game.drag(from: from, to: to) {
         case .merged(let cell, let position, let cleared):
+            if case .locked = openedLock, game.guidesGate, !adjacentLocks.isEmpty {
+                showToast("합친 칸이 열렸어요. 새로 나타난 재료도 같은 재료와 합쳐서 꺼내세요.", duration: .seconds(2.4))
+            }
             removePiece(sourceID)
             removePiece(targetID)
             let mergedPieceID = addPiece(at: position, entrance: .merge(input: input, offset: releaseOffset))

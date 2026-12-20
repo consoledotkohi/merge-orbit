@@ -53,7 +53,7 @@ struct BoardGuidance {
         guard let to = locked ?? positions.first(where: { $0 != from && board[$0] == .item(material) }),
               let result = MergeGame.merge(board[from], board[to]), case .item(let next) = result else { return nil }
         let text = locked != nil
-            ? "\(material.name)을 잠긴 \(material.name) 위로 끌어요. 옆 자물쇠에 재료가 나타나요."
+            ? "\(material.name)을 자물쇠가 달린 \(material.name) 위로 끌어 놓으세요."
             : "\(material.name) 두 개를 합쳐 \(next.name)을 만들어요."
         return Self(message: text, source: from, target: to)
     }

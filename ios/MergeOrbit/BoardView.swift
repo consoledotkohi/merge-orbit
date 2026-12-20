@@ -125,9 +125,9 @@ struct BoardView: View {
                 CellView(
                     cell: cell,
                     position: position,
-                    isSelected: isSelected,
+                    isSelected: isSelected || (guided && position == guide.source),
                     isHint: isHint,
-                    isMergeTarget: isMergeTarget(position, hovered: hovered),
+                    isMergeTarget: isMergeTarget(position, hovered: hovered) || (guided && position == guide.target),
                     hidesContent: isDragSource
                 )
                 .frame(width: grid.artSide, height: grid.artSide)
@@ -189,12 +189,15 @@ struct BoardView: View {
                 pieceView(piece, grid: grid, hovered: hovered)
             }
             if dragState == nil {
+                if !reduced, let source = guide.source {
+                    ClayGestureGuide(start: grid.center(of: source), end: guide.target.map { grid.center(of: $0) }, side: grid.artSide)
+                        .id([source, guide.target ?? source]).zIndex(3)
+                }
                 ForEach(BoardLayout.allPositions, id: \.self) { pos in
                     let needed = requested.contains(store.game.board[pos])
-                    let source = pos == guide.source
-                    let target = pos == guide.target
-                    if needed || source || target {
-                        BoardCue(source: source, target: target, needed: needed)
+                    if needed {
+                        ClayCheckBadge(size: grid.artSide * 0.42)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .frame(width: grid.artSide, height: grid.artSide)
                             .position(grid.center(of: pos))
                             .allowsHitTesting(false)
@@ -457,6 +460,7 @@ private struct CellView: View {
     let isHint: Bool
     let isMergeTarget: Bool
     let hidesContent: Bool
+    @State private var sparkling = false
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: cell == .scrap ? 6 : 8) }
     private let gold = ToyPlanetPanels.panelGold
 
@@ -488,20 +492,15 @@ private struct CellView: View {
             }
 
             if cell == .sealed {
-                shape.fill(Color.indigo.opacity(0.37))
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
+                shape.fill(ToyPlanetSurface.edge.opacity(0.42))
+                ClayIcon(kind: .lock, size: 23)
             }
             if case .locked(let item) = cell {
-                shape.fill(isMergeTarget ? Theme.energy.opacity(0.40) : Color.indigo.opacity(0.22))
+                shape.fill(isMergeTarget ? Theme.energy.opacity(0.40) : ToyPlanetSurface.edge.opacity(0.24))
                 ItemArt(name: item.assetName).scaleEffect(0.82).saturation(0.55)
+                    .overlay { if sparkling { ClayReveal() } }
                 shape.strokeBorder(.white.opacity(0.75), lineWidth: 1.5)
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background(Color.indigo, in: Circle())
+                ClayIcon(kind: .lock, size: 18)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .padding(1)
             }
@@ -518,6 +517,10 @@ private struct CellView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(2)
             }
+        }
+        .onChange(of: cell) { old, new in
+            sparkling = false
+            if old == .sealed, case .locked = new { sparkling = true }
         }
         .contentShape(Rectangle())
 
@@ -732,31 +735,5 @@ struct ItemArt: View {
             .applying(.init(scaleX: 1 / long, y: 1 / long))
         bounds[name] = rect
         return rect
-    }
-}
-
-private struct BoardCue: View {
-    let source: Bool
-    let target: Bool
-    let needed: Bool
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            if source || target {
-                let outline = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                outline.strokeBorder(.white, lineWidth: 4)
-                outline.strokeBorder(target ? Color.indigo : Color.orange,
-                                     style: StrokeStyle(lineWidth: 2.5, dash: target ? [5, 3] : []))
-            }
-            if needed || source {
-                Image(systemName: source ? "hand.point.up.left.fill" : "checkmark")
-                    .font(.system(size: 10, weight: .black))
-                    .foregroundStyle(.white)
-                    .frame(width: 17, height: 17)
-                    .background(source ? Color.orange : Color(red: 0.02, green: 0.51, blue: 0.36), in: Circle())
-                    .overlay { Circle().strokeBorder(.white, lineWidth: 1.5) }
-                    .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
-            }
-            Color.clear
-        }
     }
 }

@@ -118,16 +118,11 @@ struct MergeScreen: View {
             .frame(width: side, height: side)
             Spacer(minLength: 0)
             ToyPlanetButton(kind: .village, compact: layout.compact, iconOnly: true,
-                            badge: available > 0 ? String(available) : nil, faceInset: faceInset) {
+                            badge: available > 0 ? String(available) : nil,
+                            highlighted: BoardGuidance.next(store.game, now: store.now).village, faceInset: faceInset) {
                 openVillage()
             }
             .frame(width: side, height: side)
-            .overlay {
-                if BoardGuidance.next(store.game, now: store.now).village {
-                    RoundedRectangle(cornerRadius: 13).strokeBorder(Color.orange, lineWidth: 3)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-            }
         }
         .frame(width: side, height: layout.orderHeight + ticketBleed + 2 * faceInset)
         .offset(y: -faceInset)
@@ -190,15 +185,8 @@ struct MergeScreen: View {
             .id(revision)
             .frame(width: layout.width, height: layout.boardHeight)
             .overlay(alignment: .top) {
-                if canShowBoardGuide, let message = firstSteps {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkles").foregroundStyle(.indigo).accessibilityHidden(true)
-                        Text(message).font(.jua(.subheadline)).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .foregroundStyle(Color.indigo)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 15))
-                    .shadow(color: .black.opacity(0.14), radius: 3, y: 2)
+                if canShowBoardGuide, let message = store.toast ?? firstSteps {
+                    ClayMessage(text: message)
                     .padding(.horizontal, 10).padding(.top, 6)
                     .allowsHitTesting(false)
                 }
@@ -261,13 +249,8 @@ struct MergeScreen: View {
         .overlay {
             ZStack {
                 if let message = store.toast, !store.isEnergyPanelOpen,
-                   !(canShowBoardGuide && message == firstSteps) {
-                    Text(message)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .background(.black.opacity(0.75), in: Capsule())
+                   !canShowBoardGuide {
+                    ClayMessage(text: message).padding(.horizontal, 14)
                         .id(message)
                         .transition(reduced ? .opacity : .offset(y: 12).combined(with: .opacity))
                         .allowsHitTesting(false)

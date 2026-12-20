@@ -622,12 +622,7 @@ struct OrderStrip: View {
             .opacity(departing || owned < group.quantity ? 0.38 : 1)
             .overlay(alignment: .bottom) {
                 let count = departing ? group.quantity : min(owned, group.quantity)
-                Text("\(count)/\(group.quantity)")
-                    .font(.system(size: 10, weight: .heavy, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .frame(height: 13)
-                    .background(count == group.quantity ? Color(red: 0.02, green: 0.47, blue: 0.32) : ToyPlanetSurface.ink, in: Capsule())
+                ClayCountBadge(text: "\(count)/\(group.quantity)", complete: count == group.quantity)
                     .offset(y: -2)
             }
             .accessibilityHidden(true)
