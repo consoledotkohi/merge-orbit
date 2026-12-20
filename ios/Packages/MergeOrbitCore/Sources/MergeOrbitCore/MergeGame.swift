@@ -2,7 +2,7 @@ import Foundation
 
 /** 드래그 결과 */
 public enum DragResult: Equatable, Sendable {
-    /** 합쳐짐. clearedScrap = 같이 치워진 고철 더미 칸 */
+    /** 합쳐짐. clearedScrap = 잠금이 풀린 결과 칸 또는 기존 고철이 치워진 칸 */
     case merged(into: Cell, at: BoardPosition, clearedScrap: [BoardPosition])
     case moved
     case swapped
@@ -64,6 +64,14 @@ public struct MergeGame: Codable, Sendable {
     public private(set) var chapter: Int
     public private(set) var station: StationProgress
     private var tutorialDropsRemaining: Int?
+    private var guidedStart: Bool?
+    public var guidesGate: Bool {
+        guidedStart == true && chapter == 1 && buildings.first?.stage == 0
+    }
+    public var guidesGreenhouse: Bool {
+        guidedStart == true && chapter == 1 && station.projects.completed(Building.dockingGate)
+            && buildings.contains { $0.id == 12 && $0.stage == 0 }
+    }
     public private(set) var pendingSpecials: [SpecialGenerator] = []
     /** 처음 만들어 본 아이템 (도감) */
     public private(set) var discovered: Set<Item>
@@ -97,8 +105,12 @@ public struct MergeGame: Codable, Sendable {
         startSeasonIfNeeded(now: energy.lastRegenAt, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
     }
 
-    public static func newGame(now: Date, confirmedSeasonStartsAt: Date? = nil) -> MergeGame {
+    public static func newGame(now: Date, guided: Bool = false, confirmedSeasonStartsAt: Date? = nil) -> MergeGame {
         var game = MergeGame(energy: Energy(now: now), confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+        if guided {
+            game.guidedStart = true
+            game.board = .guidedStart()
+        }
         game.tutorialDropsRemaining = 4
         return game
     }
@@ -118,9 +130,19 @@ public struct MergeGame: Codable, Sendable {
             board[to] = merged
             if case .item(let item) = merged { discovered.insert(item) }
             defer { placePendingProducers() }
-            if case .energyPiece = merged { return .merged(into: merged, at: to, clearedScrap: []) }
-            let cleared = Board.neighbors(of: to).filter { board[$0] == .scrap }
-            for position in cleared { board[position] = .empty }
+            var cleared: [BoardPosition] = []
+            if case .locked = target {
+                // 결과 칸만 사용 가능해진다. 드러난 이웃에서 연쇄 해제하지 않는다.
+                cleared.append(to)
+                for position in Board.neighbors(of: to) where board[position] == .sealed {
+                    board[position] = Board.lockedMaterial(at: position)
+                }
+            } else if case .energyPiece = merged {
+                // 기존 저장의 에너지 조각은 고철을 치우지 않는다.
+            } else {
+                cleared = Board.neighbors(of: to).filter { board[$0] == .scrap }
+                for position in cleared { board[position] = .empty }
+            }
             return .merged(into: merged, at: to, clearedScrap: cleared)
         }
 
@@ -133,7 +155,7 @@ public struct MergeGame: Codable, Sendable {
             board[to] = source
             board[from] = target
             return .swapped
-        case .scrap:
+        case .scrap, .sealed, .locked:
             return .none
         }
     }
@@ -158,6 +180,10 @@ public struct MergeGame: Codable, Sendable {
 
     /** 두 칸을 합친 결과. 합칠 수 없으면 nil */
     public static func merge(_ a: Cell, _ b: Cell) -> Cell? {
+        if case .locked(let material) = b {
+            guard a == .item(material) else { return nil }
+            return merge(a, .item(material))
+        }
         // 수경 농장 채소·과일은 열린 단계 규칙이 먼저 판정한다. 막힌 칸은 기존 합치기로 우회하지 않는다.
         switch HydroFarmStages.mergeOutcome(a, b, availableArtKeys: HydroFarmStages.bundledArtKeys) {
         case .merged(let cell):
@@ -656,7 +682,7 @@ public struct MergeGame: Codable, Sendable {
             case .whippedCream, .beetSprout, .groundBeef, .cornKernels, .appleSlices: return 1
             }
         case .processed: return 1
-        case .item, .empty, .scrap, .generator, .ranch, .mill, .special, .energyBox, .energyPiece: return nil
+        case .item, .empty, .scrap, .sealed, .locked, .generator, .ranch, .mill, .special, .energyBox, .energyPiece: return nil
         }
     }
 
@@ -851,7 +877,7 @@ public struct MergeGame: Codable, Sendable {
         let freePositions = BoardLayout.allPositions.filter {
             switch board[$0] {
             case .empty, .item, .processed, .energyBox, .energyPiece, .converted, .kitchen: true
-            case .scrap, .generator, .ranch, .mill, .special: false
+            case .scrap, .sealed, .locked, .generator, .ranch, .mill, .special: false
             }
         }
         let items = freePositions
@@ -923,6 +949,7 @@ extension MergeGame {
         catalogRewardClaims = try values.decodeIfPresent(CatalogRewardClaims.self, forKey: .catalogRewardClaims)
             ?? CatalogRewardClaims()
         pendingSpecials = try values.decodeIfPresent([SpecialGenerator].self, forKey: .pendingSpecials) ?? []
+        guidedStart = try values.decodeIfPresent(Bool.self, forKey: .guidedStart)
         tutorialDropsRemaining = try values.decodeIfPresent(Int.self, forKey: .tutorialDropsRemaining)
         seasonPassState = try values.decodeIfPresent(SeasonPass.self, forKey: .seasonPassState)
         previousSeasonPasses = try values.decodeIfPresent([SeasonPass].self, forKey: .previousSeasonPasses) ?? []
@@ -1055,7 +1082,8 @@ extension MergeGame {
             guard let free = board.nearestEmpty(to: BoardPosition(column: 3, row: 7)) else { return false }
             placement = (free, Generator(chain: chain))
         }
-        guard station.build(building) else { return false }
+        let tutorialGate = building.id == Building.dockingGate && guidesGate
+        guard station.build(building, finishTutorialGate: tutorialGate) else { return false }
         if building.requiresLighthouseEmber {
             if let position = BoardLayout.allPositions.first(where: { board[$0] == .item(.lighthouseEmber) }) {
                 board[position] = .empty

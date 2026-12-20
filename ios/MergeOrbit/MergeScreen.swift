@@ -131,6 +131,41 @@ struct MergeScreen: View {
         .frame(width: layout.navigationWidth, height: layout.orderHeight, alignment: .topLeading)
     }
 
+    private var firstSteps: String? {
+        let game = store.game
+        guard game.guidesGate || game.guidesGreenhouse else { return nil }
+        if game.guidesGreenhouse {
+            guard let cost = game.buildings.first(where: { $0.id == 12 })?.cost else { return nil }
+            let missing = cost - game.station.credits
+            return missing > 0 ? "다음은 온실이에요! 손님에게 납품해 금화 \(missing)개를 더 모아요."
+                : "마을에서 온실을 업그레이드해 보세요."
+        }
+        if let gate = game.buildings.first, game.canBuild(gate) {
+            return "왼쪽 마을 버튼을 눌러 금화 18개로 도킹 게이트를 완성해요."
+        }
+        let orders = game.station.displayOrders
+        if let ready = orders.first(where: { $0.isReady(on: game.board) }) {
+            return "\(ready.guestName)의 체크를 눌러 납품하고 금화를 받아요."
+        }
+        if game.board.emptyCount == 0 { return "같은 그림을 겹쳐 합치면 빈칸이 생겨요." }
+        let ore = game.board.count(of: Item(chain: .miner, level: 2))
+        let rocks = game.board.count(of: Item(chain: .miner, level: 1))
+        if ore >= 2 && orders.contains(where: { $0.id == 2 }) {
+            return "철광석 두 개를 겹쳐 금속판을 만들어요."
+        }
+        if rocks >= 2 {
+            return "돌조각을 다른 돌조각 위로 끌어요. 잠긴 돌조각에도 합칠 수 있어요!"
+        }
+        if orders.contains(where: { $0.id == 1 }) {
+            return rocks == 0 ? "아래 소행성 채굴기를 눌러 돌조각을 꺼내요. 에너지 1개를 써요."
+                : "돌조각을 잠긴 돌조각 위로 끌어요. 옆 자물쇠에 재료가 보여요."
+        }
+        if orders.contains(where: { $0.id == 2 }) {
+            return "철광석 두 개를 합치면 금속판! 주문 그림을 누르면 제작법이 열려요."
+        }
+        return "수경 농장에서 씨앗을 꺼내 합쳐요. 주문 그림을 눌러 제작법을 확인해요."
+    }
+
     private func station(_ layout: StationLayout) -> some View {
         let revision = store.restoreRevision
         return VStack(spacing: 0) {
@@ -177,6 +212,21 @@ struct MergeScreen: View {
             )
             .id(revision)
             .frame(width: layout.width, height: layout.boardHeight)
+            .overlay(alignment: .top) {
+                if let message = firstSteps, receipt == nil, batchBonus == nil,
+                   BoardLayout.allPositions.filter({ $0.row < 2 }).allSatisfy({ store.game.board[$0] == .sealed }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles").foregroundStyle(.indigo).accessibilityHidden(true)
+                        Text(message).font(.jua(.subheadline)).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(Color.indigo)
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 15))
+                    .shadow(color: .black.opacity(0.14), radius: 3, y: 2)
+                    .padding(.horizontal, 10).padding(.top, 6)
+                    .allowsHitTesting(false)
+                }
+            }
             .padding(.top, layout.rowGap)
             .task(id: batchBonus?.number) {
                 guard batchBonus != nil else { return }

@@ -120,7 +120,8 @@ struct Construction: Codable, Equatable, Sendable {
         }
     }
 
-    mutating func advance(_ building: Building) {
-        stages[building.id] = building.stage + 1
+    mutating func advance(_ building: Building, finishTutorialGate: Bool = false) {
+        let tutorial = finishTutorialGate && building.id == Building.dockingGate && building.stage == 0
+        stages[building.id] = tutorial ? building.maxStage : building.stage + 1
     }
 }

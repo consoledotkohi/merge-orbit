@@ -104,8 +104,8 @@ struct CompoundOrderTests {
     private func finishBatch(_ station: inout StationProgress, board: inout Board, chapter: Int) throws {
         for order in station.orders {
             let empty = BoardLayout.allPositions.filter { board[$0] == .empty }
-            try #require(empty.count >= order.items.count)
-            for (position, item) in zip(empty, order.items) { board[position] = .item(item) }
+            try #require(empty.count >= order.requiredCells.count)
+            for (position, cell) in zip(empty, order.requiredCells) { board[position] = cell }
             try #require(station.fulfill(id: order.id, board: &board, chapter: chapter, now: now) != nil)
         }
     }

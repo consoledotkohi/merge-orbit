@@ -145,6 +145,9 @@ struct BoardView: View {
                             store.convertWithAccessibility(at: position, expected: cell)
                         }
                     }
+                    if case .locked = cell, let source = store.selected, canMerge(from: source, to: position) {
+                        Button("합쳐서 잠금 해제") { store.drag(from: source, to: position) }
+                    }
                     if let source = store.selected, source != position,
                        let labels = Self.moveLabels(store.game.board[source]),
                        cell == .empty || cell.isMovable {
@@ -250,6 +253,8 @@ struct BoardView: View {
         switch cell {
         case .empty: "빈 칸"
         case .scrap: "고철"
+        case .sealed: "자물쇠, 옆의 잠긴 재료에 합치면 재료가 보여요"
+        case .locked(let item): "잠긴 \(item.name), 같은 재료를 이 칸에 합치면 열려요"
         case .item(let item): "\(item.name), \(item.level)단계"
         case .processed(let item): "\(item.displayName), 가공품"
         case .converted(let item): "\(BoardIngredient.converted(item).displayName), 가공 재료"
@@ -334,7 +339,9 @@ struct BoardView: View {
                 guard store.game.board[position].isMovable else { return }
                 if let target = dropPosition(for: value, from: position, grid: grid) {
                     guard target != position else { return }
-                    store.drag(from: position, to: target)
+                    let center = grid.center(of: target)
+                    let offset = CGSize(width: value.location.x - center.x, height: value.location.y - center.y)
+                    store.drag(from: position, to: target, releaseOffset: offset)
                 } else {
                     onDropOutside(position, global(value.location))
                 }
@@ -469,6 +476,24 @@ private struct CellView: View {
                     .clipShape(shape)
             }
 
+            if cell == .sealed {
+                shape.fill(Color.indigo.opacity(0.37))
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            if case .locked(let item) = cell {
+                shape.fill(isMergeTarget ? Theme.energy.opacity(0.40) : Color.indigo.opacity(0.22))
+                ItemArt(name: item.assetName).scaleEffect(0.82).saturation(0.55)
+                shape.strokeBorder(.white.opacity(0.75), lineWidth: 1.5)
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(Color.indigo, in: Circle())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(1)
+            }
             if isMergeTarget && cell == .scrap {
                 shape
                     .stroke(Theme.energy, lineWidth: 3)
@@ -505,7 +530,7 @@ struct CellContent: View {
             let side = min(proxy.size.width, proxy.size.height)
             Group {
                 switch cell {
-                case .empty:
+                case .empty, .sealed, .locked:
                     Color.clear
                 case .scrap:
                     Image("cell-scrap").resizable()

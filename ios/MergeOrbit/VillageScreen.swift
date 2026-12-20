@@ -124,6 +124,11 @@ struct VillageScreen: View {
             }
         }
         .foregroundStyle(Self.purple)
+        .onAppear {
+            guard !isRevisiting, selectedBuildingID == nil else { return }
+            if game.guidesGate { selectBuilding(Self.dockingGateID) }
+            else if game.guidesGreenhouse { selectBuilding(12) }
+        }
         .onChange(of: chapter) { selectedBuildingID = nil }
         .preferredColorScheme(.light)
         .allowsHitTesting(notice == nil)
@@ -134,6 +139,9 @@ struct VillageScreen: View {
                     self.notice = nil
                     dockingGuest = pendingDockingGuest
                     pendingDockingGuest = nil
+                    if notice.buildingID == Self.dockingGateID && store.game.guidesGreenhouse {
+                        selectBuilding(12)
+                    }
                     store.playPendingCutscene()
                 }
                 .transition(.opacity)
@@ -274,6 +282,12 @@ struct VillageScreen: View {
     }
 
     private func buildingStatus(_ building: Building) -> String {
+        if building.id == Self.dockingGateID && store.game.guidesGate {
+            return "첫 수리로 3단계까지 완공해요"
+        }
+        if building.id == 12 && store.game.guidesGreenhouse {
+            return "다음 목표 · 온실을 완성해 가공을 열어요"
+        }
         if building.isComplete {
             let unlock = buildingReward(building)
             return unlock.isEmpty ? "완성" : "완성 · \(unlock)"
@@ -360,10 +374,11 @@ struct VillageScreen: View {
             pendingDockingGuest = plantOrder?.guest ?? orders.first?.guest
             onFirstDockingRepair(plantOrder?.id)
         }
-        let finishes = building.stage + 1 == building.maxStage
+        let stage = store.game.buildings.first { $0.id == building.id }?.stage ?? building.stage + 1
+        let finishes = stage == building.maxStage
         let reward = finishes ? buildingReward(building) : ""
         notice = BuildNotice(chapter: chapter, buildingID: building.id, name: building.name,
-                             stage: building.stage + 1, maxStage: building.maxStage, unlock: reward.isEmpty ? nil : reward)
+                             fromStage: building.stage, stage: stage, maxStage: building.maxStage, unlock: reward.isEmpty ? nil : reward)
     }
 }
 

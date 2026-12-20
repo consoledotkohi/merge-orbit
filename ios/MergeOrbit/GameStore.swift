@@ -9,6 +9,7 @@ import MergeOrbitCore
 struct Piece: Identifiable, Equatable {
     enum Entrance: Hashable {
         case none
+        case merge(input: Cell, offset: CGSize)
         /** 창고에서 꺼내기 등: 통통 튀며 등장 */
         case pop
         /** 생성기에서 포물선을 그리며 날아옴 */
@@ -199,7 +200,7 @@ final class GameStore {
             writeSave()
         case .missing:
             isSaveBlocked = false
-            game = .newGame(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+            game = .newGame(now: now, guided: true, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
             // 튜토리얼 0단계: 첫 실행에만 할머니 편지와 도착 장면
             if !UserDefaults.standard.bool(forKey: Self.introSeenKey) {
                 pendingStoryScene = .intro
@@ -316,6 +317,12 @@ final class GameStore {
         case .item, .processed, .converted, .kitchen:
             selected = selected == position ? nil : position
             if let id = pieceID(at: position) { bump(&squishTokens, id) }
+        case .sealed:
+            selected = nil
+            showToast("옆의 잠긴 재료에 같은 재료를 합치면 이 칸의 재료가 보여요")
+        case .locked(let item):
+            selected = nil
+            showToast("같은 \(item.name)을 이 칸에 끌어와 합치세요")
         case .empty, .scrap:
             selected = nil
         }
@@ -335,9 +342,10 @@ final class GameStore {
 
     /** 반환값: 실제로 무언가 바뀌었는지 (아니면 말이 제자리로 돌아감) */
     @discardableResult
-    func drag(from: BoardPosition, to: BoardPosition) -> Bool {
+    func drag(from: BoardPosition, to: BoardPosition, releaseOffset: CGSize = .zero) -> Bool {
         guard from != to else { return false }
         let before = game.discovered
+        let input = game.board[from]
         let sourceID = pieceID(at: from)
         let targetID = pieceID(at: to)
 
@@ -345,7 +353,11 @@ final class GameStore {
         case .merged(let cell, let position, let cleared):
             removePiece(sourceID)
             removePiece(targetID)
-            let mergedPieceID = addPiece(at: position, entrance: .none)
+            let mergedPieceID = addPiece(at: position, entrance: .merge(input: input, offset: releaseOffset))
+            for spot in cleared {
+                addEffect(.scrap, at: spot)
+            }
+            if !cleared.isEmpty { Haptics.scrapBreak() }
             selected = position
             selectedMergePieceID = mergedPieceID
 
@@ -362,9 +374,7 @@ final class GameStore {
                 ? combo + 1 : 1
             lastMergeAt = mergedAt
             addEffect(.mergeContact(chain: chain), at: position)
-            for scrap in cleared { addEffect(.scrap, at: scrap) }
             Haptics.merge(level: level, combo: combo)
-            if !cleared.isEmpty { Haptics.scrapBreak() }
             if case .item(let item) = cell, !before.contains(item) { showDiscovery(item) }
 
         case .moved:
@@ -1193,7 +1203,7 @@ final class GameStore {
         // 접지 효과는 기존 색을 쓰고, 효과음과 진동에는 결과 재료의 단계를 쓴다.
         case .converted(let ingredient): (.miner, convertedIngredientTiers[ingredient] ?? 1)
         case .kitchen(let item): (.miner, item.production?.level ?? 1)
-        case .empty, .scrap, .processed, .energyBox, .energyPiece, .ranch, .mill: (.miner, 1)
+        case .empty, .scrap, .sealed, .locked, .processed, .energyBox, .energyPiece, .ranch, .mill: (.miner, 1)
         }
     }
 

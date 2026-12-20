@@ -3,6 +3,10 @@ public enum Cell: Hashable, Codable, Sendable {
     case empty
     /** 우주 고철 더미. 바로 옆에서 합치기가 일어나면 치워진다 */
     case scrap
+    /// 자물쇠만 보이는 칸. 인접 잠금 재료에 합쳐야 재료가 드러난다.
+    case sealed
+    /// 같은 재료를 이 칸으로 끌어와 합쳐야만 열린다. 재고나 이동 대상으로 세지 않는다.
+    case locked(Item)
     case item(Item)
     case processed(ProcessedItem)
     case generator(Generator)
@@ -19,7 +23,7 @@ public enum Cell: Hashable, Codable, Sendable {
     case kitchen(KitchenBoardItem)
 
     private enum SavedCase: String, CodingKey {
-        case empty, scrap, item, processed, generator, ranch, mill, special, energyBox, energyPiece, converted, kitchen
+        case empty, scrap, sealed, locked, item, processed, generator, ranch, mill, special, energyBox, energyPiece, converted, kitchen
     }
 
     private enum SavedPayload: String, CodingKey { case _0 }
@@ -35,6 +39,8 @@ public enum Cell: Hashable, Codable, Sendable {
         switch savedCase {
         case .empty: self = .empty
         case .scrap: self = .scrap
+        case .sealed: self = .sealed
+        case .locked: self = .locked(try payload.decode(Item.self, forKey: ._0))
         case .item: self = .item(try payload.decode(Item.self, forKey: ._0))
         case .processed: self = .processed(try payload.decode(ProcessedItem.self, forKey: ._0))
         case .generator: self = .generator(try payload.decode(Generator.self, forKey: ._0))
@@ -62,7 +68,7 @@ public enum Cell: Hashable, Codable, Sendable {
     public var isMovable: Bool {
         switch self {
         case .item, .processed, .generator, .ranch, .mill, .special, .energyBox, .energyPiece, .converted, .kitchen: true
-        case .empty, .scrap: false
+        case .empty, .scrap, .sealed, .locked: false
         }
     }
 }
@@ -140,6 +146,10 @@ public struct Board: Hashable, Codable, Sendable {
     public var isStuck: Bool {
         guard emptyCount == 0 else { return false }
         let movable = cells.filter(\.isMovable)
+        let targets = cells.filter { if case .locked = $0 { true } else { false } }
+        if movable.contains(where: { source in targets.contains { MergeGame.merge(source, $0) != nil } }) {
+            return false
+        }
         for (index, cell) in movable.enumerated() {
             for other in movable[(index + 1)...] where MergeGame.merge(cell, other) != nil { return false }
         }
@@ -177,10 +187,26 @@ public struct Board: Hashable, Codable, Sendable {
 // MARK: - 시작 보드
 
 extension Board {
-    /**
-     1챕터 시작 보드.
-     생성기 2개(채굴기, 수경 농장)를 아래쪽 가운데에 두고, 위쪽 19칸을 고철 더미로 막는다.
-     */
+    /// 두 생산기 주변 5×3칸에서 시작한다. 나머지는 한 겹씩만 드러난다.
+    static func guidedStart() -> Board {
+        var board = chapterOneStart()
+        let open = Set(BoardLayout.allPositions.filter {
+            (1...5).contains($0.column) && (5...7).contains($0.row)
+        })
+        for position in BoardLayout.allPositions where !open.contains(position) {
+            board[position] = neighbors(of: position).contains(where: open.contains)
+                ? lockedMaterial(at: position) : .sealed
+        }
+        return board
+    }
+
+    static func lockedMaterial(at position: BoardPosition) -> Cell {
+        let line: ItemChain = (position.row + position.column).isMultiple(of: 2) ? .miner : .hydrofarm
+        let level = (position.row * 2 + position.column).isMultiple(of: 3) ? 2 : 1
+        return .locked(Item(chain: line, level: level))
+    }
+
+    /// 기존 시작 보드와 첫 주문 발급 기준
     public static func chapterOneStart() -> Board {
         var board = Board()
         let layout = [

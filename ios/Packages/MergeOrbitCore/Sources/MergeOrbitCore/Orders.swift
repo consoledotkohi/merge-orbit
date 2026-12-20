@@ -72,6 +72,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     fileprivate static func acceptsProduction(_ item: KitchenBoardItem) -> Bool {
         switch item.production?.line {
         case .iceCream, .dumpling, .dough, .noodle: true
+        case .fruit: item.id == "fruit-1" || item.id == "fruit-2"
         default: false
         }
     }
@@ -102,6 +103,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     /// 반죽·생면은 3장 이후에도 `.sporeFarm`으로 보아 기존 짝수·홀수 순으로 무리무리·꾸물 상단이 맡는다.
     private var productionChain: ItemChain {
         switch productionItem?.production?.line {
+        case .fruit: .hydrofarm
         case .dumpling, .dough, .noodle: .sporeFarm
         default: .cometTank
         }
@@ -655,6 +657,9 @@ public struct StationProgress: Codable, Equatable, Sendable {
                 production = rescueProduction(on: board, replacing: index, levels: orderLevels, against: onBoard?.first)
                 if let onBoard { requested = onBoard }
             }
+        } else if ordinary && chapter == 1 && adaptive && chains.contains(.hydrofarm),
+                  let fruit = farmOrder(slot: slot, board: board) {
+            production = fruit
         } else if ordinary && !opening,
                   let stock = stockedProduction(on: board, replacing: index, levels: levels, changingRequest: true) {
             // 보유품은 추가 생산이 필요 없다. 단계가 맞는 재고를 우선하고,
@@ -844,6 +849,19 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return stock
     }
 
+    // 첫 묶음은 채소만 생산한다. 이후에는 한 묶음에 품종별 한 장까지,
+    // 두 종류가 모두 있으면 각각 주문하고 없으면 딸기와 복숭아를 번갈아 소개한다.
+    private func farmOrder(slot: Int, board: Board) -> KitchenBoardItem? {
+        guard orderBatch.number > 1, slot == 0 || slot == 2 else { return nil }
+        let ids = orderBatch.number.isMultiple(of: 2) ? ["fruit-1", "fruit-2"] : ["fruit-2", "fruit-1"]
+        let choices = ids.compactMap { KitchenBoardItem(id: $0) }.filter { fruit in
+            !orders.contains { $0.requiredCells.contains(.kitchen(fruit)) }
+        }
+        let stocked = choices.filter { board.count(of: $0) > 0 }
+        if slot == 0 { return stocked.count == 2 ? stocked.first : nil }
+        return stocked.first ?? choices.first
+    }
+
     private func stockedProduction(on board: Board, replacing index: Int?, levels: ClosedRange<Int>,
                                    changingRequest: Bool = false) -> KitchenBoardItem? {
         let reserved = orders.indices.filter { $0 != index }.flatMap { orders[$0].requiredCells }
@@ -853,6 +871,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         let stock = BoardLayout.allPositions.compactMap { position -> (KitchenBoardItem, Int)? in
             let cell = board[position]
             guard case .kitchen(let item) = cell, SupplyOrder.acceptsProduction(item),
+                  item.production?.line != .fruit || (!changingRequest && !reserved.contains(cell)),
                   millOpen || !SupplyOrder.isMillProduction(item),
                   let level = item.production?.level, !previous.contains(cell) else { return nil }
             if let count = counts[cell], count > 0 {
@@ -1167,10 +1186,10 @@ public struct StationProgress: Codable, Equatable, Sendable {
         claimedAdRewards = Array(claimed.suffix(Self.claimedAdRewardMemory))
     }
 
-    mutating func build(_ building: Building) -> Bool {
+    mutating func build(_ building: Building, finishTutorialGate: Bool = false) -> Bool {
         guard building.isUnlocked, let cost = building.cost, spendCredits(cost) else { return false }
         var progress = projects
-        progress.advance(building)
+        progress.advance(building, finishTutorialGate: finishTutorialGate)
         construction = progress
         return true
     }

@@ -217,7 +217,7 @@ struct OrderStrip: View {
                                         if frame.maxX <= 0 || frame.minX >= layout.width {
                                             revealInProgress = true
                                             withAnimation(reduced ? nil : .easeInOut(duration: 0.22), completionCriteria: .removed) {
-                                                scrollProxy.scrollTo(slot.id, anchor: .center)
+                                                scrollProxy.scrollTo(slot.id, anchor: .leading)
                                             } completion: {
                                                 revealInProgress = false
                                             }
@@ -228,7 +228,7 @@ struct OrderStrip: View {
                         }
                     }
                     .scrollTargetLayout()
-                    .frame(minWidth: layout.width)
+                    .frame(minWidth: layout.width, alignment: .leading)
                     .onGeometryChange(for: CGFloat?.self) { geometry in
                         if #available(iOS 18, *) { return nil }
                         return geometry.frame(in: .named("orderViewport")).minX

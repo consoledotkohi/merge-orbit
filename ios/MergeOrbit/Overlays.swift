@@ -267,7 +267,7 @@ struct BuildCompleteOverlay: View {
                     .accessibilityHidden(true)
             }
             HStack(spacing: 10) {
-                Text("\(notice.stage - 1)")
+                Text("\(notice.fromStage)")
                 Image(systemName: "arrow.right")
                 Text("\(notice.stage)")
             }
@@ -276,12 +276,15 @@ struct BuildCompleteOverlay: View {
             .padding(.vertical, 6)
             .background(lavender, in: Capsule())
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(notice.stage - 1)단계에서 \(notice.stage)단계")
+            .accessibilityLabel("\(notice.fromStage)단계에서 \(notice.stage)단계")
             Text("\(notice.name) \(notice.stage)단계 완성!")
                 .font(.jua(titleSize))
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            if notice.buildingID == 11 && notice.stage == 1 {
+            if notice.buildingID == 11 && notice.fromStage == 0 && notice.stage == notice.maxStage {
+                Label("도킹 게이트 완공! 다음은 온실이에요.", systemImage: "leaf.fill")
+                    .font(.subheadline.bold())
+            } else if notice.buildingID == 11 && notice.stage == 1 {
                 Label("비보: 받은 금화로 도킹 게이트에 불을 켰어요.", systemImage: "lightbulb.fill")
                     .font(.subheadline.bold())
             }
@@ -309,6 +312,7 @@ struct BuildNotice: Identifiable, Equatable {
     let chapter: Int
     let buildingID: Int
     let name: String
+    let fromStage: Int
     let stage: Int
     let maxStage: Int
     let unlock: String?

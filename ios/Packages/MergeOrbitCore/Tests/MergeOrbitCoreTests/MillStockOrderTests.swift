@@ -214,7 +214,7 @@ struct MillStockOrderTests {
             let cell = try #require(Cell(ingredientID: valid))
             #expect(try decodeOrder(object).requiredCells == [cell])
         }
-        for invalid in ["dough-13", "noodle-0", "fruit-1", "dish-mixer-021"] {
+        for invalid in ["dough-13", "noodle-0", "fruit-3", "dish-mixer-021"] {
             object["productionItem"] = invalid
             #expect(throws: DecodingError.self) { try decodeOrder(object) }
         }

@@ -87,6 +87,10 @@ private struct CapacityPlay {
                 order = try #require(game.station.orders.first)
             }
             for item in order.items { _ = try make(item) }
+            if case .kitchen(let fruit) = order.requiredCells.first,
+               let entry = fruit.production, entry.line == .fruit, !order.isReady(on: game.board) {
+                _ = try makeFruit(stage: entry.level)
+            }
             let delivery = game.deliver(orderID: order.id, now: now, using: &rng)
             try #require(delivery != nil)
             game.placePendingSpecials()

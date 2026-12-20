@@ -170,7 +170,7 @@ struct ProductionStockOrderTests {
         object["additionalItems"] = nil
         let stock = try #require(Cell(ingredientID: "icecream-1"))
         #expect(try decodeOrder(object).requiredCells == [stock])
-        for id in ["fruit-1", "dish-mixer-021", "dumpling-13"] {
+        for id in ["fruit-3", "dish-mixer-021", "dumpling-13"] {
             object["productionItem"] = id
             #expect(throws: DecodingError.self) { try decodeOrder(object) }
         }

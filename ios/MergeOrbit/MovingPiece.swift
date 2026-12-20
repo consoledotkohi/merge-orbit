@@ -3,7 +3,7 @@ import MergeOrbitCore
 
 /**
  보드 위 말 하나의 움직임.
- - 등장: 합치기 결과는 즉시 나타나고, 생산은 생성기에서 포물선을 그리며 날아와 찌그러지며 착지
+ - 등장: 합치기는 두 재료가 모인 뒤 결과가 튀어 오르고, 생산은 생성기에서 포물선을 그리며 날아와 찌그러지며 착지
  - 상태: 들림(기울기), 합치기 대상(꿈틀), 선택(숨쉬기), 같은 아이템 힌트(반짝)
  */
 struct MovingPiece: View {
@@ -37,6 +37,8 @@ struct MovingPiece: View {
                 switch piece.entrance {
                 case .none:
                     arrived = true
+                case .merge:
+                    withAnimation(.linear(duration: 0.34)) { arrived = true }
                 case .pop:
                     withAnimation(.spring(duration: 0.42, bounce: 0.55)) { arrived = true }
                 case .fly:
@@ -69,6 +71,11 @@ private struct Flight: AnimatableModifier {
         set { progress = newValue }
     }
 
+    private func smooth(_ value: CGFloat) -> CGFloat {
+        let t = min(1, max(0, value))
+        return t * t * (3 - 2 * t)
+    }
+
     func body(content: Content) -> some View {
         switch entrance {
         case .none:
@@ -78,6 +85,25 @@ private struct Flight: AnimatableModifier {
             content
                 .scaleEffect(max(0.05, 0.15 + 0.85 * progress))
                 .brightness(0.9 * Double(max(0, 1 - progress * 1.4)))
+        case .merge(let input, let offset):
+            let p = min(1, max(0, progress))
+            let join = smooth(p / 0.32)
+            let reveal = smooth((p - 0.16) / 0.26)
+            let scale = 0.70 + 0.42 * smooth((p - 0.16) / 0.39) - 0.12 * smooth((p - 0.55) / 0.45)
+            content
+                .scaleEffect(scale)
+                .opacity(Double(reveal))
+                .overlay {
+                    if reveal < 1 {
+                        ZStack {
+                            CellContent(cell: input).scaleEffect(1 - join * 0.26)
+                            CellContent(cell: input)
+                                .scaleEffect(1.20 - join * 0.46)
+                                .offset(x: offset.width * (1 - join), y: offset.height * (1 - join))
+                        }
+                        .opacity(Double(1 - reveal))
+                    }
+                }
         case .fly(let origin):
             let p = min(max(progress, 0), 1)
             let dx = CGFloat(origin.column - target.column) * pitch.width
