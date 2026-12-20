@@ -76,6 +76,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mergeorbit.app.sandbox
         INFOPLIST_KEY_CFBundleDisplayName: Merge Orbit Sandbox
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MERGE_ORBIT_SANDBOX"
         MERGE_ORBIT_SANDBOX_SERVER_URL: ""
         MERGE_ORBIT_SERVER_URL: "$(MERGE_ORBIT_SANDBOX_SERVER_URL)"
     scheme:

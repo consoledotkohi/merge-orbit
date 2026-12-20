@@ -1371,6 +1371,20 @@ final class GameStore {
         }
     }
 
+    #if MERGE_ORBIT_SANDBOX
+    /// 기존 저장을 백업하고 새 게임을 기록한 뒤에만 현재 보드를 교체한다.
+    func restartSandboxGame() -> Bool {
+        guard Bundle.main.bundleIdentifier == "com.mergeorbit.app.sandbox" else { return false }
+        let fresh = MergeGame.newGame(now: gameplayClock.now, guided: true,
+                                      confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+        let save = StoredGame(game: fresh, pendingStoryScene: .intro, playLocation: .board,
+                              hasAnnouncedRanchPlacement: false)
+        guard let data = try? JSONEncoder().encode(save), restoreSave(from: data) else { return false }
+        UserDefaults.standard.removeObject(forKey: Self.introSeenKey)
+        return true
+    }
+    #endif
+
     // MARK: - 서버 저장 연동
 
     /// 서버에 올릴 현재 저장 바이트. 기기 저장 파일과 같은 JSON이다.

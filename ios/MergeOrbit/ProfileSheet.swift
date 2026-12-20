@@ -593,6 +593,39 @@ struct Hearts: View {
 
 // MARK: - 설정
 
+#if MERGE_ORBIT_SANDBOX
+private struct SandboxRestartButton: View {
+    let store: GameStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirming = false
+    @State private var failed = false
+
+    var body: some View {
+        Button(role: .destructive) { confirming = true } label: {
+            Label("진행 초기화", systemImage: "arrow.counterclockwise")
+                .font(.jua(.body))
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("sandbox-reset")
+        .alert("처음부터 다시 시작할까요?", isPresented: $confirming) {
+            Button("취소", role: .cancel) {}
+            Button("초기화하고 다시 시작", role: .destructive) {
+                if store.restartSandboxGame() { dismiss() }
+                else { failed = true }
+            }
+        } message: {
+            Text("이 기기의 Sandbox 진행 상황과 보유 재화가 초기화되고 첫 장면부터 시작해요. 음량·진동·알림 설정은 유지돼요.")
+        }
+        .alert("초기화할 수 없어요", isPresented: $failed) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text("기존 진행 상황은 그대로예요. 기기 저장 공간을 확인하고 다시 시도해 주세요.")
+        }
+    }
+}
+#endif
+
 private struct SettingsPanel: View {
     let store: GameStore
     @Environment(\.openURL) private var openURL
@@ -624,6 +657,11 @@ private struct SettingsPanel: View {
             row("언어") { value("한국어") }
             AccountConnectionSection(store: store)
             row("자동 저장") { value("이 기기에만 저장") }
+            #if MERGE_ORBIT_SANDBOX
+            if Bundle.main.bundleIdentifier == "com.mergeorbit.app.sandbox" {
+                SandboxRestartButton(store: store)
+            }
+            #endif
             Text("버전 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 .font(.caption)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
