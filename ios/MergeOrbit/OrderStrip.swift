@@ -57,8 +57,7 @@ private struct OrderCounterLayout {
                       height: body.minY + body.height * 0.547 - artworkOverlap - ticketHeight / 2)
     }
 
-    var readyBadgeSize: CGFloat { portraitHeight < 64 ? 17 : 23 }
-    var readyBadgeTop: CGFloat { portraitHeight < 64 ? -6 : 3.5 }
+    var readyBadgeSize: CGFloat { portraitHeight < 64 ? 28 : 32 }
 }
 
 struct OrderStrip: View {
@@ -681,11 +680,13 @@ struct OrderStrip: View {
         .accessibilityFocused($focusedRequirement, equals: picker)
     }
 
-    private func guestButton(_ order: SupplyOrder, ready: Bool, responding: Bool,
+    private func guestButton(_ order: SupplyOrder, ready: Bool, departing: Bool,
                              layout: OrderCounterLayout, deliver: @escaping () -> Void) -> some View {
         let portrait = GuestPortrait(name: order.guestName)
+        let responding = departing && guestResponding
         let station = store.game.station
-        let touchWidth = max(OrderCounterLayout.touch, layout.portraitDiameter)
+        // 손님과 체크를 한 번의 터치로 처리하고 아래 제작법 영역은 그대로 둔다.
+        let touchWidth = ready ? layout.ticketWidth : max(OrderCounterLayout.touch, layout.portraitDiameter)
         let touchHeight = max(OrderCounterLayout.touch, layout.portraitHeight)
         let activation = OrderGuestActivation(order: order, ready: ready,
                                               enabled: !cardInputLocked)
@@ -712,6 +713,15 @@ struct OrderStrip: View {
             .rotationEffect(.degrees(responding ? 7 : 0))
             .offset(y: responding ? 3 : 0)
             .frame(width: touchWidth, height: layout.portraitHeight, alignment: .bottom)
+            .overlay(alignment: .bottomTrailing) {
+                if ready && !departing {
+                    ClayCheckBadge(size: layout.readyBadgeSize)
+                        .padding([.trailing, .bottom], 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.identity)
+                }
+            }
             .accessibilityHidden(true)
             .overlay(alignment: .bottom) {
                 OrderGuestTouch(activation: activation, tap: tap, details: details)
@@ -766,7 +776,7 @@ struct OrderStrip: View {
     private func card(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
                       layout: OrderCounterLayout, row: RequirementRow, deliver: @escaping () -> Void) -> some View {
         VStack(spacing: 0) {
-            guestButton(order, ready: ready, responding: departing && guestResponding,
+            guestButton(order, ready: ready, departing: departing,
                         layout: layout, deliver: deliver)
             Group {
                 if row.direct {
@@ -805,16 +815,7 @@ struct OrderStrip: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            .overlay(alignment: .topTrailing) {
-                if ready && !departing {
-                    ClayCheckBadge(size: layout.readyBadgeSize)
-                        .padding(.trailing, 1)
-                        .offset(y: layout.readyBadgeTop)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .transition(.identity)
-                }
-            }
+
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .disabled(cardInputLocked)
