@@ -14,12 +14,13 @@ struct MergeOrbitApp: App {
 
 struct MergeOrbitRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var systemTextSize
     @State private var store: GameStore?
 
     var body: some View {
         ZStack {
             if let store {
-                MergeScreen(store: store)
+                MergeScreen(store: store, levelUpTextSize: systemTextSize)
                     .transition(.identity)
             } else {
                 LoadingScreen()

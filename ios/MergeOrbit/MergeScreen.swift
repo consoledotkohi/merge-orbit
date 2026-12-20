@@ -15,6 +15,7 @@ struct MergeScreen: View {
     @State private var cooldownConfirmation: ClayConfirmation<CooldownSkipQuote>?
     @State private var saleConfirmation: ClayConfirmation<ItemSaleQuote>?
     private let store: GameStore
+    private let levelUpTextSize: DynamicTypeSize
     @State private var boardFrame = CGRect.zero
     @State private var receipt: Receipt?
     @State private var creditsCenter: CGPoint?
@@ -26,8 +27,9 @@ struct MergeScreen: View {
     @State private var dragLocation: CGPoint?
     @State private var isRecipeOpen = false
 
-    init(store: GameStore) {
+    init(store: GameStore, levelUpTextSize: DynamicTypeSize) {
         self.store = store
+        self.levelUpTextSize = levelUpTextSize
         _page = State(initialValue: store.playLocation == .village ? .village : nil)
     }
 
@@ -337,6 +339,7 @@ struct MergeScreen: View {
         .overlay {
             if let notice = store.levelUp {
                 LevelUpOverlay(notice: notice) { store.levelUp = nil }
+                    .dynamicTypeSize(levelUpTextSize)
                     .transition(.opacity)
             }
         }
@@ -581,10 +584,10 @@ struct MergeScreen: View {
 
     private func finishDelivery(_ delivery: Delivery) {
         receipt = nil
-        var announcement = "주문 완료, 금화 \(delivery.credits)개"
+        var announcement = "주문 완료, 금화 \(delivery.reward.credits)개"
         if let bonus = delivery.completedOrderBatch {
             batchBonus = bonus
-            announcement += ", 주문 묶음 완료, 보너스 금화 \(bonus.bonusCredits)개 포함"
+            announcement += ", 주문 묶음 완료, 보너스 금화 \(bonus.bonusCredits)개"
         }
         AccessibilityNotification.Announcement(announcement).post()
     }
