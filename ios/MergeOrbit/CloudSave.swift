@@ -150,6 +150,7 @@ struct CloudSaveClient: Sendable {
         guard payload.count <= Self.maxSaveBytes else { throw CloudSaveError.tooLarge }
         let body = try JSONEncoder().encode(SaveBody(revision: revision, payload: payload.base64EncodedString()))
         let (data, status) = try await send("PUT", "save", key: key, body: body)
+        if status == 413 { throw CloudSaveError.tooLarge }
         guard status == 200 else { throw Self.error(for: status) }
         guard let next = (try? JSONDecoder().decode(RevisionBody.self, from: data))?.revision,
               next > revision else { throw CloudSaveError.invalidResponse }
@@ -379,7 +380,7 @@ final class CloudSaveModel {
         case .unauthorized: "복구키가 맞지 않아요. 다시 확인해 주세요."
         case .conflict: "다른 기기에서 먼저 저장했어요. 다시 확인해 주세요."
         case .insecureAddress: "서버 주소가 안전하지 않아 연결하지 않았어요."
-        case .tooLarge: "저장이 서버 한도(1MiB)보다 커서 올리지 못했어요."
+        case .tooLarge: "저장 데이터가 서버 용량 한도(1MiB)를 넘어 서버에 저장하지 못했어요."
         default: "서버 응답이 올바르지 않아요. 잠시 뒤 다시 시도해 주세요."
         }
     }
@@ -504,7 +505,9 @@ final class CloudSaveModel {
     }
 
     private func upload(store: GameStore, client: CloudSaveClient, key: String, revision: Int) async throws {
-        guard let data = store.exportSaveData(), GameStore.isRestorableSave(data) else {
+        let data = store.exportSaveData()
+        if let data, data.count > CloudSaveClient.maxSaveBytes { throw CloudSaveError.tooLarge }
+        guard let data, GameStore.isRestorableSave(data) else {
             report("저장 데이터를 만들지 못했어요.", error: true)
             return
         }
