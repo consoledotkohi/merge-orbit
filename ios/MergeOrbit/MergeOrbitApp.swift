@@ -14,7 +14,16 @@ struct MergeOrbitApp: App {
 
 struct MergeOrbitRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(Settings.musicKey) private var musicVolume = 0.7
     @State private var store: GameStore?
+
+    private var musicRequest: MusicPlayer.Request {
+        let track = store.flatMap {
+            MusicTrack(chapter: $0.game.chapter, location: $0.playLocation)
+        }
+        return MusicPlayer.Request(track: track, volume: Float(musicVolume), isActive: scenePhase == .active)
+    }
 
     var body: some View {
         ZStack {
@@ -42,5 +51,8 @@ struct MergeOrbitRoot: View {
         }
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         .preferredColorScheme(.dark)
+        .onChange(of: musicRequest, initial: true) { _, request in
+            MusicPlayer.shared.update(request)
+        }
     }
 }
