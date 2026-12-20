@@ -24,6 +24,7 @@ final class MusicPlayer: @unchecked Sendable {
         let track: MusicTrack?
         let volume: Float
         let isActive: Bool
+        let isBackgrounded: Bool
     }
 
     static let shared = MusicPlayer()
@@ -32,7 +33,7 @@ final class MusicPlayer: @unchecked Sendable {
     private var interruptionObserver: NSObjectProtocol?
 
     // Queue-confined playback state.
-    private var request = Request(track: nil, volume: 0, isActive: false)
+    private var request = Request(track: nil, volume: 0, isActive: false, isBackgrounded: false)
     private var interrupted = false
     private var loadedTrack: MusicTrack?
     private var player: AVAudioPlayer?
@@ -48,7 +49,10 @@ final class MusicPlayer: @unchecked Sendable {
             guard info[AVAudioSessionInterruptionWasSuspendedKey] as? Bool != true else { return }
             switch type {
             case .began: self?.setInterrupted(true)
-            case .ended: self?.setInterrupted(false)
+            case .ended:
+                let rawOptions = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
+                self?.setInterrupted(!options.contains(.shouldResume))
             @unknown default: break
             }
         }
@@ -63,8 +67,8 @@ final class MusicPlayer: @unchecked Sendable {
     func update(_ request: Request) {
         queue.async { [self] in
             guard self.request != request else { return }
-            // An interruption can outlive suspension without delivering an end notice.
-            if request.isActive && !self.request.isActive { interrupted = false }
+            // An interruption may never deliver an end notice across backgrounding.
+            if request.isBackgrounded && !self.request.isBackgrounded { interrupted = false }
             self.request = request
             reconcile()
         }

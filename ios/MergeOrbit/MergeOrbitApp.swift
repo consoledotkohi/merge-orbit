@@ -22,7 +22,10 @@ struct MergeOrbitRoot: View {
         let track = store.flatMap {
             MusicTrack(chapter: $0.game.chapter, location: $0.playLocation)
         }
-        return MusicPlayer.Request(track: track, volume: Float(musicVolume), isActive: scenePhase == .active)
+        return MusicPlayer.Request(
+            track: track, volume: Float(musicVolume),
+            isActive: scenePhase == .active, isBackgrounded: scenePhase == .background
+        )
     }
 
     var body: some View {
