@@ -3,8 +3,14 @@ import Security
 import Observation
 import CryptoKit
 
+protocol RecoveryKeyStorage {
+    @MainActor static func load(scope: String?) -> String?
+    @MainActor static func save(_ key: String, scope: String?) -> Bool
+    @MainActor static func delete(scope: String?) -> Bool
+}
+
 /// 복구키 보관. 키체인에만 두고 로그·화면 기본 표시에는 쓰지 않는다.
-enum RecoveryKeyVault {
+enum RecoveryKeyVault: RecoveryKeyStorage {
     private static let service = "com.mergeorbit.app.recovery"
     private static let account = "recovery-key"
 
@@ -60,9 +66,13 @@ struct CloudSaveClient: Sendable {
     /// 로컬 개발 서버용 사설 루트 CA(공개 DER). 있으면 이 앵커로만 서버 인증서를 검증한다.
     let anchorDER: Data?
 
-    init(baseURL: URL, anchorDER: Data? = nil) {
+    private let transport: (@MainActor @Sendable (URLRequest) async throws -> (Data, Int))?
+
+    init(baseURL: URL, anchorDER: Data? = nil,
+         transport: (@MainActor @Sendable (URLRequest) async throws -> (Data, Int))? = nil) {
         self.baseURL = baseURL
         self.anchorDER = anchorDER
+        self.transport = transport
     }
 
     /// 복구키·동기화 리비전을 나누는 서버 구분. 로컬 개발 서버(루프백·LocalServer.plist)는 nil로 기존 항목을 그대로 쓰고,
@@ -114,6 +124,7 @@ struct CloudSaveClient: Sendable {
         }
     }
 
+    @MainActor
     func createAccount() async throws -> String {
         let (data, status) = try await send("POST", "accounts", key: nil, body: nil)
         guard status == 201 else { throw Self.error(for: status) }
@@ -122,6 +133,7 @@ struct CloudSaveClient: Sendable {
         return token
     }
 
+    @MainActor
     func fetch(key: String) async throws -> RemoteSave {
         let (data, status) = try await send("GET", "save", key: key, body: nil)
         guard status == 200 else { throw Self.error(for: status) }
@@ -133,6 +145,7 @@ struct CloudSaveClient: Sendable {
         return RemoteSave(revision: body.revision, payload: bytes)
     }
 
+    @MainActor
     func upload(_ payload: Data, revision: Int, key: String) async throws -> Int {
         guard payload.count <= Self.maxSaveBytes else { throw CloudSaveError.tooLarge }
         let body = try JSONEncoder().encode(SaveBody(revision: revision, payload: payload.base64EncodedString()))
@@ -155,6 +168,7 @@ struct CloudSaveClient: Sendable {
         }
     }
 
+    @MainActor
     private func send(_ method: String, _ path: String, key: String?, body: Data?) async throws -> (Data, Int) {
         guard Self.isAllowed(baseURL) else { throw CloudSaveError.insecureAddress }
         var request = URLRequest(url: baseURL.appending(path: "api/v1").appending(path: path))
@@ -167,6 +181,8 @@ struct CloudSaveClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        try Task.checkCancellation()
+        if let transport { return try await transport(request) }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
@@ -267,40 +283,85 @@ private final class PinnedTrustDelegate: NSObject, URLSessionTaskDelegate, Senda
 @MainActor
 @Observable
 final class CloudSaveModel {
-    enum Confirmation: Equatable {
-        case overwriteServer(revision: Int, accountFingerprint: String)
-        case replaceLocal(revision: Int)
+    static let shared = CloudSaveModel()
+
+    struct Confirmation {
+        enum Action {
+            case overwriteServer(revision: Int)
+            case replaceLocal(revision: Int, payload: Data)
+        }
+
+        let id = UUID()
+        let action: Action
     }
 
-    private(set) var isLinked: Bool
-    private(set) var isBusy = false
+    private(set) var isLinked = false
+    var isBusy: Bool { request != nil }
     private(set) var message: String?
     private(set) var messageIsError = false
     private(set) var revealedKey: String?
-    var confirmation: Confirmation?
+    private(set) var confirmation: Confirmation?
 
     private let client: CloudSaveClient?
-    private var pendingPayload: Data?
-    private let scope: String?
+    private let vault: any RecoveryKeyStorage.Type
+    private let defaults: UserDefaults
+    private var presentation: UUID?
+    private var request: Task<Void, Never>?
+    private var requestID: UUID?
+    private var scope: String? { client?.scope }
     private var syncedKey: String { scope.map { "cloud.syncedRevision.\($0)" } ?? "cloud.syncedRevision" }
 
-    init(client: CloudSaveClient? = .configured()) {
+    init(client: CloudSaveClient? = .configured(), vault: any RecoveryKeyStorage.Type = RecoveryKeyVault.self,
+         defaults: UserDefaults = .standard) {
         self.client = client
-        scope = client?.scope
-        isLinked = RecoveryKeyVault.load(scope: client?.scope) != nil
+        self.vault = vault
+        self.defaults = defaults
     }
 
     var isAvailable: Bool { client != nil }
+
+    func open() -> UUID {
+        invalidate()
+        let id = UUID()
+        presentation = id
+        isLinked = vault.load(scope: scope) != nil
+        message = nil
+        return id
+    }
+
+    func close(_ owner: UUID?) {
+        guard owns(owner) else { return }
+        presentation = nil
+        invalidate()
+    }
+
+    func owns(_ owner: UUID?) -> Bool {
+        owner != nil && owner == presentation
+    }
+
+    // 같은 키로 돌아와도 이전 요청과 확인을 되살리지 않는다.
+    private func invalidate() {
+        cancelRequest()
+        confirmation = nil
+        revealedKey = nil
+    }
+
+    private func cancelRequest() {
+        request?.cancel()
+        request = nil
+        requestID = nil
+    }
+
     /// 마지막으로 서버와 맞춘 리비전. 계정(키 해시)이 다르면 없는 것으로 본다.
     private func syncedRevision(for key: String) -> Int? {
-        guard let text = UserDefaults.standard.string(forKey: syncedKey) else { return nil }
+        guard let text = defaults.string(forKey: syncedKey) else { return nil }
         let parts = text.split(separator: ":")
         guard parts.count == 2, parts[0] == Self.fingerprint(key), let revision = Int(parts[1]) else { return nil }
         return revision
     }
 
     private func markSynced(_ revision: Int, key: String) {
-        UserDefaults.standard.set("\(Self.fingerprint(key)):\(revision)", forKey: syncedKey)
+        defaults.set("\(Self.fingerprint(key)):\(revision)", forKey: syncedKey)
     }
 
     private static func fingerprint(_ key: String) -> String {
@@ -323,92 +384,122 @@ final class CloudSaveModel {
         }
     }
 
-    private func run(_ work: () async throws -> Void) async {
-        guard !isBusy else { return }
-        isBusy = true
-        defer { isBusy = false }
-        do { try await work() } catch is CancellationError {} catch { report(text(for: error), error: true) }
+    private func run(_ work: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
+        guard !isBusy, confirmation == nil else { return nil }
+        let id = UUID()
+        requestID = id
+        let task = Task {
+            defer {
+                if requestID == id {
+                    request = nil
+                    requestID = nil
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                try await work()
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled else { return }
+                report(text(for: error), error: true)
+            }
+        }
+        request = task
+        return task
     }
 
-    func createAccount() async {
-        guard let client, !isLinked else { return }
-        await run {
+    @discardableResult
+    func createAccount(in owner: UUID?) -> Task<Void, Never>? {
+        guard owns(owner), let client, !isLinked else { return nil }
+        return run { [self] in
             let key = try await client.createAccount()
-            guard RecoveryKeyVault.save(key, scope: scope) else {
-                report("복구키를 기기에 보관하지 못했어요. 다시 시도해 주세요.", error: true)
-                return
-            }
-            UserDefaults.standard.removeObject(forKey: syncedKey)
-            isLinked = true
-            report("계정을 만들었어요. 복구키는 꼭 따로 적어 두세요.")
+            try Task.checkCancellation()
+            link(key, message: "계정을 만들었어요. 복구키는 꼭 따로 적어 두세요.")
         }
     }
 
     /// 입력한 키가 서버에서 통하는지 확인만 하고 연결한다. 저장은 바꾸지 않는다.
-    func connect(existingKey input: String) async -> Bool {
+    @discardableResult
+    func connect(existingKey input: String, in owner: UUID?) -> Task<Void, Never>? {
+        guard owns(owner), let client, !isLinked, !isBusy else { return nil }
         let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let client, !isLinked else { return false }
         guard CloudSaveClient.isValidKey(key) else {
             report("복구키 형식이 맞지 않아요. 43자를 다시 확인해 주세요.", error: true)
-            return false
+            return nil
         }
-        var linked = false
-        await run {
+        return run { [self] in
             _ = try await client.fetch(key: key)
-            guard RecoveryKeyVault.save(key, scope: scope) else {
-                report("복구키를 기기에 보관하지 못했어요. 다시 시도해 주세요.", error: true)
-                return
-            }
-            UserDefaults.standard.removeObject(forKey: syncedKey)
-            isLinked = true
-            linked = true
-            report("계정을 연결했어요. 저장은 바뀌지 않았어요.")
+            try Task.checkCancellation()
+            link(key, message: "계정을 연결했어요. 저장은 바뀌지 않았어요.")
         }
-        return linked
     }
 
-    func disconnect() {
-        RecoveryKeyVault.delete(scope: scope)
-        UserDefaults.standard.removeObject(forKey: syncedKey)
+    func cancelConnection(in owner: UUID?) {
+        guard owns(owner), !isLinked else { return }
+        cancelRequest()
+    }
+
+    private func link(_ key: String, message: String) {
+        guard vault.save(key, scope: scope) else {
+            report("복구키를 기기에 보관하지 못했어요. 다시 시도해 주세요.", error: true)
+            return
+        }
+        defaults.removeObject(forKey: syncedKey)
+        isLinked = true
+        report(message)
+    }
+
+    func disconnect(in owner: UUID?) {
+        guard owns(owner) else { return }
+        invalidate()
+        guard vault.delete(scope: scope) else {
+            report("복구키를 기기에서 지우지 못했어요. 다시 시도해 주세요.", error: true)
+            return
+        }
+        defaults.removeObject(forKey: syncedKey)
         isLinked = false
-        revealedKey = nil
-        confirmation = nil
-        pendingPayload = nil
         report("연결을 해제했어요. 기기 진행과 서버 저장은 그대로예요.")
     }
 
-    func revealKey() { revealedKey = RecoveryKeyVault.load(scope: scope) }
-    func hideKey() { revealedKey = nil }
+    func revealKey(in owner: UUID?) {
+        guard owns(owner) else { return }
+        revealedKey = vault.load(scope: scope)
+    }
 
-    func cancelConfirmation() {
+    func hideKey(in owner: UUID?) {
+        guard owns(owner) else { return }
+        revealedKey = nil
+    }
+
+    func cancelConfirmation(_ id: UUID, in owner: UUID?) {
+        guard owns(owner), confirmation?.id == id else { return }
         confirmation = nil
-        pendingPayload = nil
     }
 
     /// 서버에 저장. 서버에 다른 기기의 저장이 있으면 덮어쓰기 전에 확인한다.
-    func save(store: GameStore) async {
-        guard let client, let key = RecoveryKeyVault.load(scope: scope) else { return }
-        await run {
+    @discardableResult
+    func save(store: GameStore, in owner: UUID?) -> Task<Void, Never>? {
+        guard owns(owner), let client, let key = vault.load(scope: scope) else { return nil }
+        return run { [self] in
             let remote = try await client.fetch(key: key)
+            try Task.checkCancellation()
             if remote.payload != nil, remote.revision != syncedRevision(for: key) {
-                confirmation = .overwriteServer(revision: remote.revision, accountFingerprint: Self.fingerprint(key))
+                confirmation = Confirmation(action: .overwriteServer(revision: remote.revision))
                 return
             }
             try await upload(store: store, client: client, key: key, revision: remote.revision)
         }
     }
 
-    func confirmOverwriteServer(store: GameStore) {
-        guard case .overwriteServer(let revision, let accountFingerprint) = confirmation else { return }
-        cancelConfirmation()
-        guard let client, let key = RecoveryKeyVault.load(scope: scope),
-              Self.fingerprint(key) == accountFingerprint else { return }
-        Task {
-            guard RecoveryKeyVault.load(scope: scope) == key else { return }
-            await run {
-                // 사용자가 확인한 리비전으로만 올린다. 그 사이 다른 기기가 저장했다면 409로 멈춘다.
-                try await upload(store: store, client: client, key: key, revision: revision)
-            }
+    @discardableResult
+    func confirmOverwriteServer(_ id: UUID, store: GameStore, in owner: UUID?) -> Task<Void, Never>? {
+        guard owns(owner), let confirmation, confirmation.id == id,
+              case .overwriteServer(let revision) = confirmation.action,
+              let client, let key = vault.load(scope: scope) else { return nil }
+        self.confirmation = nil
+        return run { [self] in
+            // 사용자가 확인한 리비전으로만 올린다. 그 사이 다른 기기가 저장했다면 409로 멈춘다.
+            try await upload(store: store, client: client, key: key, revision: revision)
         }
     }
 
@@ -418,15 +509,18 @@ final class CloudSaveModel {
             return
         }
         let next = try await client.upload(data, revision: revision, key: key)
+        try Task.checkCancellation()
         markSynced(next, key: key)
         report("서버에 저장했어요.")
     }
 
     /// 서버 저장을 받아 검증한 뒤, 바꾸기 전에 사용자 확인을 요청한다.
-    func prepareLoad() async {
-        guard let client, let key = RecoveryKeyVault.load(scope: scope) else { return }
-        await run {
+    @discardableResult
+    func prepareLoad(in owner: UUID?) -> Task<Void, Never>? {
+        guard owns(owner), let client, let key = vault.load(scope: scope) else { return nil }
+        return run { [self] in
             let remote = try await client.fetch(key: key)
+            try Task.checkCancellation()
             guard let payload = remote.payload else {
                 report("서버에 저장된 진행이 아직 없어요.", error: true)
                 return
@@ -435,16 +529,17 @@ final class CloudSaveModel {
                 report("서버 저장이 이 앱에서 읽을 수 없는 형식이라 불러오지 않았어요.", error: true)
                 return
             }
-            pendingPayload = payload
-            confirmation = .replaceLocal(revision: remote.revision)
+            confirmation = Confirmation(action: .replaceLocal(revision: remote.revision, payload: payload))
         }
     }
 
-    func confirmReplaceLocal(store: GameStore) {
-        guard case .replaceLocal(let revision) = confirmation, let payload = pendingPayload else { return }
-        cancelConfirmation()
+    func confirmReplaceLocal(_ id: UUID, store: GameStore, in owner: UUID?) {
+        guard owns(owner), let confirmation, confirmation.id == id,
+              case .replaceLocal(let revision, let payload) = confirmation.action,
+              let key = vault.load(scope: scope) else { return }
+        self.confirmation = nil
         if store.restoreSave(from: payload) {
-            if let key = RecoveryKeyVault.load(scope: scope) { markSynced(revision, key: key) }
+            markSynced(revision, key: key)
             report("서버 저장을 불러왔어요. 이전 진행은 기기에 백업했어요.")
         } else {
             report("불러오지 못했어요. 이 기기의 진행은 그대로예요.", error: true)
