@@ -1150,7 +1150,9 @@ final class GameStore {
         case .boardFull:
             if let generatorID { bump(&shakeTokens, generatorID) }
             Haptics.error()
-            if toast != "보드가 꽉 찼어요" { showToast("보드가 꽉 찼어요") }
+            if let suggestion = BoardGuidance.space(game, now: now).message, toast != suggestion {
+                showToast(suggestion)
+            }
         case .notEnoughEnergy:
             if let generatorID { bump(&shakeTokens, generatorID) }
             Haptics.error()

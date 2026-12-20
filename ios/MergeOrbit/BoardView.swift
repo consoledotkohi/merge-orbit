@@ -109,7 +109,9 @@ struct BoardView: View {
     var body: some View {
         let grid = BoardGrid(side: cellSide, displayScale: displayScale)
         let hovered = dragState?.target
-        let hintCell = dragState == nil ? selectedItemCell : nil
+        let hintSource = dragState == nil ? store.selected : nil
+        let guide = BoardGuidance.next(store.game, now: store.now)
+        let requested = Set(store.game.station.orders.flatMap(\.requiredCells))
         let connected = Set(ConvertedIngredient.allCases.filter(store.isDoubleTouchConnected))
 
         ZStack(alignment: .topLeading) {
@@ -117,11 +119,14 @@ struct BoardView: View {
                 let isDragSource = dragState?.from == position
                 let cell = store.game.board[position]
                 let isSelected = store.selected == position
+                let isHint = hintSource.map { canMerge(from: $0, to: position) } ?? false
+                let needed = requested.contains(cell)
+                let guided = dragState == nil && (position == guide.source || position == guide.target)
                 CellView(
                     cell: cell,
                     position: position,
                     isSelected: isSelected,
-                    isHint: !isSelected && cell == hintCell,
+                    isHint: isHint,
                     isMergeTarget: isMergeTarget(position, hovered: hovered),
                     hidesContent: isDragSource
                 )
@@ -131,6 +136,10 @@ struct BoardView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("\(position.row + 1)행 \(position.column + 1)열, \(cellDescription(cell))"))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityValue(Text([isHint ? "선택한 칸과 합칠 수 있어요" : nil,
+                                          needed ? "주문에 필요한 재료" : nil,
+                                          guided ? (position == guide.target ? "여기에 합치세요" : "추천 칸") : nil]
+                    .compactMap { $0 }.joined(separator: ", ")))
                 .accessibilityHint(energyHint(for: cell, isSelected: isSelected, position: position))
                 .accessibilityAction { store.tap(position, doubleTouch: false) }
                 .accessibilityActions {
@@ -178,6 +187,21 @@ struct BoardView: View {
 
             ForEach(store.pieceList) { piece in
                 pieceView(piece, grid: grid, hovered: hovered)
+            }
+            if dragState == nil {
+                ForEach(BoardLayout.allPositions, id: \.self) { pos in
+                    let needed = requested.contains(store.game.board[pos])
+                    let source = pos == guide.source
+                    let target = pos == guide.target
+                    if needed || source || target {
+                        BoardCue(source: source, target: target, needed: needed)
+                            .frame(width: grid.artSide, height: grid.artSide)
+                            .position(grid.center(of: pos))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .zIndex(2)
+                    }
+                }
             }
         }
         .frame(width: grid.size.width, height: grid.size.height)
@@ -358,19 +382,6 @@ struct BoardView: View {
         guard dragState != nil else { return }
         dragState = nil
         onDragMove(nil)
-    }
-
-    /** 선택한 아이템 (같은 아이템 힌트용) */
-    private var selectedItemCell: Cell? {
-        guard let selected = store.selected else { return nil }
-        let cell = store.game.board[selected]
-        switch cell {
-        // 수경 농장은 합칠 수 없는 단계(막힌 단계·최고 단계)에서 같은 칸 힌트를 내지 않는다.
-        case .item(let item) where item.chain == .hydrofarm: return MergeGame.merge(cell, cell) == nil ? nil : cell
-        case .item, .energyPiece: return cell
-        case .converted, .kitchen: return MergeGame.merge(cell, cell) == nil ? nil : cell
-        default: return nil
-        }
     }
 
     /** 놓은 뒤 제자리로: 통통 튀는 스프링. 정리 중에는 위에서부터 파도처럼 시차 */
@@ -721,5 +732,31 @@ struct ItemArt: View {
             .applying(.init(scaleX: 1 / long, y: 1 / long))
         bounds[name] = rect
         return rect
+    }
+}
+
+private struct BoardCue: View {
+    let source: Bool
+    let target: Bool
+    let needed: Bool
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if source || target {
+                let outline = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                outline.strokeBorder(.white, lineWidth: 4)
+                outline.strokeBorder(target ? Color.indigo : Color.orange,
+                                     style: StrokeStyle(lineWidth: 2.5, dash: target ? [5, 3] : []))
+            }
+            if needed || source {
+                Image(systemName: source ? "hand.point.up.left.fill" : "checkmark")
+                    .font(.system(size: 10, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(width: 17, height: 17)
+                    .background(source ? Color.orange : Color(red: 0.02, green: 0.51, blue: 0.36), in: Circle())
+                    .overlay { Circle().strokeBorder(.white, lineWidth: 1.5) }
+                    .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
+            }
+            Color.clear
+        }
     }
 }

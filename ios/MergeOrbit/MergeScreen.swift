@@ -106,10 +106,7 @@ struct MergeScreen: View {
     }
 
     private func orderNavigation(_ layout: StationLayout) -> some View {
-        let credits = displayedCredits ?? store.game.station.credits
-        let available = store.game.buildings.filter {
-            $0.isUnlocked && ($0.cost.map { $0 <= credits } ?? false)
-        }.count
+        let available = store.game.buildableBuildingCount(displayedCredits: displayedCredits)
         let side = layout.navigationSide
         let faceInset: CGFloat = side < 46 ? 1 : 0
         let ticketBleed = store.game.station.orders.isEmpty ? 0
@@ -125,6 +122,12 @@ struct MergeScreen: View {
                 openVillage()
             }
             .frame(width: side, height: side)
+            .overlay {
+                if BoardGuidance.next(store.game, now: store.now).village {
+                    RoundedRectangle(cornerRadius: 13).strokeBorder(Color.orange, lineWidth: 3)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
         }
         .frame(width: side, height: layout.orderHeight + ticketBleed + 2 * faceInset)
         .offset(y: -faceInset)
@@ -132,38 +135,12 @@ struct MergeScreen: View {
     }
 
     private var firstSteps: String? {
-        let game = store.game
-        guard game.guidesGate || game.guidesGreenhouse else { return nil }
-        if game.guidesGreenhouse {
-            guard let cost = game.buildings.first(where: { $0.id == 12 })?.cost else { return nil }
-            let missing = cost - game.station.credits
-            return missing > 0 ? "다음은 온실이에요! 손님에게 납품해 금화 \(missing)개를 더 모아요."
-                : "마을에서 온실을 업그레이드해 보세요."
-        }
-        if let gate = game.buildings.first, game.canBuild(gate) {
-            return "왼쪽 마을 버튼을 눌러 금화 18개로 도킹 게이트를 완성해요."
-        }
-        let orders = game.station.displayOrders
-        if let ready = orders.first(where: { $0.isReady(on: game.board) }) {
-            return "\(ready.guestName)의 체크를 눌러 납품하고 금화를 받아요."
-        }
-        if game.board.emptyCount == 0 { return "같은 그림을 겹쳐 합치면 빈칸이 생겨요." }
-        let ore = game.board.count(of: Item(chain: .miner, level: 2))
-        let rocks = game.board.count(of: Item(chain: .miner, level: 1))
-        if ore >= 2 && orders.contains(where: { $0.id == 2 }) {
-            return "철광석 두 개를 겹쳐 금속판을 만들어요."
-        }
-        if rocks >= 2 {
-            return "돌조각을 다른 돌조각 위로 끌어요. 잠긴 돌조각에도 합칠 수 있어요!"
-        }
-        if orders.contains(where: { $0.id == 1 }) {
-            return rocks == 0 ? "아래 소행성 채굴기를 눌러 돌조각을 꺼내요. 에너지 1개를 써요."
-                : "돌조각을 잠긴 돌조각 위로 끌어요. 옆 자물쇠에 재료가 보여요."
-        }
-        if orders.contains(where: { $0.id == 2 }) {
-            return "철광석 두 개를 합치면 금속판! 주문 그림을 누르면 제작법이 열려요."
-        }
-        return "수경 농장에서 씨앗을 꺼내 합쳐요. 주문 그림을 눌러 제작법을 확인해요."
+        BoardGuidance.next(store.game, now: store.now).message
+    }
+
+    private var canShowBoardGuide: Bool {
+        receipt == nil && batchBonus == nil &&
+            BoardLayout.allPositions.filter { $0.row < 2 }.allSatisfy { store.game.board[$0] == .sealed }
     }
 
     private func station(_ layout: StationLayout) -> some View {
@@ -213,8 +190,7 @@ struct MergeScreen: View {
             .id(revision)
             .frame(width: layout.width, height: layout.boardHeight)
             .overlay(alignment: .top) {
-                if let message = firstSteps, receipt == nil, batchBonus == nil,
-                   BoardLayout.allPositions.filter({ $0.row < 2 }).allSatisfy({ store.game.board[$0] == .sealed }) {
+                if canShowBoardGuide, let message = firstSteps {
                     HStack(spacing: 8) {
                         Image(systemName: "sparkles").foregroundStyle(.indigo).accessibilityHidden(true)
                         Text(message).font(.jua(.subheadline)).fixedSize(horizontal: false, vertical: true)
@@ -260,7 +236,7 @@ struct MergeScreen: View {
         .overlay(alignment: .top) {
             ZStack {
                 if let item = store.discoveryBanner, !store.isEnergyPanelOpen {
-                    DiscoveryBanner(item: item).padding(.top, 50)
+                    DiscoveryBanner(item: item).padding(.top, 2)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -284,7 +260,8 @@ struct MergeScreen: View {
         }
         .overlay {
             ZStack {
-                if let message = store.toast, !store.isEnergyPanelOpen {
+                if let message = store.toast, !store.isEnergyPanelOpen,
+                   !(canShowBoardGuide && message == firstSteps) {
                     Text(message)
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
@@ -1508,7 +1485,7 @@ private struct DiscoveryBanner: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            ItemArt(name: item.assetName).frame(width: 46, height: 46)
+            ItemArt(name: item.assetName).frame(width: 34, height: 34)
                 .background(ToyPlanetPanels.lavender, in: Circle())
             VStack(alignment: .leading, spacing: 0) {
                 Text("도감에 추가!").font(.jua(12))
@@ -1520,7 +1497,7 @@ private struct DiscoveryBanner: View {
                 .background(ToyPlanetPanels.lavender, in: Capsule())
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 3)
         .frame(maxWidth: 320)
         .foregroundStyle(ToyPlanetSurface.ink)
         .background { ClaySurface(radius: 18) }

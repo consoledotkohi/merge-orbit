@@ -57,7 +57,7 @@ private struct OrderCounterLayout {
                       height: body.minY + body.height * 0.547 - artworkOverlap - ticketHeight / 2)
     }
 
-    var readyBadgeSize: CGFloat { portraitHeight < 64 ? 28 : 32 }
+    var readyBadgeSize: CGFloat { portraitHeight < 64 ? 32 : 36 }
 }
 
 struct OrderStrip: View {
@@ -620,16 +620,17 @@ struct OrderStrip: View {
         return OrderProductArt(cell: group.cell)
             .frame(width: OrderCounterLayout.artwork, height: OrderCounterLayout.artwork)
             .opacity(departing || owned < group.quantity ? 0.38 : 1)
-            .overlay(alignment: .bottomTrailing) {
-                if group.quantity > 1 {
-                    Text("×\(group.quantity)")
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .foregroundStyle(ToyPlanetSurface.cream)
-                        .padding(2)
-                        .background(ToyPlanetSurface.ink, in: RoundedRectangle(cornerRadius: 4))
-                }
+            .overlay(alignment: .bottom) {
+                let count = departing ? group.quantity : min(owned, group.quantity)
+                Text("\(count)/\(group.quantity)")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .frame(height: 13)
+                    .background(count == group.quantity ? Color(red: 0.02, green: 0.47, blue: 0.32) : ToyPlanetSurface.ink, in: Capsule())
+                    .offset(y: -2)
             }
-        .accessibilityHidden(true)
+            .accessibilityHidden(true)
     }
 
     private func requirementButton(_ group: Requirement, orderID: Int, departing: Bool, artworkOffset: CGSize) -> some View {

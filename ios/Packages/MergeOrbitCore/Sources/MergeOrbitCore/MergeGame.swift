@@ -1054,11 +1054,21 @@ extension MergeGame {
         board.count(of: .lighthouseEmber) > 0 || storage.contains(.lighthouseEmber)
     }
 
+    /// Counts current building quotes using the balance shown during delivery, if supplied.
+    public func buildableBuildingCount(displayedCredits: Int? = nil) -> Int {
+        let credits = displayedCredits ?? station.credits
+        return buildings.count { meetsConstructionRequirements($0, credits: credits) }
+    }
+
     public func canBuild(_ building: Building) -> Bool {
-        guard buildings.contains(building), building.isUnlocked,
+        buildings.contains(building) && meetsConstructionRequirements(building, credits: station.credits)
+    }
+
+    private func meetsConstructionRequirements(_ building: Building, credits: Int) -> Bool {
+        guard building.isUnlocked,
               !building.requiresFinaleDelivery || finaleDelivered,
               !building.requiresLighthouseEmber || hasLighthouseEmber,
-              let cost = building.cost, station.canPay(.credits(cost)) else { return false }
+              let cost = building.cost, credits >= cost else { return false }
         if let chain = building.generatorUnlock, !board.generatorChains.contains(chain) {
             return board.emptyCount > 0
         }
