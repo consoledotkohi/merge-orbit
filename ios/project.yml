@@ -79,5 +79,8 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MERGE_ORBIT_SANDBOX"
         MERGE_ORBIT_SANDBOX_SERVER_URL: ""
         MERGE_ORBIT_SERVER_URL: "$(MERGE_ORBIT_SANDBOX_SERVER_URL)"
+      configs:
+        Release:
+          INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
     scheme:
       gatherCoverageData: false
