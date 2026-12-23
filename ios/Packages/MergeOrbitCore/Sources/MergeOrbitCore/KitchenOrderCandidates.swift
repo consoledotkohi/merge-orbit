@@ -10,6 +10,7 @@ struct KitchenOrderCandidates {
     private let reserved: [String: Int]
     private let bases: [String: Int]
     private let routes: [[String: [String]]]
+    private let placedMachines: Set<ProcessingMachine>
     private let energyLimit: Int
 
     static let outputIDs = KitchenCatalog.recipes.map(\.outputID).filter {
@@ -20,6 +21,11 @@ struct KitchenOrderCandidates {
 
     init(board: Board, orders: [SupplyOrder], projects: Construction, chapter: Int, context: KitchenOrderContext) {
         let cells = BoardLayout.allPositions.map { board[$0] }
+        let placedMachines = Set(cells.compactMap { cell -> ProcessingMachine? in
+            guard case .processingMachine(let machine) = cell else { return nil }
+            return machine
+        })
+        self.placedMachines = placedMachines
         let supplies = cells + context.storage.map(Cell.item)
         var stock: [String: Int] = [:]
         for id in supplies.compactMap(Self.id) + context.pendingOutputs {
@@ -51,14 +57,14 @@ struct KitchenOrderCandidates {
 
         let direct = Self.mergeAndConversionRoutes.merging(Self.machineRoutes.filter { output, _ in
             if let legacy = ProcessedItem(rawValue: output) {
-                return legacy.requiredBuildingIDs.allSatisfy { projects.completed($0) }
+                return placedMachines.contains(legacy.machine) && legacy.requiredBuildingIDs.allSatisfy { projects.completed($0) }
             }
             guard output != RecipePlanner.mixerSoupID,
                   let machine = ProcessingMachine.kitchenMachine(for: output) else { return false }
-            return projects.completed(machine.unlockBuildingID)
+            return placedMachines.contains(machine) && projects.completed(machine.unlockBuildingID)
         }) { merge, _ in merge }
         var routes = [direct]
-        if projects.completed(ProcessingMachine.mixer.unlockBuildingID),
+        if placedMachines.contains(.mixer),
            let soupRecipe = Self.machineRoutes[RecipePlanner.mixerSoupID] {
             var mixer = direct
             mixer[RecipePlanner.mixerSoupID] = soupRecipe
@@ -84,7 +90,9 @@ struct KitchenOrderCandidates {
     }
 
     func canIssue(_ output: String, companion: Item) -> Bool {
-        guard let companionID = Self.id(.item(companion)), reserved[output] == nil else { return false }
+        guard let machine = ProcessingMachine.kitchenMachine(for: output),
+              placedMachines.contains(machine),
+              let companionID = Self.id(.item(companion)), reserved[output] == nil else { return false }
         let requests = [companionID, output].map { RecipePlanner.Request(item: $0) }
         return routes.contains { recipes in
             guard let plan = try? RecipePlanner.plan(

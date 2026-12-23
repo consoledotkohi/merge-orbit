@@ -35,10 +35,10 @@ struct LoadingScreen: View {
     }
 
     private var loadingStatus: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.Spacing.small) {
             ClayIcon(kind: .timer, size: 36)
 
-            VStack(spacing: 10) {
+            VStack(spacing: Theme.Spacing.medium) {
                 Capsule()
                     .fill(ToyPlanetPanels.lavender)
                     .overlay(alignment: .leading) {
@@ -61,7 +61,7 @@ struct LoadingScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(12)
-        .clayTile(radius: 16, fill: ToyPlanetSurface.cream)
+        .padding(Theme.Inset.card)
+        .clayTile(radius: Theme.Radius.insetCard, fill: ToyPlanetSurface.cream)
     }
 }

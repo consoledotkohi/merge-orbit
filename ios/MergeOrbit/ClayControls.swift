@@ -2,15 +2,55 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-struct ClayCheckBadge: View {
-    let size: CGFloat
+struct ClayBadge: View {
+    enum Content {
+        case check(size: CGFloat)
+        case quantity(String)
+        case multiplier(Int)
+    }
+
+    let content: Content
+    var raised = false
 
     var body: some View {
-        ClayIcon(kind: .check, size: size)
-            .modifier(ClayPop())
-            .shadow(color: ToyPlanetSurface.ink.opacity(0.26), radius: 1, y: 1)
+        face
             .accessibilityHidden(true)
             .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private var face: some View {
+        switch content {
+        case .check(let size):
+            Image(decorative: "clay-check")
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .shadow(color: ToyPlanetSurface.ink.opacity(Theme.Shadow.badgeOpacity),
+                        radius: Theme.Shadow.badgeRadius, y: Theme.Shadow.badgeOffset)
+        case .quantity(let value):
+            Text(value)
+                .font(Theme.Typography.roundedDigits(10))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: true)
+                .foregroundStyle(ToyPlanetSurface.ink)
+                .padding(.horizontal, Theme.Inset.chip)
+                .padding(.vertical, 2)
+                .background {
+                    Capsule()
+                        .fill(.white)
+                        .shadow(color: ToyPlanetSurface.ink.opacity(raised ? Theme.Shadow.badgeOpacity : 0),
+                                radius: Theme.Shadow.badgeRadius, y: Theme.Shadow.badgeOffset)
+                }
+        case .multiplier(let value):
+            Text("×\(value)")
+                .font(Theme.Typography.roundedDigits(12))
+                .foregroundStyle(ToyPlanetSurface.ink)
+                .frame(width: 24, height: 18)
+                .background {
+                    ClaySurface(radius: 9, tone: value == 1 ? .gray : .selected, elevation: .low)
+                }
+        }
     }
 }
 
@@ -35,7 +75,7 @@ struct InfoButton: View {
         Button(action: action) {
             Image(decorative: "clay-info").resizable().scaledToFit()
                 .frame(width: iconSize, height: iconSize)
-                .frame(width: 44, height: 44, alignment: alignment)
+                .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum, alignment: alignment)
                 .contentShape(Rectangle())
         }
         .buttonStyle(ClayPressStyle())
@@ -143,6 +183,7 @@ struct CloseButton: View {
     var label = "닫기"
     var size: Size = .standard
     var tone: ClaySurface.Tone = .selected
+    var tint: Color = ToyPlanetSurface.ink
     let action: () -> Void
 
     var body: some View {
@@ -151,27 +192,27 @@ struct CloseButton: View {
     }
 
     private var face: some View {
-        ClayCloseGlyph(font: .system(size: size == .standard ? 18 : 16, weight: .black))
-            .frame(width: size == .standard ? 44 : 31, height: size == .standard ? 44 : 31)
+        ClayCloseGlyph(font: .system(size: size == .standard ? 18 : 16, weight: .black), tint: tint)
+            .frame(width: size == .standard ? Theme.Touch.minimum : 31, height: size == .standard ? Theme.Touch.minimum : 31)
             .background {
                 if size != .glyph {
                     ClaySurface(radius: size == .standard ? 22 : 16, tone: tone)
                 }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
             .contentShape(Rectangle())
     }
 }
 
 extension View {
-    func clayTile(radius: CGFloat = 14, fill: Color, border: Color = .clear,
+    func clayTile(radius: CGFloat = Theme.Radius.tile, fill: Color, border: Color = .clear,
                   borderWidth: CGFloat = 0) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius)
         return background(fill, in: shape)
             .overlay { shape.strokeBorder(border, lineWidth: borderWidth).allowsHitTesting(false) }
     }
 
-    func clayCard(radius: CGFloat = 22, inset: CGFloat = 12, tone: ClaySurface.Tone = .cream) -> some View {
+    func clayCard(radius: CGFloat = Theme.Radius.card, inset: CGFloat = Theme.Inset.card, tone: ClaySurface.Tone = .cream) -> some View {
         padding(inset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(ToyPlanetSurface.ink)
@@ -183,9 +224,10 @@ struct ClayActionStyle: PointerButtonStyle {
     enum Tone { case action, currencyPrice, cashPrice, green, gold, sky, grey }
 
     var tone: Tone = .green
-    var height: CGFloat = 48
-    var radius: CGFloat = 14
-    var insets = EdgeInsets(top: 6, leading: 5, bottom: 6, trailing: 5)
+    var height: CGFloat = Theme.Touch.actionHeight
+    var radius: CGFloat = Theme.Radius.tile
+    var insets = EdgeInsets(top: Theme.Inset.compact, leading: 5,
+                            bottom: Theme.Inset.compact, trailing: 5)
     var alignment: Alignment = .center
     var surfaceTone: ClaySurface.Tone?
     var disabledTone: ClaySurface.Tone = .locked
@@ -224,7 +266,8 @@ struct ClayActionStyle: PointerButtonStyle {
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(insets)
-            .frame(minWidth: 44, maxWidth: expands ? .infinity : nil, minHeight: max(44, height), alignment: alignment)
+            .frame(minWidth: Theme.Touch.minimum, maxWidth: expands ? .infinity : nil,
+                   minHeight: max(Theme.Touch.minimum, height), alignment: alignment)
             .background { ClaySurface(radius: radius, tone: surface, elevation: enabled ? elevation : disabledElevation ?? elevation) }
             .modifier(ClayPressFeedback(pressed: configuration.isPressed || pointerPressed, depth: reduced ? 0 : 2, shade: 0.05))
             .contentShape(Rectangle())
@@ -276,6 +319,7 @@ struct BoundedButton<Style: PointerButtonStyle, Label: View>: View {
     let actionID: AnyHashable
     let style: Style
     var isCurrent: () -> Bool = { true }
+    var requiresSingleContact = false
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
@@ -289,7 +333,8 @@ struct BoundedButton<Style: PointerButtonStyle, Label: View>: View {
             .buttonStyle(style)
             .allowsHitTesting(false)
             .overlay {
-                BoundedActionTouchSurface(actionID: actionID, enabled: enabled, isCurrent: isCurrent, action: activate) {
+                BoundedActionTouchSurface(actionID: actionID, enabled: enabled, isCurrent: isCurrent,
+                                          requiresSingleContact: requiresSingleContact, action: activate) {
                     pressed = $0
                 }
                 .accessibilityHidden(true)
@@ -308,6 +353,7 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
     let actionID: AnyHashable
     let enabled: Bool
     let isCurrent: () -> Bool
+    let requiresSingleContact: Bool
     let action: () -> Void
     let onPressChange: (Bool) -> Void
 
@@ -319,8 +365,9 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.addGestureRecognizer(context.coordinator)
+        let press = context.coordinator
+        let view = TouchView(press: press, tracksWindow: requiresSingleContact)
+        press.surface = view
         return view
     }
 
@@ -340,7 +387,29 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         coordinator.action = nil
         coordinator.isCurrent = nil
         coordinator.invalidatePress()
-        view.removeGestureRecognizer(coordinator)
+        coordinator.view?.removeGestureRecognizer(coordinator)
+    }
+
+    private final class TouchView: UIView {
+        private let press: PointerPress
+        private let tracksWindow: Bool
+
+        init(press: PointerPress, tracksWindow: Bool) {
+            self.press = press
+            self.tracksWindow = tracksWindow
+            super.init(frame: .zero)
+            if !tracksWindow { addGestureRecognizer(press) }
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard tracksWindow else { return }
+            press.invalidatePress()
+            press.view?.removeGestureRecognizer(press)
+            window?.addGestureRecognizer(press)
+        }
     }
 
     // Observe down immediately, even while a scroll view delays delivery to its
@@ -351,6 +420,8 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         var isCurrent: (() -> Bool)?
         var onPressChange: ((Bool) -> Void)?
         weak var trackingTouch: UITouch?
+        weak var surface: UIView?
+        private var start = CGPoint.zero
 
         func observeDeactivation() {
             let center = NotificationCenter.default
@@ -380,22 +451,27 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         }
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            guard trackingTouch == nil, let touch = touches.first, contains(touch) else {
+            let tracksWindow = view !== surface
+            guard trackingTouch == nil, let touch = touches.first, contains(touch),
+                  !tracksWindow || (touches.count == 1 && touch.view === surface) else {
+                clearPress()
                 state = .failed
                 return
             }
             trackingTouch = touch
+            start = touch.location(in: view)
             onPressChange?(true)
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-            guard let touch = trackingTouch, touches.contains(touch), !contains(touch) else { return }
+            guard let touch = trackingTouch, touches.contains(touch), !isValidRelease(touch) else { return }
             state = .failed
             clearPress()
         }
 
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-            guard let touch = trackingTouch, touches.contains(touch), contains(touch) else {
+            guard let touch = trackingTouch, touches.contains(touch), isValidRelease(touch) else {
+                clearPress()
                 state = .failed
                 return
             }
@@ -414,9 +490,16 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
             clearPress()
         }
 
+        private func isValidRelease(_ touch: UITouch) -> Bool {
+            guard contains(touch) else { return false }
+            guard view !== surface else { return true }
+            let point = touch.location(in: view)
+            return hypot(point.x - start.x, point.y - start.y) <= 10
+        }
+
         private func contains(_ touch: UITouch) -> Bool {
             guard isCurrent?() == true, UIApplication.shared.applicationState == .active,
-                  let view, view.isUserInteractionEnabled, let window = view.window,
+                  let view = surface, view.isUserInteractionEnabled, let window = view.window,
                   window.windowScene.map({ $0.activationState == .foregroundActive }) ?? true else { return false }
             return view.bounds.contains(touch.location(in: view))
         }
@@ -434,7 +517,7 @@ struct CurrencyAmount: View {
     let amount: Int
     var iconSize: CGFloat = 21
     var minimumScale: CGFloat = 0.6
-    var spacing: CGFloat = 4
+    var spacing: CGFloat = Theme.Spacing.tight
 
     var body: some View {
         HStack(spacing: spacing) {
@@ -498,61 +581,18 @@ struct ClayTabButton<Label: View>: View {
     }
 }
 
-/// 주문, 창고, 마을의 숫자를 같은 배지로 표시한다.
-struct ClayCountBadge: View {
-    let text: String
-    var complete = false
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .heavy, design: .rounded).monospacedDigit())
-            .lineLimit(1).minimumScaleFactor(0.8)
-            .foregroundStyle(ToyPlanetSurface.ink)
-            .padding(.horizontal, 4).padding(.vertical, 2)
-            .background(complete ? ToyPlanetPanels.panelMint : .white, in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.8)))
-            .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 1, y: 1)
-            .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-struct ClayMessage: View {
-    let text: String
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(decorative: "toy-planet-hud-star").resizable().scaledToFit()
-                .frame(width: 19, height: 19)
-            Text(text).font(.jua(.subheadline)).fixedSize(horizontal: false, vertical: true)
-        }
-        .foregroundStyle(ToyPlanetSurface.ink)
-        .padding(.horizontal, 14).padding(.vertical, 8)
-        .background { ClaySurface(radius: 16, elevation: .low) }
-        .allowsHitTesting(false)
-    }
-}
-
-struct ClayPop: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var appeared = false
-
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(appeared || reduced ? 1 : 0.35)
-            .animation(reduced ? nil : .spring(duration: 0.46, bounce: 0.43), value: appeared)
-            .onAppear { appeared = true }
-    }
-}
-
-/// 손끝이 실제 입력 좌표에 닿는다. 목적지가 없으면 제자리에서 한 번 누른다.
 struct ClayGestureGuide: View {
     let start: CGPoint
     let end: CGPoint?
     let side: CGFloat
+    let paused: Bool
     @State private var began = Date()
+    @State private var finished = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
-            let t = max(0, tick.date.timeIntervalSince(began)).truncatingRemainder(dividingBy: 2.45)
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused || finished)) { tick in
+            let elapsed = max(0, tick.date.timeIntervalSince(began))
+            let t = elapsed.truncatingRemainder(dividingBy: 2.45)
             let phase = min(1, max(0, (t - 0.58) / 0.92))
             let travel = phase * phase * (3 - 2 * phase)
             let point = end ?? start
@@ -572,9 +612,30 @@ struct ClayGestureGuide: View {
                     .scaleEffect(1 - press * 0.18)
                     .offset(x: side * 0.28, y: side * 0.28 - (1 - press) * 7)
             }
-            .opacity(alpha).position(x: x, y: y)
+            .opacity(elapsed < 4.9 ? alpha : 0).position(x: x, y: y)
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(4_900))
+            if !Task.isCancelled { finished = true }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct ClayCountBadge: View {
+    let text: String
+    var complete = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .heavy, design: .rounded).monospacedDigit())
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .padding(.horizontal, 4).padding(.vertical, 2)
+            .background(complete ? ToyPlanetPanels.panelMint : .white, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.8)))
+            .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 1, y: 1)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

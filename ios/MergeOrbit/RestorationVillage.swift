@@ -26,7 +26,9 @@ struct RestorationVillageArt {
         func hitPath(in size: CGSize) -> Path {
             let transform = CGAffineTransform(scaleX: size.width / 390, y: size.height / 320)
             let point = center.applying(transform)
-            let minimumTarget = CGRect(x: point.x - 22, y: point.y - 22, width: 44, height: 44)
+            let side = Theme.Touch.minimum
+            let minimumTarget = CGRect(x: point.x - side / 2, y: point.y - side / 2,
+                                       width: side, height: side)
             return outline.applying(transform).union(Path(minimumTarget))
         }
     }
@@ -310,7 +312,7 @@ struct RestorationVillageArt {
 
 }
 
-private struct RestorationProgress {
+struct RestorationProgress {
     let site: RestorationVillageArt.Site
     let stage: Int
     let maximum: Int
@@ -358,9 +360,10 @@ private struct RestorationProgress {
 private struct RestorationPanel: View {
     let art: RestorationVillageArt
     let progress: [RestorationProgress]
+    let complete: Bool
 
     var body: some View {
-        if !progress.isEmpty && progress.allSatisfy(\.complete) {
+        if complete {
             art.image(true).resizable()
         } else {
             let visible = progress.filter { $0.stage > 0 }
@@ -385,29 +388,155 @@ private struct RestorationPanel: View {
     }
 }
 
+struct RestorationCamera {
+    static let maximumScale: CGFloat = 5
+
+    // The map, hit paths, walkers and shadows consume this single painting frame.
+    static func promenade(site: RestorationVillageArt.Site?, in frame: CGRect,
+                          viewport: CGRect, width: CGFloat) -> Self {
+        guard frame.width > 0 else { return .overview }
+        let compact = viewport.height < 640
+        let preferred = (compact && site != nil ? 2.29 : 2.53) * width / frame.width
+        guard let site, let door = site.entrance else {
+            let point = CGPoint(x: frame.minX + frame.width * 0.428, y: frame.minY + frame.height * 0.569)
+            let anchor = CGRect(x: viewport.minX + viewport.width * 0.28, y: viewport.minY + viewport.height * 0.55,
+                                width: 0, height: 0)
+            return focused(on: point, scale: min(preferred, maximumScale), in: frame, viewport: anchor)
+        }
+        // Fit the roof, doorway and two feet in the unobscured part of the map.
+        let bounds = site.outline.boundingRect.applying(siteTransform(in: frame))
+        let front = CGPoint(x: frame.minX + door.x * frame.width, y: frame.minY + door.y * frame.height)
+        let required = bounds.union(CGRect(x: front.x - frame.width * 0.1, y: front.y,
+                                           width: frame.width * 0.26, height: frame.height * 0.09))
+        let scale = max(1, min(preferred, maximumScale, (viewport.width - 8) / max(1, required.width),
+                               (viewport.height - 16) / max(1, required.height)))
+        return focused(on: CGPoint(x: required.midX, y: required.midY), scale: scale,
+                       in: frame, viewport: viewport)
+    }
+
+    static let overview = Self(scale: 1, offset: .zero)
+
+    let scale: CGFloat
+    let offset: CGSize
+
+    static func siteTransform(in frame: CGRect) -> CGAffineTransform {
+        CGAffineTransform(a: frame.width / 390, b: 0, c: 0, d: frame.height / 320,
+                          tx: frame.minX, ty: frame.minY)
+    }
+
+    static func framing(_ sites: [CGRect], in frame: CGRect, viewport: CGRect) -> Self {
+        guard let first = sites.first, !frame.isEmpty else { return .overview }
+        let bounds = sites.dropFirst().reduce(first) { $0.union($1) }
+            .applying(siteTransform(in: frame))
+        guard !bounds.isEmpty else { return .overview }
+        let paddedViewport = viewport.insetBy(dx: 16, dy: 16)
+        let scale = max(1, min(maximumScale, paddedViewport.width / bounds.width,
+                               paddedViewport.height / bounds.height))
+        return focused(on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale, in: frame, viewport: viewport)
+    }
+
+    static func restorationFraming(_ sites: [RestorationVillageArt.Site], in frame: CGRect,
+                                   viewport: CGRect) -> Self {
+        guard let current = sites.first, let next = sites.last, !frame.isEmpty else { return .overview }
+        let transform = siteTransform(in: frame)
+        let first = current.center.applying(transform)
+        let last = next.center.applying(transform)
+        // Keep a full tap target around each center, even when the artwork is cropped.
+        let tapSafeViewport = viewport.insetBy(dx: Theme.Touch.minimum / 2, dy: Theme.Touch.minimum / 2)
+        guard !tapSafeViewport.isEmpty else { return .overview }
+        let fit = framing(sites.map { $0.outline.boundingRect }, in: frame, viewport: viewport)
+        let preferred = max(1.5, fit.scale * 1.15)
+        let widthLimit = tapSafeViewport.width / max(1, abs(first.x - last.x))
+        let heightLimit = tapSafeViewport.height / max(1, abs(first.y - last.y))
+        let scale = max(1, min(maximumScale, preferred, widthLimit, heightLimit))
+        let center = CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2)
+        return focused(on: center, scale: scale, in: frame, viewport: viewport)
+    }
+
+    private static func focused(on point: CGPoint, scale: CGFloat, in frame: CGRect, viewport: CGRect) -> Self {
+        let focus = CGPoint(x: frame.midX + (point.x - frame.midX) * scale,
+                            y: frame.midY + (point.y - frame.midY) * scale)
+        return Self(scale: scale, offset: CGSize(width: viewport.midX - focus.x,
+                                                height: viewport.midY - focus.y))
+            .bounded(in: frame)
+    }
+
+    func frame(for original: CGRect) -> CGRect {
+        let width = original.width * scale
+        let height = original.height * scale
+        return CGRect(x: original.midX + offset.width - width / 2,
+                      y: original.midY + offset.height - height / 2,
+                      width: width, height: height)
+    }
+
+    func bounded(in original: CGRect) -> Self {
+        // Keep the original painting footprint covered as the enlarged scene moves against its sky.
+        let horizontal = original.width * (scale - 1) / 2
+        let vertical = original.height * (scale - 1) / 2
+        return Self(scale: scale, offset: CGSize(width: min(horizontal, max(-horizontal, offset.width)),
+                                               height: min(vertical, max(-vertical, offset.height))))
+    }
+
+    func zoomed(by factor: CGFloat, at anchor: CGPoint, in original: CGRect) -> Self {
+        let nextScale = min(Self.maximumScale, max(1, scale * factor))
+        let ratio = nextScale / scale
+        let horizontal = anchor.x - original.midX
+        let vertical = anchor.y - original.midY
+        return Self(scale: nextScale, offset: CGSize(width: horizontal + (offset.width - horizontal) * ratio,
+                                                    height: vertical + (offset.height - vertical) * ratio))
+            .bounded(in: original)
+    }
+
+    func panned(by translation: CGSize, in original: CGRect) -> Self {
+        Self(scale: scale, offset: CGSize(width: offset.width + translation.width,
+                                         height: offset.height + translation.height))
+            .bounded(in: original)
+    }
+}
+
 // Keep the island and all interactive overlays in the painting's coordinate space.
 struct RestorationLandscape<Scene: View>: View {
     let art: RestorationVillageArt
-    let safeArea: EdgeInsets
     let complete: Bool
-    @ViewBuilder let scene: (CGFloat) -> Scene
+    let backgroundFrame: CGRect
+    let frame: CGRect
+    let headerCenter: CGFloat
+    let headerBottom: CGFloat
+    let buildings: [Building]
+    @ViewBuilder let scene: (CGFloat, [RestorationProgress]) -> Scene
 
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let frame = Self.paintingFrame(in: size, safeArea: safeArea, art: art)
+            let byID = Dictionary(uniqueKeysWithValues: buildings.map { ($0.id, $0) })
+            let progress = art.sites.compactMap { site in
+                byID[site.id].map {
+                    RestorationProgress(site: site, stage: $0.stage, maximum: $0.maxStage,
+                                        usesLegacyGateMask: !art.isPortrait)
+                }
+            }
             ZStack {
                 Group {
                     if art.isPortrait {
-                        PortraitSky(asset: art.assetName(complete), artFrame: frame)
-                        portraitAtmosphere(in: size, artFrame: frame)
+                        PortraitSky(asset: art.assetName(complete), artFrame: backgroundFrame)
                     } else {
                         sky(in: size)
                     }
                 }
                 .accessibilityHidden(true)
                 .allowsHitTesting(false)
-                scene(frame.width / 390)
+
+                painting(progress: progress)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+                    .allowsHitTesting(false)
+
+                if art.isPortrait {
+                    // Screen-space atmosphere washes the painting, below the residents and site effects.
+                    portraitAtmosphere(in: size)
+                }
+
+                scene(frame.width / 390, progress)
                     .frame(width: frame.width, height: frame.height)
                     .position(x: frame.midX, y: frame.midY)
             }
@@ -416,13 +545,40 @@ struct RestorationLandscape<Scene: View>: View {
         }
     }
 
+    @ViewBuilder
+    private func painting(progress: [RestorationProgress]) -> some View {
+        if art.isPortrait {
+            RestorationPanel(art: art, progress: progress, complete: complete)
+                .accessibilityHidden(true)
+        } else {
+            RestorationPanel(art: art, progress: progress, complete: complete)
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: art.chapter == 1 ? 0.17 : 0.025),
+                        .init(color: .black, location: 0.88),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0.02),
+                        .init(color: .black, location: 0.087),
+                        .init(color: .black, location: 0.913),
+                        .init(color: .clear, location: 0.98)
+                    ], startPoint: .leading, endPoint: .trailing)
+                }
+                .accessibilityHidden(true)
+        }
+    }
+
     static func paintingFrame(in size: CGSize, safeArea: EdgeInsets, art: RestorationVillageArt) -> CGRect {
         if art.isPortrait {
             let top = safeArea.top + 102
-            let availableHeight = max(0, size.height - top - safeArea.bottom - 79)
-            let width = min(size.width, availableHeight * art.aspectRatio)
+            let availableHeight = max(0, size.height - top - safeArea.bottom - 10)
+            let width = min(max(0, size.width - safeArea.leading - safeArea.trailing), availableHeight * art.aspectRatio)
             let height = width / art.aspectRatio
-            return CGRect(x: (size.width - width) / 2, y: top + (availableHeight - height) / 2,
+            return CGRect(x: (size.width - width + safeArea.leading - safeArea.trailing) / 2, y: top + (availableHeight - height) / 2,
                           width: width, height: height)
         }
         let width = min(size.width * 1.035, size.height * art.aspectRatio)
@@ -431,67 +587,30 @@ struct RestorationLandscape<Scene: View>: View {
                       width: width, height: height)
     }
 
-    private func portraitAtmosphere(in size: CGSize, artFrame: CGRect) -> some View {
-        let upperHeight = artFrame.minY
-        let lowerHeight = max(0, size.height - artFrame.maxY)
-        return VStack(spacing: 0) {
-            ZStack {
-                LinearGradient(colors: [
-                    Color(red: 0.39, green: 0.37, blue: 0.78).opacity(0.64),
-                    Color(red: 0.52, green: 0.49, blue: 0.86).opacity(0.29)
-                ], startPoint: .top, endPoint: .bottom)
-                RadialGradient(colors: [
-                    Color(red: 0.66, green: 0.83, blue: 1).opacity(0.50), .clear
-                ], center: .topTrailing, startRadius: 4, endRadius: size.width * 0.7)
-                skyPainting(in: size, magnification: 1)
-                    .frame(height: upperHeight, alignment: .top)
-                    .clipped()
-                    .blur(radius: 1.6)
-                    .opacity(0.66)
-                    .mask {
-                        LinearGradient(stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .clear, location: 0.24),
-                            .init(color: .clear, location: 0.76),
-                            .init(color: .black, location: 1)
-                        ], startPoint: .leading, endPoint: .trailing)
-                    }
-                Image(systemName: "sparkle")
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.73))
-                    .position(x: size.width * 0.91, y: upperHeight * 0.34)
-            }
-            .frame(height: upperHeight)
-            .clipped()
-            .mask {
-                LinearGradient(stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.24),
-                    .init(color: .clear, location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-            }
+    private func portraitAtmosphere(in size: CGSize) -> some View {
+        let skyEnd = headerBottom + 30
+        let glowTop = max(skyEnd, backgroundFrame.maxY - 36)
+        let glowHeight = max(0, size.height - glowTop)
 
-            Color.clear.frame(height: artFrame.height)
+        return ZStack(alignment: .top) {
+            skyPainting(in: CGSize(width: size.width, height: skyEnd), magnification: 1, alignment: .top)
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.95), location: 0),
+                        .init(color: .black.opacity(0.68), location: headerCenter / skyEnd),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
 
-            ZStack {
-                LinearGradient(colors: [
-                    Color(red: 1, green: 0.81, blue: 0.74).opacity(0.24),
-                    Color(red: 1, green: 0.87, blue: 0.67).opacity(0.74)
-                ], startPoint: .top, endPoint: .bottom)
-                skyPainting(in: size, magnification: 1.65)
-                    .frame(height: lowerHeight, alignment: .bottom)
-                    .clipped()
-                    .opacity(0.43)
-            }
-            .frame(height: lowerHeight)
-            .clipped()
-            .mask {
-                LinearGradient(stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black, location: 0.85)
-                ], startPoint: .top, endPoint: .bottom)
-            }
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0),
+                .init(color: Color(red: 0.80, green: 0.73, blue: 0.97).opacity(0.35), location: 0.50),
+                .init(color: Color(red: 1, green: 0.82, blue: 0.72).opacity(0.72), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+            .frame(height: glowHeight)
+            .offset(y: glowTop)
         }
+        .frame(width: size.width, height: size.height, alignment: .top)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -509,12 +628,12 @@ struct RestorationLandscape<Scene: View>: View {
         }
     }
 
-    private func skyPainting(in size: CGSize, magnification: CGFloat) -> some View {
+    private func skyPainting(in size: CGSize, magnification: CGFloat, alignment: Alignment = .bottom) -> some View {
         let aspectRatio = 852.0 / 1846
         let width = max(size.width * magnification, size.height * aspectRatio)
         return Image(decorative: "clay-sky").resizable()
             .frame(width: width, height: width / aspectRatio)
-            .frame(width: size.width, height: size.height, alignment: .bottom)
+            .frame(width: size.width, height: size.height, alignment: alignment)
             .clipped()
     }
 }
@@ -618,113 +737,48 @@ struct RestorationVillageScene<Foreground: View>: View {
     let buildings: [Building]
     let selectedID: Int?
     let pulse: Int
+    let progress: [RestorationProgress]
+    let complete: Bool
+    let visibleSites: CGRect
     let selectBuilding: (Int) -> Void
     @ViewBuilder let foreground: () -> Foreground
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private struct Pulse {
-        var width: CGFloat = 1
-        var height: CGFloat = 1
-        var opacity: Double = 0
-    }
-
     var body: some View {
         GeometryReader { proxy in
             let byID = Dictionary(uniqueKeysWithValues: buildings.map { ($0.id, $0) })
-            let progress = art.sites.compactMap { site in
-                byID[site.id].map {
-                    RestorationProgress(site: site, stage: $0.stage, maximum: $0.maxStage,
-                                        usesLegacyGateMask: !art.isPortrait)
-                }
-            }
             ZStack {
-                if art.isPortrait {
-                    RestorationPanel(art: art, progress: progress)
-                        .accessibilityHidden(true)
-                } else {
-                    RestorationPanel(art: art, progress: progress)
-                        .mask {
-                            LinearGradient(stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: .black, location: art.chapter == 1 ? 0.17 : 0.025),
-                                .init(color: .black, location: 0.88),
-                                .init(color: .clear, location: 1)
-                            ], startPoint: .top, endPoint: .bottom)
-                        }
-                        .mask {
-                            LinearGradient(stops: [
-                                .init(color: .clear, location: 0.02),
-                                .init(color: .black, location: 0.087),
-                                .init(color: .black, location: 0.913),
-                                .init(color: .clear, location: 0.98)
-                            ], startPoint: .leading, endPoint: .trailing)
-                        }
-                        .accessibilityHidden(true)
-                }
                 if !reduced {
-                    buildingPulse(progress: progress, size: proxy.size)
+                    buildingPulse(art: art, selectedID: selectedID, pulse: pulse,
+                                  progress: progress, size: proxy.size, complete: complete)
                 }
                 foreground()
                     .allowsHitTesting(false)
                 ForEach(art.sites, id: \.sceneID) { site in
                     if let building = byID[site.id] {
+                        // Path.intersection widened every target to the whole visible rect, so skip by bounds instead.
                         let hitPath = site.hitPath(in: proxy.size)
-                        let bounds = hitPath.boundingRect
-                        let target = hitPath.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
-                        Button { selectBuilding(site.id) } label: {
-                            target.fill(.clear)
-                                .frame(width: bounds.width, height: bounds.height)
-                                .contentShape(target)
+                        if hitPath.boundingRect.intersects(visibleSites) {
+                            let bounds = hitPath.boundingRect
+                            let target = hitPath.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+                            Button { selectBuilding(site.id) } label: {
+                                target.fill(.clear)
+                                    .frame(width: bounds.width, height: bounds.height)
+                                    .contentShape(target)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(building.name)
+                            .accessibilityValue(status(building))
+                            .accessibilityHint("건물 카드 열기")
+                            .accessibilityAddTraits(selectedID == site.id ? .isSelected : [])
+                            .accessibilityIdentifier(site.sceneID)
+                            .position(x: bounds.midX, y: bounds.midY)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(building.name)
-                        .accessibilityValue(status(building))
-                        .accessibilityHint("건물 카드 열기")
-                        .accessibilityAddTraits(selectedID == site.id ? .isSelected : [])
-                        .accessibilityIdentifier(site.sceneID)
-                        .position(x: bounds.midX, y: bounds.midY)
                     }
                 }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
-    }
-
-    private func buildingPulse(progress: [RestorationProgress], size: CGSize) -> some View {
-        Color.clear.keyframeAnimator(initialValue: Pulse(), trigger: pulse) { _, pose in
-            if let site = art.sites.first(where: { $0.id == selectedID }), pose.opacity > 0 {
-                let pivot = site.entrance ?? CGPoint(x: site.center.x / 390,
-                                                     y: site.outline.boundingRect.maxY / 320)
-                RestorationPanel(art: art, progress: progress)
-                    .mask {
-                        Canvas { context, _ in
-                            let transform = CGAffineTransform(scaleX: size.width / 390, y: size.height / 320)
-                            context.fill(site.outline.applying(transform), with: .color(.white))
-                        }
-                        .blur(radius: 5 * size.width / 390)
-                    }
-                    .scaleEffect(x: pose.width, y: pose.height,
-                                 anchor: UnitPoint(x: pivot.x, y: pivot.y))
-                    .opacity(pose.opacity)
-            }
-        } keyframes: { _ in
-            KeyframeTrack(\.width) {
-                CubicKeyframe(1.025, duration: 0.075)
-                CubicKeyframe(0.987, duration: 0.13)
-                CubicKeyframe(1, duration: 0.19)
-            }
-            KeyframeTrack(\.height) {
-                CubicKeyframe(0.974, duration: 0.075)
-                CubicKeyframe(1.045, duration: 0.13)
-                CubicKeyframe(1, duration: 0.19)
-            }
-            KeyframeTrack(\.opacity) {
-                LinearKeyframe(1, duration: 0.045)
-                LinearKeyframe(1, duration: 0.26)
-                LinearKeyframe(0, duration: 0.09)
-            }
-        }
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
     }
 
     private func status(_ building: Building) -> String {
@@ -732,6 +786,51 @@ struct RestorationVillageScene<Foreground: View>: View {
         if !building.isUnlocked { return "잠김" }
         return "\(building.stage) / \(building.maxStage)단계"
     }
+}
+
+private struct RestorationPulse {
+    var width: CGFloat = 1
+    var height: CGFloat = 1
+    var opacity: Double = 0
+}
+
+private func buildingPulse(art: RestorationVillageArt, selectedID: Int?, pulse: Int,
+                           progress: [RestorationProgress], size: CGSize, complete: Bool) -> some View {
+    Color.clear.keyframeAnimator(initialValue: RestorationPulse(), trigger: pulse) { _, pose in
+        if let site = art.sites.first(where: { $0.id == selectedID }), pose.opacity > 0 {
+            let pivot = site.entrance ?? CGPoint(x: site.center.x / 390,
+                                                 y: site.outline.boundingRect.maxY / 320)
+            RestorationPanel(art: art, progress: progress, complete: complete)
+                .mask {
+                    Canvas { context, _ in
+                        let transform = CGAffineTransform(scaleX: size.width / 390, y: size.height / 320)
+                        context.fill(site.outline.applying(transform), with: .color(.white))
+                    }
+                    .blur(radius: 5 * size.width / 390)
+                }
+                .scaleEffect(x: pose.width, y: pose.height,
+                             anchor: UnitPoint(x: pivot.x, y: pivot.y))
+                .opacity(pose.opacity)
+        }
+    } keyframes: { _ in
+        KeyframeTrack(\.width) {
+            CubicKeyframe(1.025, duration: 0.075)
+            CubicKeyframe(0.987, duration: 0.13)
+            CubicKeyframe(1, duration: 0.19)
+        }
+        KeyframeTrack(\.height) {
+            CubicKeyframe(0.974, duration: 0.075)
+            CubicKeyframe(1.045, duration: 0.13)
+            CubicKeyframe(1, duration: 0.19)
+        }
+        KeyframeTrack(\.opacity) {
+            LinearKeyframe(1, duration: 0.045)
+            LinearKeyframe(1, duration: 0.26)
+            LinearKeyframe(0, duration: 0.09)
+        }
+    }
+    .accessibilityHidden(true)
+    .allowsHitTesting(false)
 }
 
 struct RestorationThumbnail: View {

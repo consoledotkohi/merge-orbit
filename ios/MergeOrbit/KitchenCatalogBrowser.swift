@@ -95,13 +95,14 @@ enum KitchenCatalogBrowser {
         }
     }
 
-    /// 검색어가 있으면 기기 필터와 무관하게 전체 가공품 이름에서 공백·대소문자를 무시하고 부분 일치한다.
+    /// 선택한 기기의 가공품 이름에서 공백·대소문자를 무시하고 부분 일치한다. 전체를 선택하면 모든 기기를 검색한다.
     /// 검색어가 없으면 기기 필터만 적용한다.
     static func filtered(machine: KitchenCatalogMachineFilter, query: String) -> [KitchenCatalogEntry] {
         let needle = normalize(query)
-        if !needle.isEmpty { return entries.filter { (searchKeys[$0.id] ?? "").contains(needle) } }
-        guard case .machine(let wanted) = machine else { return entries }
-        return entries.filter { $0.machine == wanted }
+        return entries.filter { entry in
+            if case .machine(let wanted) = machine, entry.machine != wanted { return false }
+            return needle.isEmpty || (searchKeys[entry.id] ?? "").contains(needle)
+        }
     }
 
     static func normalize(_ text: String) -> String {

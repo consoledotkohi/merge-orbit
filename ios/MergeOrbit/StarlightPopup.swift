@@ -5,6 +5,8 @@ import MergeOrbitCore
 struct StarlightLensPopup: View {
     let store: GameStore
     let lens: BoardPosition
+    let revision: Int
+    let isPresentationCurrent: () -> Bool
     let close: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
@@ -16,8 +18,13 @@ struct StarlightLensPopup: View {
     @State private var quote: StarlightFusionQuote?
     @State private var startConfirmation: ClayConfirmation<StartOffer>?
     @State private var acceleration: ClayConfirmation<Acceleration>?
-    @State private var restoresSlot: Int?
+    @State private var requestedFocus: FocusRequest? = .title
     @State private var message: String?
+
+    private enum FocusRequest: Equatable {
+        case title
+        case slot(Int)
+    }
 
     private struct StartOffer {
         let slot: Int
@@ -31,10 +38,16 @@ struct StarlightLensPopup: View {
         let balance: Int
     }
 
+    private var isCurrentLens: Bool {
+        isPresentationCurrent() && store.starlightLensPosition == lens
+    }
+
     private var acceptsInput: Bool {
-        !inputSuspended && store.starlightLensPosition == lens && scenePhase == .active
+        isCurrentLens && !inputSuspended && scenePhase == .active
             && UIApplication.shared.applicationState == .active
     }
+
+    private var availableFocusRequest: FocusRequest? { acceptsInput ? requestedFocus : nil }
 
     var body: some View {
         StarlightPanel(title: panelTitle, close: dismiss, showsClose: acceleration == nil,
@@ -46,20 +59,27 @@ struct StarlightLensPopup: View {
                 }
             } else if let startConfirmation {
                 confirmation(startConfirmation, width: width)
-                    .onAppear { titleFocused = true }
             } else if choosingSlot != nil {
                 materials
             } else {
                 lensSummary
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let timestamp = store.gameplayTime
-                    HStack(alignment: .top, spacing: 8) {
-                        ForEach(store.game.starlightSlots.indices, id: \.self) { index in
-                            slot(index, at: timestamp)
+                    let hasClaimSpace = hasSpaceForClaim
+                    VStack(spacing: Theme.Spacing.small) {
+                        HStack(alignment: .top, spacing: Theme.Spacing.small) {
+                            ForEach(store.game.starlightSlots.indices, id: \.self) { index in
+                                slot(index, at: timestamp, hasClaimSpace: hasClaimSpace)
+                            }
                         }
-                    }
-                    .onAppear {
-                        if let restoresSlot { slotFocus = restoresSlot }
+                        if !hasClaimSpace && store.game.starlightSlots.contains(where: {
+                            $0?.remaining(at: timestamp) == 0
+                        }) {
+                            Text("보드와 창고가 모두 꽉 찼어요. 둘 중 한 곳에 한 칸을 비우면 받을 수 있어요.")
+                                .font(.footnote.bold())
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity)
+                        }
                     }
                 }
             }
@@ -68,6 +88,19 @@ struct StarlightLensPopup: View {
                     .font(.footnote.bold())
                     .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .task(id: availableFocusRequest) { [availableFocusRequest] in
+            await Task.yield()
+            guard !Task.isCancelled, acceptsInput, let request = availableFocusRequest,
+                  requestedFocus == request else { return }
+            requestedFocus = nil
+            if case .slot(let index) = request, canFocusSlot(index) {
+                titleFocused = false
+                slotFocus = index
+            } else {
+                slotFocus = nil
+                titleFocused = true
             }
         }
         .onKeyPress(.escape) {
@@ -92,7 +125,7 @@ struct StarlightLensPopup: View {
             }
         }
         .onChange(of: startConfirmation.map { isCurrent($0.value) }) { _, current in
-            guard current == false, let startConfirmation else { return }
+            guard isCurrentLens, current == false, let startConfirmation else { return }
             returnToSlots(startConfirmation.value.slot)
             message = "재료나 슬롯이 달라졌어요. 다시 골라 주세요."
         }
@@ -129,7 +162,7 @@ struct StarlightLensPopup: View {
     }
 
     private func returnToSlots(_ index: Int) {
-        restoresSlot = index
+        requestedFocus = .slot(index)
         choosingSlot = nil
         first = nil
         quote = nil
@@ -137,12 +170,20 @@ struct StarlightLensPopup: View {
         acceleration = nil
     }
 
+    private func canFocusSlot(_ index: Int) -> Bool {
+        let slots = store.game.starlightSlots
+        guard choosingSlot == nil, startConfirmation == nil, acceleration == nil,
+              slots.indices.contains(index) else { return false }
+        let ready = slots[index].map { $0.remaining(at: store.gameplayTime) <= 0 } ?? false
+        return !ready || hasSpaceForClaim
+    }
+
     private var lensSummary: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Theme.Spacing.regular) {
             artwork("starlight-lens", side: 86)
                 .background { StarlightGlow(radius: 57) }
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 Text("별빛 융합").font(.jua(23))
                 Text("서로 다른 계열의 같은 단계\n재료를 골라 주세요.")
                     .font(.subheadline)
@@ -150,17 +191,21 @@ struct StarlightLensPopup: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Theme.Inset.compact)
     }
 
-    private func slot(_ index: Int, at now: Date) -> some View {
+    private var hasSpaceForClaim: Bool {
+        store.game.board.nearestEmpty(to: lens) != nil || store.game.storage.count < store.game.storageCapacity
+    }
+
+    private func slot(_ index: Int, at now: Date, hasClaimSpace: Bool) -> some View {
         let fusion = store.game.starlightSlots[index]
         let remaining = fusion?.remaining(at: now) ?? 0
         let ready = fusion != nil && remaining <= 0
         let title: LocalizedStringKey = fusion == nil ? "재료 선택" : ready ? "수령" : "가속"
         return VStack(spacing: 7) {
             Text(fusion == nil ? "빈 슬롯" : ready ? "완료" : "융합 중")
-                .font(.jua(16))
+                .font(.jua(.callout))
             StarlightDisplayBay(asset: fusion?.output.assetName, size: 62, luminous: fusion != nil)
             Text(slotDetail(fusion, remaining: remaining))
                 .font(.caption2.weight(.semibold).monospacedDigit())
@@ -175,44 +220,48 @@ struct StarlightLensPopup: View {
                 Color.clear.frame(height: 4).accessibilityHidden(true)
             }
             BoundedClayAction(
-                actionID: SlotAction(output: fusion?.output, readyAt: fusion?.readyAt, ready: ready),
-                style: ClayActionStyle(tone: .action, height: 44, surfaceTone: fusion == nil ? .cream : .mint),
+                actionID: SlotAction(jobID: fusion?.jobID, readyAt: fusion?.readyAt, ready: ready),
+                style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum, surfaceTone: fusion == nil ? .cream : .mint),
                 isCurrent: {
                     acceptsInput && store.game.starlightSlots[index] == fusion
                         && (fusion.map { $0.remaining(at: store.gameplayTime) <= 0 } ?? false) == ready
+                        && (!ready || hasSpaceForClaim)
                 }
             ) {
                 message = nil
                 if let fusion {
                     if ready {
-                        switch store.claimStarlightFusion(slot: index, lens: lens) {
-                        case .full: message = "보드가 꽉 찼어요"
+                        switch store.claimStarlightFusion(slot: index, lens: lens,
+                                                          expectedFusion: fusion, revision: revision) {
                         case .storage: message = "창고에 보관했어요"
                         case .board: message = "\(fusion.output.name) 수령 완료"
-                        case .waiting, .unavailable: break
+                        case .full, .waiting, .unavailable: break
                         }
                     } else if let offer = accelerationOffer(slot: index, fusion: fusion, at: store.gameplayTime) {
                         acceleration = ClayConfirmation(value: offer)
+                        requestedFocus = .title
                     }
                 } else {
                     first = nil
                     quote = nil
                     choosingSlot = index
+                    requestedFocus = nil
                 }
             } label: {
                 Text(title)
             }
+            .disabled(ready && !hasClaimSpace)
             .accessibilityIdentifier("starlight-slot-\(index)")
             .accessibilityFocused($slotFocus, equals: index)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, Theme.Inset.compact)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
-        .background { ClaySurface(radius: 16, tone: fusion == nil ? .gold : ready ? .mint : .violet) }
+        .background { ClaySurface(radius: Theme.Radius.insetCard, tone: fusion == nil ? .gold : ready ? .mint : .violet) }
     }
 
     private struct SlotAction: Hashable {
-        let output: Item?
+        let jobID: UUID?
         let readyAt: Date?
         let ready: Bool
     }
@@ -241,25 +290,26 @@ struct StarlightLensPopup: View {
     }
 
     private var materials: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Theme.Spacing.regular) {
             Text(firstItem.map { "다른 계열의 \($0.level)단계 재료를 하나 더 골라요." }
                  ?? "보드에서 3~7단계 재료를 골라요.")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Spacing.small) {
                 materialWell(firstItem, empty: "첫 번째 재료", tone: firstItem == nil ? .locked : .mint, size: 76)
                 materialWell(quote?.inputs.last, empty: "두 번째 재료", tone: quote == nil ? .locked : .mint, size: 76)
             }
             if candidates.isEmpty {
                 Text("고를 수 있는 재료가 없어요.")
                     .font(.footnote)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, Theme.Inset.small)
             } else {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Theme.Spacing.small) {
                     ForEach(candidates, id: \.self) { position in
                         if case .item(let item) = store.game.board[position] {
                             let selected = quote?.second == position
                             Button {
+                                guard acceptsInput else { return }
                                 if let first {
                                     quote = store.game.starlightFusionQuote(lens: lens, first: first, second: position)
                                 } else {
@@ -269,7 +319,7 @@ struct StarlightLensPopup: View {
                                 RecipeMaterialCard(title: item.name, height: 48,
                                                    surfaceTone: selected ? .mint : .cream,
                                                    artSize: 43, spacing: 4, inset: 0,
-                                                   titleFont: .jua(14), titleLineLimit: 2) {
+                                                   titleFont: Theme.Typography.compactLabel, titleLineLimit: 2) {
                                     artwork(item.assetName, side: 43)
                                 }
                             }
@@ -280,7 +330,7 @@ struct StarlightLensPopup: View {
                     }
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Spacing.small) {
                 let selectedQuote = quote
                 let slot = choosingSlot
                 BoundedClayAction(actionID: SelectionAction.reset(slot), style: .init(tone: .grey, height: 52),
@@ -298,6 +348,7 @@ struct StarlightLensPopup: View {
                 }) {
                     guard let slot, let selectedQuote else { return }
                     startConfirmation = ClayConfirmation(value: StartOffer(slot: slot, quote: selectedQuote))
+                    requestedFocus = .title
                     choosingSlot = nil
                 } label: {
                     StarlightActionLabel(title: "융합 확인", icon: "sparkles")
@@ -314,17 +365,17 @@ struct StarlightLensPopup: View {
 
     private func materialWell(_ item: Item?, empty: String, tone: ClaySurface.Tone,
                               size: CGFloat, isResult: Bool = false) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: Theme.Spacing.tight) {
             StarlightDisplayBay(asset: item?.assetName, size: size, luminous: isResult, isResult: isResult)
             Text(item?.name ?? empty)
-                .font(.jua(14))
+                .font(Theme.Typography.compactLabel)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)
         }
         .frame(maxWidth: .infinity)
         .padding(5)
-        .background { ClaySurface(radius: 14, tone: tone, elevation: .low) }
+        .background { ClaySurface(radius: Theme.Radius.tile, tone: tone, elevation: .low) }
     }
 
     private func confirmation(_ current: ClayConfirmation<StartOffer>, width: CGFloat) -> some View {
@@ -332,7 +383,7 @@ struct StarlightLensPopup: View {
         let quote = offer.quote
         let size = min(105, (width - 68) / 3)
         return VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: Theme.Spacing.tight) {
                 materialWell(quote.inputs[0], empty: "", tone: .cream, size: size)
                 fusionSymbol("plus", height: size)
                 materialWell(quote.inputs[1], empty: "", tone: .cream, size: size)
@@ -347,14 +398,16 @@ struct StarlightLensPopup: View {
                 confirmStyle: .init(tone: .gold, height: 52),
                 isCurrent: { acceptsInput && startConfirmation?.id == current.id && isCurrent(offer) },
                 cancel: {
+                    guard acceptsInput, startConfirmation?.id == current.id else { return }
                     first = nil
                     self.quote = nil
                     choosingSlot = offer.slot
+                    requestedFocus = nil
                     startConfirmation = nil
                 },
                 confirm: {
                     guard acceptsInput, startConfirmation?.id == current.id, isCurrent(offer) else { return }
-                    let started = store.startStarlightFusion(quote, slot: offer.slot)
+                    let started = store.startStarlightFusion(quote, slot: offer.slot, revision: revision)
                     returnToSlots(offer.slot)
                     message = started ? nil : "재료나 슬롯이 달라졌어요. 다시 골라 주세요."
                 }
@@ -399,19 +452,21 @@ struct StarlightLensPopup: View {
                     acceptsInput && acceleration?.id == current.id
                         && accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: store.gameplayTime) == offer
                 },
-                cancel: { returnToSlots(offer.slot) },
+                cancel: {
+                    guard acceptsInput, acceleration?.id == current.id else { return }
+                    returnToSlots(offer.slot)
+                },
                 confirm: { accelerate(current) }
             ) {
-                Text("취소").font(.jua(16))
+                Text("취소").font(.jua(.callout))
             } confirmLabel: {
                 Text("다이아 \(offer.cost)개 사용")
-                    .font(.jua(16))
+                    .font(.jua(.callout))
                     .monospacedDigit()
             }
         }
-        .onAppear { titleFocused = true }
         .onChange(of: latest, initial: true) { _, latest in
-            guard acceleration?.id == current.id else { return }
+            guard isCurrentLens, acceleration?.id == current.id else { return }
             refreshAcceleration(offer, latest: latest)
         }
     }
@@ -440,7 +495,8 @@ struct StarlightLensPopup: View {
             refreshAcceleration(offer, latest: latest)
             return
         }
-        let skipped = store.skipStarlightFusion(slot: offer.slot, lens: lens, quotedCost: offer.cost, at: timestamp)
+        let skipped = store.skipStarlightFusion(slot: offer.slot, lens: lens, expectedFusion: offer.fusion,
+                                                quotedCost: offer.cost, at: timestamp, revision: revision)
         returnToSlots(offer.slot)
         if !skipped { message = "융합 상태가 바뀌었어요" }
     }
@@ -459,21 +515,21 @@ struct LighthouseLightingPopup: View {
     var body: some View {
         LastLightPanel(close: close) { width in
             LastLightIllustration(lit: false, width: width)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("등대 점등").font(.jua(26)).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                Text("등대 점등").font(Theme.Typography.featureTitle).accessibilityAddTraits(.isHeader)
                 if game.finaleDelivered {
                     Label("피날레 주문 완료", systemImage: "checkmark.circle.fill")
                         .font(.subheadline.weight(.semibold))
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("점등 비용").font(.jua(16))
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("점등 비용").font(.jua(.callout))
                     if let cost = building.cost {
-                        HStack(spacing: 6) {
+                        HStack(spacing: Theme.Spacing.compact) {
                             CurrencyIcon(currency: .credits, size: 24).accessibilityHidden(true)
                             Text("금화 \(cost.formatted()) · 보유 \(game.station.credits.formatted())")
                         }
                     }
-                    HStack(spacing: 6) {
+                    HStack(spacing: Theme.Spacing.compact) {
                         ItemArt(name: Item.lighthouseEmber.assetName)
                             .frame(width: 24, height: 24)
                             .accessibilityHidden(true)
@@ -546,8 +602,8 @@ private struct StarlightPanel<Content: View>: View {
             let contentWidth = max(0, panelWidth - 26)
             VStack(spacing: 0) {
                 heading
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.horizontal, showsClose ? 44 : 0)
+                    .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum)
+                    .padding(.horizontal, showsClose ? Theme.Touch.minimum : 0)
                     .overlay(alignment: .trailing) {
                         if showsClose {
                             CloseButton(label: closeLabel, action: close)
@@ -567,13 +623,13 @@ private struct StarlightPanel<Content: View>: View {
             .frame(width: panelWidth)
             .foregroundStyle(ToyPlanetSurface.ink)
             .background {
-                ClayPopupSurface(radius: 26)
-                RoundedRectangle(cornerRadius: 26)
+                ClayPopupSurface(radius: Theme.Radius.framedPopup)
+                RoundedRectangle(cornerRadius: Theme.Radius.framedPopup)
                     .fill(.radialGradient(colors: [Color(red: 1, green: 0.91, blue: 0.65).opacity(0.6), .clear],
                                           center: .topLeading, startRadius: 5, endRadius: 205))
                     .accessibilityHidden(true)
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, Theme.Inset.small)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .background {
@@ -601,7 +657,7 @@ private struct StarlightPanel<Content: View>: View {
     private func bodyContent(width: CGFloat) -> some View {
         VStack(spacing: 11) { content(width) }
             .padding(.horizontal, 13)
-            .padding(.bottom, 16)
+            .padding(.bottom, Theme.Inset.panel)
     }
 }
 
@@ -661,7 +717,7 @@ private struct StarlightDisplayBay: View {
                     ItemArt(name: asset)
                         .frame(width: size * 0.91, height: size * 0.91)
                         .shadow(color: ToyPlanetSurface.ink.opacity(0.22), radius: 4, y: 3)
-                        .padding(.bottom, 4)
+                        .padding(.bottom, Theme.Inset.chip)
                 }
             } else {
                 Image(systemName: "plus")
@@ -706,9 +762,9 @@ private struct StarlightActionLabel: View {
     var icon: String? = nil
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: Theme.Spacing.hairline) {
             if let icon { Image(systemName: icon).accessibilityHidden(true) }
-            Text(title).font(.jua(16))
+            Text(title).font(.jua(.callout))
         }
         .frame(maxWidth: .infinity)
     }

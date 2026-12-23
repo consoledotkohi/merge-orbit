@@ -64,7 +64,7 @@ public struct KitchenInputs: Codable, Equatable, Sendable {
         self = inputs
     }
 
-    private static func counts(_ cells: [Cell]) -> [Cell: Int] {
+    static func counts(_ cells: [Cell]) -> [Cell: Int] {
         cells.reduce(into: [:]) { $0[$1, default: 0] += 1 }
     }
 

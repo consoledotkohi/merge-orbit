@@ -2,456 +2,308 @@ import SwiftUI
 import MergeOrbitCore
 import UIKit
 
+struct CatalogPendingDot: View {
+    var body: some View {
+        Circle()
+            .fill(
+                LinearGradient(stops: [
+                    .init(color: Color(red: 1, green: 124 / 255, blue: 112 / 255), location: 0),
+                    .init(color: Color(red: 239 / 255, green: 64 / 255, blue: 81 / 255), location: 0.49),
+                    .init(color: Color(red: 186 / 255, green: 35 / 255, blue: 60 / 255), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            )
+            .overlay {
+                Circle().strokeBorder(Color(red: 1, green: 243 / 255, blue: 223 / 255), lineWidth: 0.8)
+            }
+            .overlay {
+                Ellipse()
+                    .fill(Color(red: 1, green: 239 / 255, blue: 220 / 255).opacity(0.90))
+                    .frame(width: 3.05, height: 1.55)
+                    .rotationEffect(.degrees(-21))
+                    .offset(x: -1.3, y: -2.75)
+            }
+            .frame(width: 10, height: 10)
+            .shadow(color: Color(red: 99 / 255, green: 32 / 255, blue: 52 / 255).opacity(0.31),
+                    radius: 1, y: 0.65)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
 struct CatalogScreen: View {
     let store: GameStore
+    var onNormalClose: (() -> Void)? = nil
+
+    private struct Session: Equatable {
+        let id = UUID()
+        let revision: Int
+    }
+
+    private struct ScrollRequest: Equatable {
+        let id = UUID()
+        let target: String
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @State private var isPresented = false
-    @State private var chain: ItemChain
-    @State private var detail: Item?
-    @State private var mode: Mode = .basic
-    @State private var processedMachine: KitchenCatalogMachineFilter = .all
-    @State private var processedQuery = ""
-    @State private var processedDetail: KitchenCatalogEntry?
-    @AccessibilityFocusState private var focusedProcessed: String?
-    @AccessibilityFocusState private var detailFocused: Bool
-    @AccessibilityFocusState private var focusedItem: Item?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AccessibilityFocusState private var focus: String?
+    @State private var session: Session?
+    @State private var selected: String?
+    @State private var scrollRequest: ScrollRequest?
+    @State private var showsFooter = false
+    @State private var measuredHeight: CGFloat?
+    @State private var claimAvailableAfter: ContinuousClock.Instant?
+    @State private var claimMessage: String?
 
-    private var acceptsInput: Bool {
-        isPresented && scenePhase == .active && UIApplication.shared.applicationState == .active
-    }
-
-    private enum Mode: Hashable { case basic, processed }
-
-    private static let ink = ToyPlanetSurface.ink
-    private static let accent = Color(red: 0.60, green: 0.38, blue: 0.72)
-    private static let muted = Color(red: 0.40, green: 0.30, blue: 0.44)
-    private static let items = ItemChain.catalogChains.flatMap { chain in
-        (1...chain.maximumLevel).map { Item(chain: chain, level: $0) }
-    }
-    private static let starlightEnergy = items.filter { $0.chain == .starlight }
-        .map(CatalogRewards.itemEnergy).reduce(CatalogRewards.sectionEnergy, +)
-    private static let basicEnergy = items.filter { $0.chain != .starlight }
-        .map(CatalogRewards.itemEnergy)
-        .reduce(CatalogRewards.completionEnergy + ItemChain.allCases.count * CatalogRewards.sectionEnergy, +)
-
-    init(store: GameStore) {
-        self.store = store
-        if let selected = store.selected, case .item(let item) = store.game.board[selected] {
-            _chain = State(initialValue: item.chain)
-        } else {
-            _chain = State(initialValue: .miner)
-        }
-    }
+    private static let titleID = "catalog-title"
 
     var body: some View {
+        let visibleSession = session
+        let revision = store.restoreRevision
         GeometryReader { geometry in
-            let expansion = min(1, max(0, (geometry.size.height - 634) / 226))
-            let target = detail
-            let detailOpen = detail != nil || processedDetail != nil
-            VStack(spacing: 11 + 5 * expansion) {
-                ClayTitle(title: !detailOpen ? "도감" : (processedDetail != nil ? "가공품 상세" : "아이템 상세"),
-                          font: .jua(31))
-                    .frame(maxWidth: .infinity, minHeight: 51)
-                    .accessibilityFocused($detailFocused)
-                    .overlay(alignment: .trailing) {
-                        CloseButton(label: !detailOpen ? "도감 닫기" : (processedDetail != nil ? "가공품 상세 닫기" : "아이템 상세 닫기")) {
-                            close(target)
-                        }
-                        .id(target?.assetName ?? processedDetail?.id)
-                    }
-                    .padding(.horizontal, 16)
-                catalog(expansion: expansion)
-                    .accessibilityHidden(detailOpen)
-                    .allowsHitTesting(!detailOpen)
-                    .overlay {
-                        if let processedDetail {
-                            ScrollView {
-                                KitchenCatalogDetailView(entry: processedDetail, expansion: expansion,
-                                                         acceptsInput: acceptsInput) { close(nil) }
-                                    .padding(.horizontal, 16)
-                                    .padding(.bottom, 12)
-                            }
-                            .scrollIndicators(.hidden)
-                            .background(CollectionDaylight().ignoresSafeArea())
-                        } else if let detail {
-                            ScrollView {
-                                detailContent(detail, expansion: expansion)
-                                    .padding(.horizontal, 16)
-                                    .padding(.bottom, 12)
-                            }
-                            .scrollIndicators(.hidden)
-                            .background(CollectionDaylight().ignoresSafeArea())
-                        }
-                    }
+            let compact = geometry.size.width < 350
+            let panelWidth = min(390, max(0, geometry.size.width - 32))
+            let book = store.game.catalogCollection
+            let showCompletion = book.offers[CatalogRewardOffer.completionID] != nil
+                || selected == CatalogRewardOffer.completionID
+            let ids = book.items.map(\.id) + (showCompletion ? [CatalogRewardOffer.completionID] : [])
+
+            VStack(spacing: 10) {
+                header(session: visibleSession)
+                Text("수집 \(book.items.count) / \(CatalogDiscovery.entries.count)")
+                    .font(.jua(.subheadline))
+                    .accessibilityLabel("전체 \(CatalogDiscovery.entries.count)종 중 \(book.items.count)종 발견")
+                bodyGrid(book: book, showCompletion: showCompletion, compact: compact, session: visibleSession)
+                if showsFooter, let visibleSession {
+                    footer(book: book, orderedIDs: ids, session: visibleSession)
+                }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityAction(.escape) { close(target) }
+            .padding(14)
+            .frame(width: panelWidth)
+            .frame(maxHeight: max(0, geometry.size.height - 32))
+            .background { ClayPopupSurface(radius: 30) }
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { ModalBackdrop() }
+            .onAppear {
+                guard session == nil, revision == store.restoreRevision else { return }
+                session = Session(revision: revision)
+                showsFooter = book.hasPending
+                if let first = ids.first(where: { book.offers[$0] != nil }) { select(first) }
+                else { focus = Self.titleID }
+            }
         }
-        .foregroundStyle(Self.ink)
-        .background(CollectionDaylight().ignoresSafeArea())
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .presentationBackground(.clear)
         .preferredColorScheme(.light)
-        .dynamicTypeSize(MergeOrbitApp.gameTextSize)
-        .interactiveDismissDisabled(detail != nil || processedDetail != nil)
-        .onAppear { isPresented = true }
-        .onDisappear { isPresented = false }
-        .onChange(of: detail) { previous, current in
-            detailFocused = current != nil
-            focusedItem = current == nil ? previous : nil
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { close(visibleSession) }
+        .onKeyPress(.escape) {
+            close(visibleSession)
+            return .handled
         }
-        .onChange(of: processedDetail) { previous, current in
-            detailFocused = current != nil
-            focusedProcessed = current == nil ? previous?.id : nil
+        .onChange(of: store.restoreRevision) {
+            invalidateSession()
+            dismiss()
+        }
+        .onDisappear(perform: invalidateSession)
+    }
+
+    private func header(session: Session?) -> some View {
+        ClayPopupHeader(spacing: Theme.Spacing.small, pushesClose: false,
+                        close: CloseButton(label: "도감 닫기", size: .standard,
+                                           tone: .custom(top: Color(red: 1, green: 0.65, blue: 0.71),
+                                                         bottom: Color(red: 0.97, green: 0.39, blue: 0.52)),
+                                           tint: .white, action: { close(session) })) {
+            Color.clear.frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
+                .accessibilityHidden(true)
+            Text("도감")
+                .font(.jua(.title2))
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($focus, equals: Self.titleID)
         }
     }
 
-    private func catalog(expansion: CGFloat) -> some View {
-        let discovered = store.game.discovered
-        let rewards = store.game.catalogRewards(now: store.now)
-        return ScrollView {
-            VStack(spacing: 11 + 5 * expansion) {
-                modePicker
-                if mode == .processed {
-                    KitchenCatalogListView(machine: $processedMachine, query: $processedQuery,
-                                           acceptsInput: acceptsInput, isDetailOpen: processedDetail != nil,
-                                           select: { processedDetail = $0 },
-                                           focusedEntry: $focusedProcessed)
-                } else {
-                summary(discovered: Self.items.count(where: discovered.contains), rewards: rewards)
-                categories(expansion: expansion)
-                section(discovered, cardHeight: 89 + 17 * expansion)
-                HStack(spacing: 4) {
-                    bolt
-                    Text("완성까지 총 보상").font(.jua(14))
-                    Spacer(minLength: 2)
-                    Text("기본 \(Self.basicEnergy) · 별빛 \(Self.starlightEnergy)")
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, 5)
-                .frame(minHeight: 35)
-                .accessibilityElement(children: .combine)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 14)
-        }
-        .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-    }
-
-    /// 기본 도감과 가공품 도감 전환. 두 도감의 발견·보상 상태는 서로 영향을 주지 않는다.
-    private var modePicker: some View {
-        HStack(spacing: 4) {
-            ForEach([(Mode.basic, "기본 \(Self.items.count)종"),
-                     (Mode.processed, "가공품 \(KitchenCatalogBrowser.entries.count)종")], id: \.0) { option, title in
-                ClayTabButton(id: option, selected: mode == option, elevation: .low) {
-                    mode = option
-                } label: {
-                    Text(title).font(.jua(14))
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .accessibilityAddTraits(mode == option ? .isSelected : [])
-                .accessibilityIdentifier("catalog-mode-\(option == .basic ? "basic" : "processed")")
-            }
-        }
-        .padding(5)
-        .clayTile(radius: 19, fill: .white.opacity(0.29))
-    }
-
-    private var bolt: some View {
-        EnergyIcon(size: 22)
-    }
-
-    private func summary(discovered: Int, rewards: CatalogRewards) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text("전체 발견  \(discovered) / \(Self.items.count)")
-                    .font(.jua(16))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .accessibilityIdentifier("catalog-discoveries")
-                Spacer(minLength: 0)
-                BoundedClayAction(
-                    actionID: rewards.pendingTotal,
-                    style: ClayActionStyle(tone: .action, height: 44,
-                                           insets: EdgeInsets(top: 0, leading: 13, bottom: 0, trailing: 13),
-                                           elevation: .low, expands: false)
-                ) {
-                    if case .claimed(let amount) = store.claimAllCatalogRewards() {
-                        AccessibilityNotification.Announcement("도감 보상 에너지 \(amount) 받았어요").post()
+    private func bodyGrid(book: CatalogCollection, showCompletion: Bool, compact: Bool, session: Session?) -> some View {
+        let request = scrollRequest
+        return ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 12) {
+                    if book.items.isEmpty {
+                        Text("아직 발견한 아이템이 없어요")
+                            .font(.jua(.callout))
+                            .padding(.vertical, 24)
+                    } else {
+                        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: compact ? 3 : 4)
+                        LazyVGrid(columns: columns, spacing: 12) {
+                            ForEach(book.items) { item in
+                                tile(id: item.id, name: item.name, art: item.artKey,
+                                     pending: book.offers[item.id] != nil, artSize: compact ? 72 : 78, session: session)
+                            }
+                        }
                     }
-                } label: {
-                    RewardClaimLabel(title: rewards.pendingTotal == 0 ? "수령 완료" : "받기",
-                                     amount: rewards.pendingTotal == 0 ? nil : rewards.pendingTotal,
-                                     spacing: 3, titleFont: .jua(17),
-                                     amountFont: .system(size: 17, weight: .heavy, design: .rounded).monospacedDigit()) {
-                        bolt
+                    if showCompletion {
+                        tile(id: CatalogRewardOffer.completionID, name: "기존 총완성 보상",
+                             art: "toy-planet-hud-bolt",
+                             pending: book.offers[CatalogRewardOffer.completionID] != nil, artSize: 42, session: session)
                     }
                 }
-                .disabled(!rewards.canClaimAll)
-                .accessibilityLabel(rewards.pendingTotal == 0
-                                    ? "도감 보상 수령 완료"
-                                    : "도감 보상 에너지 \(rewards.pendingTotal) 받기")
-                .accessibilityIdentifier("catalog-claim")
-                .layoutPriority(1)
+                .padding(.vertical, 4)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measuredHeight = $0 }
             }
-            if rewards.pendingTotal > rewards.remainingCapacity {
-                Text("에너지를 사용해 보상 \(rewards.pendingTotal)개를 받을 공간을 확보해요.")
-                    .font(.system(size: 12, weight: .semibold))
+            .frame(maxHeight: measuredHeight ?? .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+            .task(id: request) {
+                guard let request, canMove(request, in: session) else { return }
+                await Task.yield()
+                guard canMove(request, in: session) else { return }
+                if reduceMotion { reader.scrollTo(request.target, anchor: .center) }
+                else {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        reader.scrollTo(request.target, anchor: .center)
+                    }
+                    try? await Task.sleep(for: .milliseconds(180))
+                }
+                guard canMove(request, in: session) else { return }
+                focus = request.target
+            }
+        }
+    }
+
+    private func tile(id: String, name: String, art: String, pending: Bool, artSize: CGFloat,
+                      session: Session?) -> some View {
+        Button {
+            guard isCurrent(session) else { return }
+            scrollRequest = nil
+            selected = id
+            claimMessage = nil
+        } label: {
+            VStack(spacing: 4) {
+                ItemArt(name: art)
+                    .frame(height: artSize)
+                    .accessibilityHidden(true)
+                Text(name)
+                    .font(.jua(.subheadline))
+                    .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum)
+            .padding(.vertical, 3)
+            .background {
+                if id == selected {
+                    RoundedRectangle(cornerRadius: 12).fill(ToyPlanetPanels.lavender.opacity(0.67))
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if pending { CatalogPendingDot().padding(3) }
+            }
+            .contentShape(Rectangle())
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
-        .padding(.vertical, 4)
-        .clayTile(radius: 19, fill: .white.opacity(0.57))
+        .buttonStyle(.plain)
+        .accessibilityLabel(pending ? "\(name), 받을 보상 있음" : name)
+        .accessibilityAddTraits(id == selected ? .isSelected : [])
+        .accessibilityFocused($focus, equals: id)
+        .id(id)
     }
 
-    private func categories(expansion: CGFloat) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
-            ForEach(ItemChain.catalogChains, id: \.self) { option in
-                ClayTabButton(id: option, selected: chain == option, elevation: .low) {
-                    chain = option
-                } label: {
-                    VStack(spacing: 1) {
-                        ItemArt(name: Item(chain: option, level: 1).assetName)
-                            .frame(width: 35, height: 28 + 5 * expansion)
-                            .accessibilityHidden(true)
-                        Text(sectionName(option)).font(.jua(14))
+    private func footer(book: CatalogCollection, orderedIDs: [String], session: Session) -> some View {
+        VStack(spacing: 4) {
+            if let selected, let offer = book.offers[selected] {
+                BoundedButton(actionID: offer,
+                              style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum, expands: false),
+                              isCurrent: { isCurrent(session) && selected == self.selected },
+                              requiresSingleContact: true, action: {
+                    claim(offer, session: session, orderedIDs: orderedIDs)
+                }) {
+                    HStack(spacing: 7) {
+                        if offer.amount.energy > 0 {
+                            EnergyIcon(size: 19).accessibilityHidden(true)
+                            Text("+\(offer.amount.energy)")
+                        }
+                        if offer.amount.gold > 0 {
+                            Image(decorative: "toy-planet-hud-coin").resizable().scaledToFit()
+                                .frame(width: 19, height: 19)
+                            Text("+\(offer.amount.gold)")
+                        }
+                        Text("받기")
                     }
-                    .frame(maxWidth: .infinity, minHeight: 46 + 10 * expansion)
+                    .font(.jua(.body))
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .accessibilityIdentifier("catalog-chain-\(option.rawValue)")
+                .accessibilityLabel("\(book.items.first(where: { $0.id == selected })?.name ?? "기존 총완성") 보상 받기")
+                .accessibilityValue("에너지 \(offer.amount.energy), 금화 \(offer.amount.gold)")
+                .accessibilityIdentifier("catalog-claim")
+                .id(session.id)
+            }
+            if let claimMessage {
+                Text(claimMessage).font(.footnote)
+                    .multilineTextAlignment(.center)
             }
         }
-        .padding(5)
-        .clayTile(radius: 19, fill: .white.opacity(0.29))
+        .frame(minHeight: 48)
     }
 
-    private func section(_ discovered: Set<Item>, cardHeight: CGFloat) -> some View {
-        let items = Self.items.filter { $0.chain == chain }
-        let count = items.count(where: discovered.contains)
-        let firstRow = chain == .starlight ? 3 : 4
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(chain.generatorName).font(.jua(24)).accessibilityAddTraits(.isHeader)
-                    .lineLimit(1).minimumScaleFactor(0.75)
-                Spacer(minLength: 0)
-                Text("발견 \(count) / \(items.count)").font(.jua(15))
-                    .fixedSize()
-            }
-            HStack(spacing: 4) {
-                ForEach(items, id: \.self) { item in
-                    Capsule()
-                        .fill(discovered.contains(item) ? Self.accent : Self.ink.opacity(0.12))
-                        .frame(height: 4)
-                }
-            }
-            .accessibilityHidden(true)
-            GeometryReader { proxy in
-                let width = (proxy.size.width - 24) / 4
-                VStack(spacing: 8) {
-                    stageRow(items.prefix(firstRow), discovered: discovered, width: width, height: cardHeight)
-                    stageRow(items.dropFirst(firstRow), discovered: discovered, width: width, height: cardHeight)
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .frame(height: 2 * cardHeight + 8)
-            Label(chain == .starlight ? "렌즈 공방에서 별빛 아이템을 만들어요" : "같은 아이템을 합쳐 다음 단계를 발견해요",
-                  systemImage: "lightbulb")
-                .font(.system(size: 12, weight: .medium))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .clayCard(radius: 25, inset: 12)
+    private func select(_ id: String) {
+        claimMessage = nil
+        selected = id
+        focus = nil
+        scrollRequest = ScrollRequest(target: id)
     }
 
-    private func stageRow(_ items: ArraySlice<Item>, discovered: Set<Item>, width: CGFloat, height: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            ForEach(items, id: \.self) { item in
-                if discovered.contains(item) {
-                    BoundedButton(actionID: item, style: ClayPressStyle(depth: 0), isCurrent: {
-                        acceptsInput && detail == nil && chain == item.chain && store.game.discovered.contains(item)
-                    }) {
-                        detail = item
-                    } label: {
-                        stageCard(item, known: true, height: height)
-                    }
-                    .accessibilityLabel("레벨 \(item.level), \(item.name)")
-                    .accessibilityFocused($focusedItem, equals: item)
-                    .accessibilityIdentifier("catalog-item-\(item.assetName)")
-                    .frame(width: width)
-                } else {
-                    stageCard(item, known: false, height: height)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("레벨 \(item.level), 미발견")
-                        .frame(width: width)
-                }
+    private func claim(_ offer: CatalogRewardOffer, session: Session, orderedIDs: [String]) {
+        let now = ContinuousClock().now
+        guard isCurrent(session), selected == offer.id,
+              scenePhase == .active, UIApplication.shared.applicationState == .active,
+              claimAvailableAfter.map({ now >= $0 }) ?? true else { return }
+
+        switch store.claimCatalogReward(offer, revision: session.revision) {
+        case .claimed(let amount):
+            claimAvailableAfter = now + .milliseconds(450)
+            claimMessage = nil
+            AccessibilityNotification.Announcement("에너지 \(amount.energy)개, 금화 \(amount.gold)개 받았어요").post()
+            let remaining = store.game.catalogCollection.offers
+            let after = orderedIDs.firstIndex(of: offer.id).map { orderedIDs.suffix(from: orderedIDs.index(after: $0)) }
+            if let next = after?.first(where: { remaining[$0] != nil })
+                        ?? orderedIDs.first(where: { remaining[$0] != nil }) {
+                select(next)
+            } else {
+                scrollRequest = nil
+                focus = offer.id
             }
+        case .wouldExceedEnergyCapacity:
+            claimMessage = "에너지를 사용해 받을 공간을 확보해요."
+        case .wouldExceedGoldCapacity:
+            claimMessage = "금화를 사용해 받을 공간을 확보해요."
+        case .unavailable:
+            break
         }
     }
 
-    private func stageCard(_ item: Item, known: Bool, height: CGFloat) -> some View {
-        VStack(spacing: 3) {
-            Text("Lv. \(item.level)").font(.system(size: 12, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(Self.muted)
-            Group {
-                if known {
-                    ItemArt(name: item.assetName)
-                } else {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: (height - 44) * 0.34, weight: .semibold))
-                        .foregroundStyle(Self.muted)
-                }
-            }
-            .frame(height: height - 44)
-            .padding(.horizontal, 4)
-            .accessibilityHidden(true)
-            Text(known ? item.name : "미발견").font(.jua(14))
-                .foregroundStyle(known ? Self.ink : Self.muted)
-                .lineLimit(1).minimumScaleFactor(12.0 / 14.0)
-                .padding(.horizontal, 2)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: height)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 13)
-            let colors = known
-                ? [Color(red: 1, green: 0.98, blue: 0.95), Color(red: 0.97, green: 0.91, blue: 0.86)]
-                : [Color(red: 0.95, green: 0.92, blue: 0.92), Color(red: 0.93, green: 0.89, blue: 0.89)]
-            shape.fill(.linearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
-                .overlay { shape.strokeBorder(.white.opacity(0.75)) }
-        }
-        .contentShape(Rectangle())
+    private func isCurrent(_ candidate: Session?) -> Bool {
+        guard let candidate else { return false }
+        return candidate == session && candidate.revision == store.restoreRevision
     }
 
-    private func detailContent(_ item: Item, expansion: CGFloat) -> some View {
-        VStack(spacing: 14) {
-            VStack(spacing: 14) {
-                Text("\(sectionName(item.chain)) 계열 · Lv. \(item.level)")
-                    .font(.jua(16))
-                    .foregroundStyle(Self.muted)
-                ItemArt(name: item.assetName)
-                    .frame(width: 147 + 55 * expansion, height: 147 + 55 * expansion)
-                    .accessibilityHidden(true)
-                Text(item.name).font(.jua(32)).accessibilityAddTraits(.isHeader)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-            .clayCard(radius: 24, inset: 14)
-            VStack(alignment: .leading, spacing: 5) {
-                Text("획득처").font(.jua(18)).accessibilityAddTraits(.isHeader)
-                Text(source(item)).font(.system(size: 14, weight: .medium))
-                Divider().padding(.vertical, 5)
-                Text("다음 단계").font(.jua(18)).accessibilityAddTraits(.isHeader)
-                switch nextStep(of: item) {
-                case .item(let next):
-                    let known = store.game.discovered.contains(next)
-                    nextRow(level: next.level, name: known ? next.name : "미발견",
-                            art: known ? next.assetName : nil, source: source(next))
-                case .kitchen(let next):
-                    // 도감에 없는 신규 단계는 공개된 제작법 원화와 이름을 그대로 보여준다.
-                    nextRow(level: next.production?.level ?? item.level + 1, name: next.displayName,
-                            art: next.artKey, source: "\(item.name) 2개를 합쳐요.")
-                case .last:
-                    Text("이 계열의 마지막 단계예요.").font(.system(size: 14, weight: .medium))
-                }
-            }
-            .clayCard()
-            BoundedClayAction(actionID: item,
-                              style: ClayActionStyle(tone: .action, height: 44, surfaceTone: .selected),
-                              isCurrent: { acceptsInput && detail == item }) {
-                close(item)
-            } label: {
-                Label("도감으로", systemImage: "chevron.left")
-                    .font(.jua(17))
-            }
-            .keyboardShortcut(.cancelAction)
-        }
+    private func canMove(_ request: ScrollRequest, in session: Session?) -> Bool {
+        !Task.isCancelled && isCurrent(session) && request == scrollRequest && request.target == selected
     }
 
-    private func close(_ target: Item?) {
-        guard acceptsInput, detail == target else { return }
-        if processedDetail != nil { processedDetail = nil; return }
-        if target == nil { dismiss() } else { detail = nil }
+    private func invalidateSession() {
+        session = nil
+        scrollRequest = nil
+        selected = nil
+        focus = nil
+        showsFooter = false
+        claimAvailableAfter = nil
+        claimMessage = nil
     }
 
-    private enum NextStep {
-        case item(Item)
-        case kitchen(KitchenBoardItem)
-        case last
-    }
-
-    /// 실제 보드 합치기 결과로 도감 밖 단계까지 안내한다.
-    private func nextStep(of item: Item) -> NextStep {
-        switch MergeGame.merge(.item(item), .item(item)) {
-        case .item(let next)?: return .item(next)
-        case .kitchen(let next)?: return .kitchen(next)
-        default: return .last
-        }
-    }
-
-    private func nextRow(level: Int, name: String, art: String?, source: String) -> some View {
-        HStack(spacing: 8) {
-            Group {
-                if let art { ItemArt(name: art) } else { Image(systemName: "lock.fill") }
-            }
-            .frame(width: 44, height: 44)
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Lv. \(level) · \(name)").font(.jua(16))
-                Text(source).font(.system(size: 13, weight: .medium))
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    /// 수경 획득처: 열린 채소·과일 단계 중 같은 둘을 합쳐 이 아이템이 되는 단계(실제 합치기 역방향 조회).
-    private static let hydroSources: [Item: ProductionEntry] = {
-        var result: [Item: ProductionEntry] = [:]
-        for line in HydroFarmStages.lines {
-            for entry in HydroFarmStages.entries(line: line, availableArtKeys: HydroFarmStages.bundledArtKeys) {
-                guard let cell = Cell(ingredientID: entry.id),
-                      case .item(let merged)? = MergeGame.merge(cell, cell),
-                      result[merged] == nil else { continue }
-                result[merged] = entry
-            }
-        }
-        return result
-    }()
-
-    private func source(_ item: Item) -> String {
-        if item.chain == .starlight {
-            return "렌즈 공방에서 서로 다른 계열의 Lv. \(item.level + 2) 아이템 2개를 융합해요."
-        }
-        if item.level == 1 { return "\(item.chain.generatorName)에서 얻어요." }
-        if item.chain == .hydrofarm, let from = Self.hydroSources[item] {
-            // 도감에 있는 미발견 아이템의 이름은 숨기고, 도감 밖 공개 단계(포도 등)는 이름을 보여준다.
-            if let legacy = from.legacyItem, !store.game.discovered.contains(legacy) {
-                return "이전 단계 아이템 2개를 합쳐요."
-            }
-            return "\(from.name) 2개를 합쳐요."
-        }
-        let previous = Item(chain: item.chain, level: item.level - 1)
-        if !store.game.discovered.contains(previous) {
-            return "이전 단계 아이템 2개를 합쳐요."
-        }
-        return "\(previous.name) 2개를 합쳐요."
-    }
-
-    private func sectionName(_ chain: ItemChain) -> String {
-        switch chain {
-        case .miner: "광물"
-        case .hydrofarm: "수경"
-        case .cometTank: "혜성"
-        case .sporeFarm: "포자"
-        case .cargoDock: "화물"
-        case .plasma: "플라즈마"
-        case .relic: "유물"
-        case .starlight: "별빛"
-        }
+    private func close(_ candidate: Session?) {
+        guard isCurrent(candidate) else { return }
+        invalidateSession()
+        onNormalClose?()
+        dismiss()
     }
 }

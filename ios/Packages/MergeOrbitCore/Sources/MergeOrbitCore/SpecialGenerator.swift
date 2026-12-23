@@ -24,8 +24,7 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
                 forKey: .level, in: values, debugDescription: "Invalid special generator level"
             )
         }
-        let maximumUsed = kind == .crate ? capacity - 1 : capacity
-        guard (0...maximumUsed).contains(used) else {
+        guard (0...capacity).contains(used) else {
             throw DecodingError.dataCorruptedError(
                 forKey: .used, in: values, debugDescription: "Invalid special generator use count"
             )
@@ -35,6 +34,11 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
             throw DecodingError.dataCorruptedError(
                 forKey: .cooldownUntil, in: values, debugDescription: "Invalid special generator cooldown date"
             )
+        }
+        // 이전 상자는 마지막 지급 후 사용 횟수를 초기화하고 재충전 시각을 저장했다.
+        if kind == .crate && cooldownUntil != nil {
+            used = capacity
+            cooldownUntil = nil
         }
     }
 
@@ -62,12 +66,15 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
         }
     }
 
+    /// 중간 대기 이후에 받을 보상까지 포함한 잔량. 렌즈는 소모 횟수가 없다.
+    public var totalRemaining: Int { capacity - used }
+
     /// 지금 추가 대기 없이 쓸 수 있는 횟수. 대기 중에는 0이다.
     public func remaining(at now: Date) -> Int {
         guard skipCost(at: now) == nil else { return 0 }
         switch kind {
-        case .crate: return capacity - used
-        case .capsule: return min(3 - used % 3, capacity - used)
+        case .crate: return totalRemaining
+        case .capsule: return min(3 - used % 3, totalRemaining)
         case .starlightLens: return 0
         }
     }
@@ -78,30 +85,26 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
     }
 
     func activeCooldownEnd(at now: Date) -> Date? {
-        guard kind != .starlightLens, let until = cooldownUntil, until > now else { return nil }
+        guard kind == .capsule, !isEmpty, let until = cooldownUntil, until > now else { return nil }
         return until
     }
 
     mutating func skip() { cooldownUntil = nil }
 
-    var isEmpty: Bool { kind == .capsule && used == capacity }
+    var isEmpty: Bool { kind != .starlightLens && totalRemaining == 0 }
     mutating func use(now: Date) {
-        guard kind != .starlightLens else { return }
+        guard totalRemaining > 0 else { return }
         cooldownUntil = nil
         used += 1
-        if kind == .crate && used == capacity {
-            used = 0
-            cooldownUntil = now.addingTimeInterval(1200)
-        } else if kind == .capsule && !isEmpty && used.isMultiple(of: 3) {
+        if kind == .capsule && !isEmpty && used.isMultiple(of: 3) {
             cooldownUntil = now.addingTimeInterval(600)
         }
     }
 
-    /// 상자 단계 상승. 이미 쓴 횟수와 진행 중인 대기를 그대로 이어 받는다.
+    /// 상자 단계 상승. 이미 쓴 횟수를 이어 받는다.
     func upgraded(toLevel newLevel: Int) -> Self {
         var next = Self(kind: kind, level: newLevel)
         next.used = min(used, next.capacity - 1)
-        next.cooldownUntil = cooldownUntil
         return next
     }
 
@@ -112,13 +115,30 @@ public struct SpecialGenerator: Hashable, Codable, Sendable {
         return upgraded
     }
 
+    private static let crateDropThresholds = [50, 85]
+    private static let crateFallbackChain = ItemChain.miner
+
+    private static func crateChains(installed chains: Set<ItemChain>) -> [ItemChain] {
+        ItemChain.allCases.filter { chains.contains($0) }
+    }
+
+    /// Whether this supply crate can drop the exact legacy item, regardless of cooldown.
+    public func canDrop(_ item: Item, chains: Set<ItemChain>) -> Bool {
+        let maximumOffset = Self.crateDropThresholds.count + 1
+        guard kind == .crate, (1...maximumOffset).contains(item.level - level) else { return false }
+        let pool = Self.crateChains(installed: chains)
+        return pool.isEmpty ? item.chain == Self.crateFallbackChain : pool.contains(item.chain)
+    }
+
     func drop<R: RandomNumberGenerator>(chains: Set<ItemChain>, orders: [SupplyOrder], using rng: inout R) -> Item {
         let requested = Set(orders.flatMap { $0.items.map(\.chain) })
-        let pool = ItemChain.allCases.filter { chains.contains($0) }
+        let pool = Self.crateChains(installed: chains)
         let weighted = pool + pool.filter { requested.contains($0) }
-        let chain = weighted.randomElement(using: &rng) ?? .miner
+        let chain = weighted.randomElement(using: &rng) ?? Self.crateFallbackChain
         let roll = Int.random(in: 0..<100, using: &rng)
-        return Item(chain: chain, level: level + (roll < 50 ? 1 : roll < 85 ? 2 : 3))
+        let thresholds = Self.crateDropThresholds
+        let offset = (thresholds.firstIndex { roll < $0 } ?? thresholds.count) + 1
+        return Item(chain: chain, level: level + offset)
     }
 }
 

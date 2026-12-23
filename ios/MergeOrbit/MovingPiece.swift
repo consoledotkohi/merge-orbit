@@ -168,7 +168,20 @@ private struct HintGlow: ViewModifier {
 extension View {
     /** 찌그러졌다 튀어 오름 (탭, 착지, 생성기) */
     func pulse(_ token: Int) -> some View {
-        keyframeAnimator(initialValue: CGFloat(1), trigger: token) { view, scale in
+        modifier(Pulse(token: token))
+    }
+
+    /** 좌우로 덜덜 (실패, 큰 합치기 보드 흔들림) */
+    func rattle(_ token: Int, strength: CGFloat = 1) -> some View {
+        modifier(Rattle(token: token, strength: strength))
+    }
+}
+
+private struct Pulse: ViewModifier {
+    let token: Int
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: CGFloat(1), trigger: token) { view, scale in
             view.scaleEffect(x: 2 - scale, y: scale, anchor: .bottom)
         } keyframes: { _ in
             CubicKeyframe(0.74, duration: 0.07)
@@ -177,10 +190,14 @@ extension View {
             CubicKeyframe(1, duration: 0.12)
         }
     }
+}
 
-    /** 좌우로 덜덜 (실패, 큰 합치기 보드 흔들림) */
-    func rattle(_ token: Int, strength: CGFloat = 1) -> some View {
-        keyframeAnimator(initialValue: CGFloat.zero, trigger: token) { view, offset in
+private struct Rattle: ViewModifier {
+    let token: Int
+    let strength: CGFloat
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: CGFloat.zero, trigger: token) { view, offset in
             view.offset(x: offset * strength)
         } keyframes: { _ in
             CubicKeyframe(-6, duration: 0.04)

@@ -21,16 +21,20 @@ public enum ProcessingMachine: String, CaseIterable, Codable, Hashable, Sendable
 
     public var unlockBuildingID: Int {
         switch self {
-        case .mixer, .counter: 12
+        case .mixer: 12
+        case .counter: 13
         case .oven: 14
         case .freezer: 22
         case .pan: 32
         }
     }
 
+    static let unlockOrder: [Self] = allCases.sorted { $0.unlockBuildingID < $1.unlockBuildingID }
+
     public var unlockBuildingName: String {
         switch self {
-        case .mixer, .counter: "온실"
+        case .mixer: "온실"
+        case .counter: "창고"
         case .oven: "손님 라운지"
         case .freezer: "혜성 채굴장"
         case .pan: "포자 농장"
@@ -228,6 +232,8 @@ public struct Processing: Codable, Equatable, Sendable {
         return (item?.machine ?? machine) == machine
     }
 
+    var isIdle: Bool { job == nil }
+
     public var phase: Phase {
         guard let job else { return .idle }
         if job.remaining > 0 { return .running(remaining: job.remaining) }
@@ -260,10 +266,21 @@ public struct Processing: Codable, Equatable, Sendable {
     mutating func start(
         _ output: ProcessedItem, _ first: BoardPosition, _ second: BoardPosition, board: inout Board, at now: Date
     ) -> Bool {
-        guard job == nil, now.timeIntervalSinceReferenceDate.isFinite else { return false }
+        guard startPrepared(output, at: now) else { return false }
         board[first] = .empty
         board[second] = .empty
+        return true
+    }
+
+    mutating func startPrepared(_ output: ProcessedItem, at now: Date) -> Bool {
+        guard job == nil, now.timeIntervalSinceReferenceDate.isFinite else { return false }
         job = Job(output: output, remaining: nextDuration(for: output.machine), observedAt: now)
+        return true
+    }
+
+    mutating func startPrepared(_ inputs: KitchenInputs, at now: Date) -> Bool {
+        guard job == nil, now.timeIntervalSinceReferenceDate.isFinite else { return false }
+        job = Job(kitchen: inputs, remaining: Self.kitchenDuration, observedAt: now)
         return true
     }
 

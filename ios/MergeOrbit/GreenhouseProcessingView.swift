@@ -36,10 +36,20 @@ enum ProcessingJob: Equatable {
     }
 
     /// 읽어 주는 값은 초 단위로 바뀌지 않게 진행 중을 "작업 중"으로 줄인다.
-    var spokenPhaseText: String {
+    private var spokenPhaseText: String {
         switch self {
         case .kitchen(_, .running), .legacy(_, .running): "작업 중"
         default: phaseText
+        }
+    }
+
+    func status(emptyCount: Int) -> (visible: String, spoken: String, isReady: Bool) {
+        switch self {
+        case .kitchen(_, .ready), .legacy(_, .ready):
+            let text = emptyCount == 0 ? "가공 완료 · 보드 빈칸 필요" : phaseText
+            return (text, text, true)
+        default:
+            return (phaseText, spokenPhaseText, false)
         }
     }
 }
@@ -51,14 +61,14 @@ struct ProcessingMachineGrid: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var columns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top),
+        Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.small, alignment: .top),
               count: textSize.isAccessibilitySize ? 1 : 2)
     }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let timestamp = store.gameplayTime
-            LazyVGrid(columns: columns, spacing: 8) {
+            LazyVGrid(columns: columns, spacing: Theme.Spacing.small) {
                 ForEach(ProcessingMachine.allCases, id: \.self) { machine in
                     let job = store.processingJob(for: machine, at: timestamp)
                     let isUnlocked = ProcessedItem.allCases.contains {
@@ -68,12 +78,13 @@ struct ProcessingMachineGrid: View {
                             && store.game.isKitchenProcessingUnlocked($0.id)
                     }
                     let idleStatus = isUnlocked ? "작업 대기" : "\(machine.unlockBuildingName) 완공 시 해금"
+                    let phase = job.status(emptyCount: store.game.board.emptyCount)
                     let status = job.displayName.map {
-                        (visible: "\($0) · \(job.phaseText)", spoken: "\($0) · \(job.spokenPhaseText)")
+                        (visible: "\($0) · \(phase.visible)", spoken: "\($0) · \(phase.spoken)")
                     } ?? (visible: idleStatus, spoken: idleStatus)
 
                     BoundedButton(actionID: machine, style: ClayPressStyle(depth: 0), action: { open(machine) }) {
-                        VStack(spacing: 8) {
+                        VStack(spacing: Theme.Spacing.small) {
                             jobArt(job, machine: machine)
                                 .frame(width: 66, height: 66)
                             Text(machine.displayName)
@@ -84,10 +95,10 @@ struct ProcessingMachineGrid: View {
                         }
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(6)
+                        .padding(Theme.Inset.compact)
                         .frame(maxWidth: .infinity)
                         .background {
-                            ClaySurface(radius: 14, tone: isUnlocked ? .mint : .locked, elevation: .low)
+                            ClaySurface(radius: Theme.Radius.tile, tone: isUnlocked ? .mint : .locked, elevation: .low)
                         }
                         .contentShape(Rectangle())
                     }
@@ -120,6 +131,8 @@ struct ProcessingMachineGrid: View {
 }
 
 enum ProcessingPresentation {
+    static var boardSpaceHint: LocalizedStringKey { "보드에 빈 칸을 만들면 받을 수 있어요." }
+
     /// 양수인 남은 시간은 최소 1초로 보이고, 0이면 호출하지 않고 곧바로 수령 가능으로 본다.
     static func remainingText(_ remaining: TimeInterval) -> String {
         "\(max(1, Int(ceil(remaining))))초 남음"
@@ -133,12 +146,59 @@ enum ProcessingPresentation {
         }
     }
 
+    static func durationText(_ duration: TimeInterval) -> String {
+        "가공 시간 \(Int(duration))초"
+    }
+
+    static func unlockText(for machine: ProcessingMachine) -> String {
+        "\(machine.unlockBuildingName) 완공 시 해금"
+    }
+
     static func unlockText(for item: ProcessedItem) -> String {
         let building = item.machine.unlockBuildingName
         if item == .mushroomGratin {
             return "\(building) 및 \(ProcessingMachine.pan.unlockBuildingName) 완공 시 해금"
         }
-        return "\(building) 완공 시 해금"
+        return unlockText(for: item.machine)
+    }
+}
+
+private struct ActiveProcessingJobLink: View {
+    let job: ProcessingJob
+    let name: String
+    let emptyCount: Int
+    let open: () -> Void
+
+    var body: some View {
+        let status = job.status(emptyCount: emptyCount)
+        VStack(spacing: Theme.Spacing.small) {
+            Text("\(name) · \(status.visible)")
+                .accessibilityAddTraits(.updatesFrequently)
+                .accessibilityHidden(status.isReady)
+            Button("\(name) 작업 보기", action: open)
+                .buttonStyle(ClayActionStyle(tone: .action, height: Theme.Touch.minimum))
+                .accessibilityValue(status.isReady ? status.spoken : "")
+        }
+    }
+}
+
+private struct RecipeUnlockCondition: View {
+    let condition: String
+    let unlocked: Bool
+
+    var body: some View {
+        Text("\(condition) · \(unlocked ? "해금됨" : "잠김")")
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func recipeIngredientFocus(_ focus: AccessibilityFocusState<Cell?>.Binding?, cell: Cell) -> some View {
+        if let focus {
+            self.accessibilityFocused(focus, equals: cell)
+        } else {
+            self
+        }
     }
 }
 
@@ -149,6 +209,7 @@ struct GreenhouseProcessingView: View {
     let openIngredient: (Item) -> Void
     let openActiveRecipe: (ProcessedItem) -> Void
     let openKitchenRecipe: (Cell) -> Void
+    var catalogFocus: AccessibilityFocusState<Cell?>.Binding? = nil
 
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var failure: ActionPhase?
@@ -159,12 +220,12 @@ struct GreenhouseProcessingView: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Theme.Spacing.small) {
             RecipeMaterialCard(title: item.machine.displayName) {
                 ProcessedItemArt(item: item)
             }
 
-            let committed = item == .cometSorbet ? store.game.committedProcessingIngredients(for: item) : nil
+            let committed = catalogFocus == nil && item == .cometSorbet ? store.game.committedProcessingIngredients(for: item) : nil
             let ingredients = committed ?? item.ingredients
             let quantities = Dictionary(ingredients.map { ($0, 1) }, uniquingKeysWith: +)
             ForEach(ingredients.indices, id: \.self) { index in
@@ -176,37 +237,53 @@ struct GreenhouseProcessingView: View {
                 }
             }
 
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                let timestamp = store.gameplayTime
-                let job = store.processingJob(for: item.machine, at: timestamp)
-                let phase = store.processingPhase(for: item.machine, at: timestamp)
-                let actionPhase = ActionPhase(phase)
-                let isUnlocked = store.game.isProcessingUnlocked(item)
-                if !isUnlocked {
-                    Text(ProcessingPresentation.unlockText(for: item))
-                }
-                if case .kitchen(let outputID, _) = job,
-                   let active = Cell(ingredientID: outputID), let name = job.displayName {
-                    Text("\(name) · \(job.phaseText)")
-                        .accessibilityAddTraits(.updatesFrequently)
-                    Button("\(name) 작업 보기") { openKitchenRecipe(active) }
-                        .buttonStyle(ClayActionStyle(tone: .action, height: 44))
-                } else if case .legacy(let activeItem, _) = job, activeItem != item {
-                    Text("\(activeItem.displayName) · \(job.phaseText)")
-                        .accessibilityAddTraits(.updatesFrequently)
-                    Button("\(activeItem.displayName) 작업 보기") { openActiveRecipe(activeItem) }
-                        .buttonStyle(ClayActionStyle(tone: .action, height: 44))
-                } else if isUnlocked {
-                    Text(phase == .idle
-                         ? "가공 시간 \(Int(store.game.processingDuration(for: item.machine)))초"
-                         : ProcessingPresentation.phaseText(phase))
-                        .font(.footnote.monospacedDigit())
-                        .accessibilityAddTraits(.updatesFrequently)
-                    controls(for: actionPhase)
-                        .onChange(of: actionPhase) { _, _ in failure = nil }
-                    if failure == actionPhase {
-                        Text(actionPhase.failureText)
-                            .accessibilityAddTraits(.updatesFrequently)
+            Group {
+                if catalogFocus != nil {
+                    Text(ProcessingPresentation.durationText(store.game.processingDuration(for: item.machine)))
+                    RecipeUnlockCondition(
+                        condition: ProcessingPresentation.unlockText(for: item),
+                        unlocked: store.game.isProcessingUnlocked(item)
+                    )
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let timestamp = store.gameplayTime
+                        let job = store.processingJob(for: item.machine, at: timestamp)
+                        let phase = store.processingPhase(for: item.machine, at: timestamp)
+                        let actionPhase = ActionPhase(phase)
+                        let isUnlocked = store.game.isProcessingUnlocked(item)
+                        if !isUnlocked {
+                            Text(ProcessingPresentation.unlockText(for: item))
+                        }
+                        if case .kitchen(let outputID, _) = job,
+                           let active = Cell(ingredientID: outputID), let name = job.displayName {
+                            ActiveProcessingJobLink(job: job, name: name, emptyCount: store.game.board.emptyCount) {
+                                openKitchenRecipe(active)
+                            }
+                        } else if case .legacy(let activeItem, _) = job, activeItem != item {
+                            ActiveProcessingJobLink(job: job, name: activeItem.displayName,
+                                                    emptyCount: store.game.board.emptyCount) {
+                                openActiveRecipe(activeItem)
+                            }
+                        } else if isUnlocked {
+                            let needsBoardSpace = actionPhase == .ready && store.game.board.emptyCount == 0
+                            Text(phase == .idle
+                                 ? ProcessingPresentation.durationText(store.game.processingDuration(for: item.machine))
+                                 : needsBoardSpace ? "가공 완료" : ProcessingPresentation.phaseText(phase))
+                                .font(.footnote.monospacedDigit())
+                                .accessibilityAddTraits(.updatesFrequently)
+                                .onChange(of: actionPhase) { _, _ in failure = nil }
+                            if needsBoardSpace {
+                                Text(ProcessingPresentation.boardSpaceHint)
+                            } else {
+                                controls(for: actionPhase)
+                            }
+                            if let failure, actionPhase != .ready, failure == actionPhase {
+                                Text(failure == .idle
+                                     ? "보드의 재료를 다시 확인해 주세요."
+                                     : "재료를 돌려받으려면 보드나 창고에 두 칸이 필요해요.")
+                                    .accessibilityAddTraits(.updatesFrequently)
+                            }
+                        }
                     }
                 }
             }
@@ -218,7 +295,9 @@ struct GreenhouseProcessingView: View {
 
     private func ingredientButton(_ ingredient: Item, required: Int, isCommitted: Bool) -> some View {
         let detail: String
-        if isCommitted {
+        if catalogFocus != nil {
+            detail = "필요 \(required)개"
+        } else if isCommitted {
             detail = "넣은 재료 \(required)개"
         } else {
             let owned = store.game.board.count(of: ingredient)
@@ -232,11 +311,14 @@ struct GreenhouseProcessingView: View {
                                artSize: textSize.isAccessibilitySize ? 32 : 44) {
                 ItemArt(name: ingredient.assetName)
             }
+            .frame(minHeight: catalogFocus == nil ? nil : Theme.Touch.minimum)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel(ingredient.name)
         .accessibilityValue(detail)
         .accessibilityHint("재료 제작법 보기")
+        .recipeIngredientFocus(catalogFocus, cell: .item(ingredient))
     }
 
     @ViewBuilder
@@ -248,8 +330,9 @@ struct GreenhouseProcessingView: View {
             }
             .disabled(!hasIngredients)
         case .running:
-            action("가공 취소", phase: phase) {
-                if store.cancelProcessing(item) {
+            let contact = store.processingJobContact(for: item.machine)
+            action("가공 취소", phase: phase, contact: contact) {
+                if store.cancelProcessing(item, contact: contact) {
                     failure = nil
                 } else if case .running = store.processingPhase(for: item.machine, at: store.gameplayTime) {
                     failure = .running
@@ -258,25 +341,15 @@ struct GreenhouseProcessingView: View {
                 }
             }
         case .ready:
-            action("받기", phase: phase) {
-                switch store.claimProcessing(item) {
-                case .claimed, .notReady: failure = nil
-                case .boardFull: failure = .ready
-                }
+            let contact = store.processingJobContact(for: item.machine)
+            action("받기", phase: phase, contact: contact) {
+                store.claimProcessing(item, contact: contact)
             }
         }
     }
 
     private enum ActionPhase: Hashable {
         case idle, running, ready
-
-        var failureText: String {
-            switch self {
-            case .idle: "보드의 재료를 다시 확인해 주세요."
-            case .running: "재료를 돌려받으려면 보드나 창고에 두 칸이 필요해요."
-            case .ready: "보드에 빈 칸을 만들면 받을 수 있어요."
-            }
-        }
 
         init(_ phase: Processing.Phase) {
             switch phase {
@@ -290,20 +363,45 @@ struct GreenhouseProcessingView: View {
     private struct ActionID: Hashable {
         let item: ProcessedItem
         let phase: ActionPhase
+        let startRevision: Int?
+        let contact: GameStore.ProcessingJobContact?
     }
 
-    private func action(_ title: LocalizedStringKey, phase: ActionPhase, perform: @escaping () -> Void) -> some View {
-        BoundedClayAction(actionID: ActionID(item: item, phase: phase),
-                          style: ClayActionStyle(tone: .action, height: 44, surfaceTone: .mint),
+    private func action(_ title: LocalizedStringKey, phase: ActionPhase,
+                        contact: GameStore.ProcessingJobContact? = nil,
+                        perform: @escaping () -> Void) -> some View {
+        let startRevision = phase == .idle ? store.restoreRevision : nil
+        return BoundedClayAction(actionID: ActionID(item: item, phase: phase, startRevision: startRevision,
+                                                    contact: contact),
+                          style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum, surfaceTone: .mint),
                           isCurrent: {
             guard ActionPhase(store.processingPhase(for: item.machine, at: store.gameplayTime)) == phase else { return false }
             if phase == .idle {
-                return store.game.isProcessingUnlocked(item) && hasIngredients
+                return startRevision == store.restoreRevision
+                    && store.game.isProcessingUnlocked(item) && hasIngredients
             }
-            return store.game.processingItem(for: item.machine) == item
+            return contact == store.processingJobContact(for: item.machine)
+                && store.game.processingItem(for: item.machine) == item
+                && (phase != .ready || store.game.board.emptyCount > 0)
         }, action: perform) {
             Text(title)
         }
+    }
+}
+
+@MainActor
+final class KitchenRestartGuard {
+    private var deadlines: [String: ContinuousClock.Instant] = [:]
+
+    func recordCancellation(of outputID: String) {
+        let now = ContinuousClock.now
+        deadlines = deadlines.filter { $0.value > now }
+        deadlines[outputID] = now.advanced(by: .milliseconds(350))
+    }
+
+    func allowsStart(of outputID: String) -> Bool {
+        guard let deadline = deadlines[outputID] else { return true }
+        return ContinuousClock.now >= deadline
     }
 }
 
@@ -314,6 +412,8 @@ struct KitchenRecipeView: View {
     let machine: ProcessingMachine
     let openIngredient: (Cell) -> Void
     let openActiveRecipe: (Cell) -> Void
+    let restartGuard: KitchenRestartGuard
+    var catalogFocus: AccessibilityFocusState<Cell?>.Binding? = nil
 
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var failure: Failure?
@@ -325,7 +425,7 @@ struct KitchenRecipeView: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Theme.Spacing.small) {
             RecipeMaterialCard(title: machine.displayName) {
                 OrderProductArt(cell: output)
             }
@@ -334,42 +434,59 @@ struct KitchenRecipeView: View {
                 ingredientRow(requirement.cell, required: requirement.quantity)
             }
 
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                let timestamp = store.gameplayTime
-                let job = store.processingJob(for: machine, at: timestamp)
-                let unlocked = store.game.isKitchenProcessingUnlocked(outputID)
-                if !unlocked {
-                    Text("\(machine.unlockBuildingName) 완공 시 해금")
-                }
-                switch job {
-                case .kitchen(let active, let phase) where active == outputID:
-                    let actionPhase = ActionPhase(phase)
-                    Text(job.phaseText)
-                        .font(.footnote.monospacedDigit())
-                        .accessibilityAddTraits(.updatesFrequently)
-                    controls(for: actionPhase)
-                        .onChange(of: actionPhase) { _, _ in failure = nil }
-                    if case .cancellation(let message) = failure, actionPhase == .running {
-                        Text(message)
-                    } else if case .ready = failure, actionPhase == .ready {
-                        Text("보드에 빈 칸을 만들면 받을 수 있어요.")
-                            .accessibilityAddTraits(.updatesFrequently)
-                    }
-                case .kitchen(let active, _):
-                    if let cell = Cell(ingredientID: active), let name = job.displayName {
-                        activeJob(job, name: name) { openActiveRecipe(cell) }
-                    }
-                case .legacy(let active, _):
-                    activeJob(job, name: active.displayName) { openActiveRecipe(.processed(active)) }
-                case .idle:
-                    if unlocked {
-                        Text("가공 시간 \(Int(MergeGame.kitchenProcessingDuration))초")
-                            .font(.footnote.monospacedDigit())
-                        controls(for: .idle)
-                            .onChange(of: job) { _, _ in failure = nil }
-                        if case .idle = failure {
-                            Text("보드의 재료를 다시 확인해 주세요.")
+            Group {
+                if catalogFocus != nil {
+                    Text(ProcessingPresentation.durationText(MergeGame.kitchenProcessingDuration))
+                    RecipeUnlockCondition(
+                        condition: ProcessingPresentation.unlockText(for: machine),
+                        unlocked: store.game.isKitchenProcessingUnlocked(outputID)
+                    )
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let timestamp = store.gameplayTime
+                        let job = store.processingJob(for: machine, at: timestamp)
+                        let unlocked = store.game.isKitchenProcessingUnlocked(outputID)
+                        if !unlocked {
+                            Text(ProcessingPresentation.unlockText(for: machine))
+                        }
+                        switch job {
+                        case .kitchen(let active, let phase) where active == outputID:
+                            let actionPhase = ActionPhase(phase)
+                            let needsBoardSpace = actionPhase == .ready && store.game.board.emptyCount == 0
+                            Text(needsBoardSpace ? "가공 완료" : job.phaseText)
+                                .font(.footnote.monospacedDigit())
                                 .accessibilityAddTraits(.updatesFrequently)
+                                .onChange(of: actionPhase) { _, _ in failure = nil }
+                            if needsBoardSpace {
+                                Text(ProcessingPresentation.boardSpaceHint)
+                            } else {
+                                controls(for: actionPhase)
+                            }
+                            if case .cancellation(let message) = failure, actionPhase == .running {
+                                Text(message)
+                            }
+                        case .kitchen(let active, _):
+                            if let cell = Cell(ingredientID: active), let name = job.displayName {
+                                ActiveProcessingJobLink(job: job, name: name, emptyCount: store.game.board.emptyCount) {
+                                    openActiveRecipe(cell)
+                                }
+                            }
+                        case .legacy(let active, _):
+                            ActiveProcessingJobLink(job: job, name: active.displayName,
+                                                    emptyCount: store.game.board.emptyCount) {
+                                openActiveRecipe(.processed(active))
+                            }
+                        case .idle:
+                            if unlocked {
+                                Text(ProcessingPresentation.durationText(MergeGame.kitchenProcessingDuration))
+                                    .font(.footnote.monospacedDigit())
+                                controls(for: .idle)
+                                    .onChange(of: job) { _, _ in failure = nil }
+                                if case .idle = failure {
+                                    Text("보드의 재료를 다시 확인해 주세요.")
+                                        .accessibilityAddTraits(.updatesFrequently)
+                                }
+                            }
                         }
                     }
                 }
@@ -380,20 +497,16 @@ struct KitchenRecipeView: View {
         }
     }
 
-    private func activeJob(_ job: ProcessingJob, name: String, open: @escaping () -> Void) -> some View {
-        VStack(spacing: 8) {
-            Text("\(name) · \(job.phaseText)")
-                .accessibilityAddTraits(.updatesFrequently)
-            Button("\(name) 작업 보기", action: open)
-                .buttonStyle(ClayActionStyle(tone: .action, height: 44))
-        }
+    private func ingredientDetail(_ cell: Cell, required: Int) -> String {
+        if catalogFocus != nil { return "필요 \(required)개" }
+        let owned = store.boardCount(of: cell)
+        let missing = max(0, required - owned)
+        return "보드 \(owned) / 필요 \(required)" + (missing > 0 ? " · \(missing)개 부족" : " · 준비 완료")
     }
 
     @ViewBuilder
     private func ingredientRow(_ cell: Cell, required: Int) -> some View {
-        let owned = store.boardCount(of: cell)
-        let missing = max(0, required - owned)
-        let detail = "보드 \(owned) / 필요 \(required)" + (missing > 0 ? " · \(missing)개 부족" : " · 준비 완료")
+        let detail = ingredientDetail(cell, required: required)
         let name = cell.ingredientName
         let card = RecipeMaterialCard(title: name, detail: detail,
                                       symbol: OrderRecipePopup.opensRecipe(cell) && !textSize.isAccessibilitySize ? "chevron.right" : nil,
@@ -401,11 +514,15 @@ struct KitchenRecipeView: View {
             OrderProductArt(cell: cell)
         }
         if OrderRecipePopup.opensRecipe(cell) {
-            Button { openIngredient(cell) } label: { card }
+            Button { openIngredient(cell) } label: {
+                card.frame(minHeight: catalogFocus == nil ? nil : Theme.Touch.minimum)
+                    .contentShape(Rectangle())
+            }
                 .buttonStyle(ClayPressStyle(depth: 0))
                 .accessibilityLabel(name)
                 .accessibilityValue(detail)
                 .accessibilityHint("재료 제작법 보기")
+                .recipeIngredientFocus(catalogFocus, cell: cell)
         } else {
             card
                 .accessibilityElement(children: .ignore)
@@ -423,8 +540,11 @@ struct KitchenRecipeView: View {
             }
             .disabled(!hasIngredients)
         case .running:
-            action("가공 취소", phase: phase) {
-                if store.cancelKitchenProcessing(outputID) {
+            let contact = store.processingJobContact(for: machine)
+            action("가공 취소", phase: phase, contact: contact) {
+                if store.cancelKitchenProcessing(outputID, contact: contact) {
+                    // The start button replaces cancel in the same touch area.
+                    restartGuard.recordCancellation(of: outputID)
                     failure = nil
                 } else if case .kitchen(let active, .running) = store.processingJob(for: machine, at: store.gameplayTime), active == outputID {
                     let reserved = requirements.reduce(0) { count, requirement in
@@ -441,17 +561,15 @@ struct KitchenRecipeView: View {
                 }
             }
         case .ready:
-            action("받기", phase: phase) {
-                switch store.claimKitchenProcessing(outputID) {
-                case .claimed, .notReady: failure = nil
-                case .boardFull: failure = .ready
-                }
+            let contact = store.processingJobContact(for: machine)
+            action("받기", phase: phase, contact: contact) {
+                store.claimKitchenProcessing(outputID, contact: contact)
             }
         }
     }
 
     private enum Failure {
-        case idle, cancellation(String), ready
+        case idle, cancellation(String)
     }
 
     private enum ActionPhase: Hashable {
@@ -468,15 +586,28 @@ struct KitchenRecipeView: View {
     private struct ActionID: Hashable {
         let outputID: String
         let phase: ActionPhase
+        let startRevision: Int?
+        let contact: GameStore.ProcessingJobContact?
     }
 
-    private func action(_ title: LocalizedStringKey, phase: ActionPhase, perform: @escaping () -> Void) -> some View {
-        BoundedClayAction(actionID: ActionID(outputID: outputID, phase: phase),
-                          style: ClayActionStyle(tone: .action, height: 44, surfaceTone: .mint),
+    private func action(_ title: LocalizedStringKey, phase: ActionPhase,
+                        contact: GameStore.ProcessingJobContact? = nil,
+                        perform: @escaping () -> Void) -> some View {
+        let startRevision = phase == .idle ? store.restoreRevision : nil
+        return BoundedClayAction(actionID: ActionID(outputID: outputID, phase: phase, startRevision: startRevision,
+                                                    contact: contact),
+                          style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum, surfaceTone: .mint),
                           isCurrent: {
             switch (phase, store.processingJob(for: machine, at: store.gameplayTime)) {
-            case (.idle, .idle): store.game.isKitchenProcessingUnlocked(outputID) && hasIngredients
-            case (.running, .kitchen(let active, .running)), (.ready, .kitchen(let active, .ready)): active == outputID
+            case (.idle, .idle):
+                startRevision == store.restoreRevision
+                    && restartGuard.allowsStart(of: outputID)
+                    && store.game.isKitchenProcessingUnlocked(outputID) && hasIngredients
+            case (.running, .kitchen(let active, .running)):
+                active == outputID && contact == store.processingJobContact(for: machine)
+            case (.ready, .kitchen(let active, .ready)):
+                active == outputID && contact == store.processingJobContact(for: machine)
+                    && store.game.board.emptyCount > 0
             default: false
             }
         }, action: perform) {
@@ -489,48 +620,96 @@ struct KitchenRecipeView: View {
 /// 선택한 계열의 열린 단계만 보여 주고 현재 단계를 표시한다.
 struct HydroFarmIngredientRecipeView: View {
     let entry: ProductionEntry
+    var ownedCount: Int? = nil
+    let focus: AccessibilityFocusState<Cell?>.Binding
+    let openStage: (Cell) -> Void
+
+    private var currentStageAccessibilityValue: String {
+        guard entry.line == .vegetable, entry.isMaxLevel else { return "현재 단계" }
+        if let ownedCount {
+            return "현재 단계, 보유 \(ownedCount)개, 최고 단계예요"
+        }
+        return "현재 단계, 최고 단계예요"
+    }
 
     private var stages: [ProductionEntry] {
         HydroFarmStages.entries(line: entry.line, availableArtKeys: HydroFarmStages.bundledArtKeys)
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            // 현재 단계 숫자는 눈에 보이는 문구에만 붙인다. VoiceOver의 현재 단계는 아래 칸 하나만 읽는다.
-            Text("\(entry.line.generatorName) · 첫 묶음 이후 채소·과일 무작위 · 현재 \(entry.level)단계")
-                .accessibilityLabel("\(entry.line.generatorName) · 첫 묶음 이후 채소·과일 무작위")
-                .font(.subheadline)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            ProductionStageGrid(stages: stages, currentEntry: entry)
-        }
+        ProductionStageGrid(stages: stages.map(ProductionStageGrid.Stage.init),
+                            currentID: entry.id, currentStageAccessibilityValue: currentStageAccessibilityValue,
+                            focus: focus, openStage: openStage)
     }
 }
 
 struct ProductionStageGrid: View {
-    let stages: [ProductionEntry]
-    let currentEntry: ProductionEntry
+    struct Stage: Identifiable {
+        let id: String
+        let artKey: String
+        let label: String
+        let cell: Cell?
 
-    @Environment(\.dynamicTypeSize) private var textSize
+        init(_ entry: ProductionEntry) {
+            id = entry.id
+            artKey = entry.artKey
+            label = "\(entry.line.lineName) \(entry.level)단계 \(entry.name)"
+            cell = Cell(ingredientID: entry.id)
+        }
+
+        init(_ item: Item) {
+            id = item.assetName
+            artKey = item.assetName
+            label = "Lv\(item.level) \(item.name)"
+            cell = .item(item)
+        }
+    }
+
+    let stages: [Stage]
+    let currentID: String
+    var currentStageAccessibilityValue = "현재 단계"
+    let focus: AccessibilityFocusState<Cell?>.Binding
+    let openStage: (Cell) -> Void
 
     var body: some View {
-        let columnCount = textSize.isAccessibilitySize ? 2 : 4
-        let spacing: CGFloat = 8
-        let columns = Array(repeating: GridItem(.flexible(), spacing: spacing), count: columnCount)
+        let minimum = Theme.Touch.minimum
+        let spacing = Theme.Spacing.small
+        let columns = Array(repeating: GridItem(.flexible(minimum: minimum, maximum: 64), spacing: spacing), count: 4)
         LazyVGrid(columns: columns, spacing: spacing) {
-            ForEach(stages, id: \.id) { stage in
-                let current = stage.id == currentEntry.id
-                Color.clear.aspectRatio(1, contentMode: .fit)
-                    .overlay { ItemArt(name: stage.artKey).frame(width: 44, height: 44) }
-                    .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
-                              borderWidth: current ? 3 : 0)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(stage.line.lineName) \(stage.level)단계 \(stage.name)")
-                    .accessibilityValue(current ? "현재 단계" : "")
-                    .accessibilityAddTraits(current ? .isSelected : [])
+            ForEach(stages) { stage in
+                let current = stage.id == currentID
+                if !current, let cell = stage.cell {
+                    Button { openStage(cell) } label: {
+                        tile(stage, current: false)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ClayPressStyle(depth: 0))
+                    .accessibilityLabel(stage.label)
+                    .accessibilityHint("만드는 방법 보기")
+                    .accessibilityFocused(focus, equals: cell)
+                    .id(cell)
+                } else {
+                    tile(stage, current: current)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(stage.label)
+                        .accessibilityValue(current ? currentStageAccessibilityValue : "")
+                        .accessibilityAddTraits(current ? .isSelected : [])
+                }
             }
         }
-        .frame(maxWidth: CGFloat(columnCount) * 64 + CGFloat(columnCount - 1) * spacing)
+        .frame(maxWidth: 4 * 64 + 3 * spacing)
+    }
+
+    private func tile(_ stage: Stage, current: Bool) -> some View {
+        Color.clear.aspectRatio(1, contentMode: .fit)
+            .frame(minHeight: Theme.Touch.minimum)
+            .overlay {
+                ItemArt(name: stage.artKey)
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
+            }
+            .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
+                      borderWidth: current ? 3 : 0)
     }
 }
 
@@ -541,7 +720,7 @@ struct BeetRecipeView: View {
     private var sprout: Cell { Cell(ingredientID: "vegetable-2") ?? .empty }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Theme.Spacing.medium) {
             step(sprout, title: "새싹을 더블 터치",
                  detail: "에너지 \(DoubleTouchConversion.energyCost)개로 비트 새싹")
             arrow

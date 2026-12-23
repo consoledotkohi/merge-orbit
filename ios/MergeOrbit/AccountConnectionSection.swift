@@ -10,19 +10,10 @@ struct AccountConnectionSection: View {
     @State private var confirmsDisconnect = false
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var messageFocused: Bool
+    @FocusState private var keyFocused: Bool
     private let captionInk = Color(red: 110 / 255, green: 90 / 255, blue: 129 / 255)
 
     var body: some View {
-        #if DEBUG
-        connectionContent
-        #else
-        if model.isAvailable {
-            connectionContent
-        }
-        #endif
-    }
-
-    private var connectionContent: some View {
         let owner = presentation
         return VStack(alignment: .leading, spacing: 12) {
             Text("계정 연결")
@@ -42,14 +33,29 @@ struct AccountConnectionSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityFocused($messageFocused)
             }
-            if model.isBusy {
+            if model.isSavingManually {
                 ProgressView().accessibilityLabel("서버와 통신 중")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
-        .onChange(of: model.message) { messageFocused = true }
-        .onChange(of: scenePhase) { if scenePhase != .active { model.hideKey(in: presentation) } }
+        .onChange(of: model.message) {
+            guard model.owns(owner), model.message != nil else { return }
+            messageFocused = true
+        }
+        .onChange(of: model.repeatedErrorID) {
+            guard model.owns(owner), model.repeatedErrorID != nil,
+                  let message = model.message else { return }
+            AccessibilityNotification.Announcement(message).post()
+        }
+        .onChange(of: scenePhase) {
+            guard scenePhase != .active else { return }
+            model.hideKey(in: presentation)
+            if entersKey {
+                model.cancelConnection(in: presentation)
+                clearKeyInput()
+            }
+        }
         .onChange(of: model.isLinked) {
             if model.isLinked { clearKeyInput() }
         }
@@ -104,52 +110,72 @@ struct AccountConnectionSection: View {
 
     @ViewBuilder
     private func unlinked(in owner: UUID?) -> some View {
-        note("계정을 연결해도 지금 저장은 바뀌지 않아요. 저장과 불러오기는 직접 눌러야 해요.")
+        note("새 계정을 만들면 지금 진행을 서버에 저장해요. 기존 복구키로 연결하면 기기와 서버의 저장은 그대로예요.")
         if entersKey {
+            Text("복구키").font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
             SecureField("복구키 43자", text: $keyInput)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .textContentType(.password)
                 .font(.body.monospaced())
+                .privacySensitive()
+                .focused($keyFocused)
                 .padding(12)
                 .frame(minHeight: 44)
                 .clayTile(fill: ToyPlanetPanels.lavender)
-            HStack(spacing: 8) {
-                action("취소", tone: .grey) {
-                    model.cancelConnection(in: owner)
-                    clearKeyInput()
-                }
-                action("연결", enabled: !keyInput.isEmpty && !model.isBusy) {
-                    model.connect(existingKey: keyInput, in: owner)
-                }
+                .onAppear { keyFocused = true }
+            action("복구키로 연결", enabled: !keyInput.isEmpty && !model.isBusy) {
+                keyFocused = false
+                model.connect(existingKey: keyInput, in: owner)
+            }
+            action("복구키 입력 취소", tone: .grey) {
+                model.cancelConnection(in: owner)
+                clearKeyInput()
             }
         } else {
-            action("새 계정 만들기", enabled: !model.isBusy) { model.createAccount(in: owner) }
-            action("기존 복구키 입력", tone: .sky, enabled: !model.isBusy) { entersKey = true }
+            action("새 계정 만들고 지금 진행 저장", enabled: !model.isBusy) {
+                model.createAccountAndSave(store: store, in: owner)
+            }
+            action("기존 복구키로 연결", tone: .sky, enabled: !model.isBusy) { entersKey = true }
         }
     }
 
     @ViewBuilder
     private func linked(in owner: UUID?) -> some View {
-        note("연결됨 · 서버 저장과 불러오기는 직접 눌러야 해요.")
-        action("서버에 저장", enabled: !model.isBusy) { model.save(store: store, in: owner) }
-        action("서버에서 불러오기", tone: .sky, enabled: !model.isBusy) { model.prepareLoad(in: owner) }
+        if model.needsFirstSave {
+            note(model.isBusy
+                 ? "첫 서버 저장을 확인하고 있어요."
+                 : "첫 서버 저장을 확인하지 못했어요. 이 기기의 진행과 복구키는 보관돼 있어요.")
+        } else if model.automaticBackupStatus == .off {
+            note("연결됨 · 서버 저장과 불러오기는 직접 눌러야 해요.")
+        }
+        automaticBackup(in: owner)
+        action(model.needsFirstSave ? "첫 저장 다시 시도" : "서버에 저장", enabled: !model.isBusy) {
+            model.hideKey(in: owner)
+            model.save(store: store, in: owner)
+        }
+        action("서버에서 불러오기", tone: .sky, enabled: !model.isBusy) {
+            model.hideKey(in: owner)
+            model.prepareLoad(in: owner)
+        }
         if model.owns(owner), let key = model.revealedKey {
             VStack(alignment: .leading, spacing: 8) {
                 Text("복구키").font(.subheadline.weight(.semibold))
                 Text(key)
                     .font(.body.monospaced())
+                    .accessibilityHidden(true)
                     .privacySensitive()
                     .fixedSize(horizontal: false, vertical: true)
                 note("다른 사람에게 보여 주지 마세요. 이 키가 있으면 저장을 불러올 수 있어요.")
-                HStack(spacing: 8) {
-                    action("복사", tone: .sky) {
+                VStack(alignment: .leading, spacing: 8) {
+                    action("복구키 복사", tone: .sky) {
                         guard model.owns(owner), model.revealedKey == key else { return }
                         UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: key]],
                                                       options: [.localOnly: true,
                                                                 .expirationDate: Date().addingTimeInterval(60)])
                     }
-                    action("숨기기", tone: .grey) { model.hideKey(in: owner) }
+                    action("복구키 숨기기", tone: .grey) { model.hideKey(in: owner) }
                 }
             }
             .padding(12)
@@ -158,10 +184,30 @@ struct AccountConnectionSection: View {
         } else {
             action("복구키 보기", tone: .grey) { model.revealKey(in: owner) }
         }
-        action("연결 해제", tone: .grey) { confirmsDisconnect = true }
+        action("연결 해제", tone: .grey, enabled: !model.isSavingManually) {
+            model.hideKey(in: owner)
+            confirmsDisconnect = true
+        }
+    }
+
+    @ViewBuilder
+    private func automaticBackup(in owner: UUID?) -> some View {
+        let status = model.automaticBackupStatus
+        let enabled = status != .off
+        switch status {
+        case .off: note("자동 백업을 켜면 이 기기에 저장된 새 진행을 서버에도 보관해요.")
+        case .ready: note("자동 백업 켜짐")
+        case .pending: note("자동 백업 대기 중")
+        case .needsConfirmation: note("자동 백업을 계속하려면 서버 저장 또는 불러오기를 확인해 주세요.")
+        }
+        action(enabled ? "자동 백업 끄기" : "자동 백업 켜기", tone: .grey,
+               enabled: !model.isSavingManually) {
+            model.setAutomaticBackup(!enabled, in: owner)
+        }
     }
 
     private func clearKeyInput() {
+        keyFocused = false
         entersKey = false
         keyInput = ""
     }

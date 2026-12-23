@@ -2,39 +2,106 @@ import SwiftUI
 import UIKit
 import MergeOrbitCore
 
-enum CooldownFocus: Hashable { case info, overlay, confirmation, sale, saleConfirmation }
+private enum EnergyReturnFocus: Hashable { case hud, summary, title }
+
+private struct EnergyFocusReturn: Equatable {
+    let session: UUID
+    let revision: Int
+    let origin: EnergyReturnFocus?
+
+    func target(summaryVisible: Bool, hudVisible: Bool, titleVisible: Bool) -> EnergyReturnFocus? {
+        if origin == .hud, hudVisible { return .hud }
+        if summaryVisible { return .summary }
+        if hudVisible { return .hud }
+        return titleVisible ? .title : nil
+    }
+}
+
+private struct StarlightPresentation {
+    let id = UUID()
+    let revision: Int
+    let position: BoardPosition
+    let pieceID: Int?
+    var returnsFocus: Bool
+}
+
+private struct FirstGuideFocusReturn: Equatable {
+    let id = UUID()
+    let revision: Int
+}
+
+enum ShopEntryFocus: Hashable { case shop, diamonds }
+
+enum CooldownFocus: Hashable { case info, overlay, confirmation, sale, saleConfirmation, energyHUD, energyTitle }
 
 /** S1 머지 화면: 위 줄 → 주문 줄 → 보드 → 아래 줄 */
 struct MergeScreen: View {
+    private struct SaleConfirmation {
+        let id = UUID()
+        let value: ItemSaleQuote
+        let restoreRevision: Int
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var cooldownFocus: CooldownFocus?
+    @State private var catalogOriginRevision: Int?
     @AccessibilityFocusState private var creditsFocus: CreditsFocus?
+    @State private var energySession = UUID()
+    @State private var energyOrigin: EnergyReturnFocus?
+    @State private var energyFocusReturn: EnergyFocusReturn?
     @State private var showsCredits = false
     @State private var cooldownConfirmation: ClayConfirmation<CooldownSkipQuote>?
-    @State private var saleConfirmation: ClayConfirmation<ItemSaleQuote>?
+    @State private var saleConfirmation: SaleConfirmation?
+    @State private var lastSaleTap: (point: CGPoint, expires: ContinuousClock.Instant)?
+    @GestureState private var isSaleConfirmPressed = false
     private let store: GameStore
     @State private var boardFrame = CGRect.zero
+    @State private var guideInfoFrame = CGRect.zero
+    @State private var guideSkippedRevision: Int?
+    @State private var firstGuideFocusReturn: FirstGuideFocusReturn?
+    @State private var boardInputGeneration = UUID()
     @State private var receipt: Receipt?
+    @State private var memoryRevision: Int?
+    @State private var recalledRevision: Int?
     @State private var creditsCenter: CGPoint?
     @State private var batchBonus: OrderBatchCompletion?
+    @AccessibilityFocusState private var boardCellFocus: BoardPosition?
+    @State private var starlightPresentation: StarlightPresentation?
+    @State private var starlightRestoreFocusRevision: Int?
+    @State private var storageOriginRevision: Int?
+    @AccessibilityFocusState(for: .voiceOver) private var storageEntryFocused: Bool
+    @AccessibilityFocusState(for: .voiceOver) private var profileFocused: Bool
     @State private var page: StationPage?
-    @State private var dockingOrderID: Int?
-    @State private var orderToReveal: Int?
+    @State private var presentedRestoreRevision: Int
+    @State private var isRestoredVillageCover = false
+    @State private var shopOrigin: (entry: ShopEntryFocus, revision: Int)?
+    @AccessibilityFocusState(for: .voiceOver) private var shopEntryFocus: ShopEntryFocus?
+    @State private var showsRestoredVillage: Bool
+    @State private var dockingOrder: DockingOrderReveal?
+    @State private var revealedDockingOrder: DockingOrderReveal?
     @State private var storageFrame: CGRect = .zero
     @State private var dragLocation: CGPoint?
     @State private var isRecipeOpen = false
+    @State private var orderModalOpen = false
+    @State private var affinityFocusReturn: Int?
+    @State private var villageAffinityEntryRevision: Int?
+    @AccessibilityFocusState private var orderHeadingFocused: Bool
 
     init(store: GameStore) {
         self.store = store
-        _page = State(initialValue: store.playLocation == .village ? .village : nil)
+        _presentedRestoreRevision = State(initialValue: store.restoreRevision)
+        let restoresVillage = store.playLocation == .village
+        _page = State(initialValue: restoresVillage ? .village : nil)
+        _showsRestoredVillage = State(initialValue: restoresVillage)
     }
 
     var body: some View {
         GeometryReader { proxy in
+            let goal = FirstLight.goal(in: store.game, displayedCredits: displayedCredits)
             let layout = StationLayout(size: proxy.size, displayScale: displayScale,
-                                       safeBottom: proxy.safeAreaInsets.bottom)
+                                       safeBottom: proxy.safeAreaInsets.bottom, goal: goal)
             if layout.needsScroll {
                 ScrollView {
                     station(layout)
@@ -69,25 +136,77 @@ struct MergeScreen: View {
                 }
             }
         }
+        .opacity(hidesBoardForVillageRestore ? 0 : 1)
+        .allowsHitTesting(!blocksBoardForRestorePresentation)
+        .accessibilityHidden(blocksBoardForRestorePresentation)
         .onChange(of: canInspectCredits) { _, available in
             if !available { showsCredits = false }
         }
         // 모달·비활성·이탈 중에는 더블 터치 첫 탭 기록을 이어 가지 않는다.
         .onChange(of: boardInputPaused) { _, paused in
-            if paused { store.resetDoubleTouch() }
+            if paused {
+                revealedDockingOrder = nil
+                firstGuideFocusReturn = nil
+                memoryRevision = nil
+                invalidateBoardInput()
+            }
+        }
+        .onChange(of: starlightFocusObscured) { _, obscured in
+            if obscured { invalidateStarlightFocus() }
         }
         .onChange(of: store.restoreRevision) {
+            if page == .profile || showsRestoredVillage {
+                showsRestoredVillage = false
+                page = nil
+                presentRestoredLocation()
+            } else if page == .village {
+                // Wait for the village cover to leave before presenting the intro.
+                page = nil
+            }
+            prepareStarlightRestoreFocus()
+            boardCellFocus = nil
+            storageOriginRevision = nil
+            storageEntryFocused = false
+            shopOrigin = nil
+            shopEntryFocus = nil
+            firstGuideFocusReturn = nil
+            memoryRevision = nil
+            recalledRevision = nil
             receipt = nil
             batchBonus = nil
             cooldownConfirmation = nil
             saleConfirmation = nil
+            lastSaleTap = nil
             showsCredits = false
-            dockingOrderID = nil
-            orderToReveal = nil
+            dockingOrder = nil
+            revealedDockingOrder = nil
             dragLocation = nil
             isRecipeOpen = false
+            orderModalOpen = false
+            orderHeadingFocused = false
+            energyFocusReturn = nil
+            energyOrigin = nil
+            invalidateBoardInput()
         }
-        .onDisappear { store.resetDoubleTouch() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            invalidateStarlightFocus()
+            shopOrigin = nil
+            firstGuideFocusReturn = nil
+            invalidateBoardInput()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
+            invalidateStarlightFocus()
+            shopOrigin = nil
+            firstGuideFocusReturn = nil
+            invalidateBoardInput()
+        }
+        .onDisappear {
+            invalidateStarlightFocus()
+            storageOriginRevision = nil
+            firstGuideFocusReturn = nil
+            memoryRevision = nil
+            invalidateBoardInput()
+        }
         .onChange(of: showsCredits) { _, visible in
             if !visible { creditsFocus = canInspectCredits ? .chip : nil }
         }
@@ -103,114 +222,389 @@ struct MergeScreen: View {
                 .allowsHitTesting(false)
         }
         .preferredColorScheme(.dark)
+        .allowsHitTesting(page != .profile)
+        .accessibilityHidden(page == .profile)
+        .overlay {
+            if page == .profile {
+                let revision = store.restoreRevision
+                ProfilePopup(store: store) {
+                    guard page == .profile, store.restoreRevision == revision else { return }
+                    page = nil
+                    Task { @MainActor in
+                        await Task.yield()
+                        if revision == store.restoreRevision && !boardInputPaused { profileFocused = true }
+                    }
+                }
+            }
+        }
+        .opacity(showsRestoredVillage ? 0 : 1)
+        .allowsHitTesting(!showsRestoredVillage)
+        .accessibilityHidden(showsRestoredVillage)
+        .overlay {
+            if showsRestoredVillage {
+                // Restore directly in the root hierarchy before exposing any board controls.
+                VillageScreen(store: store, onFirstDockingRepair: reserveDockingOrder) {
+                    store.setPlayLocation(.board)
+                    page = nil
+                    showsRestoredVillage = false
+                    revealDockingOrder()
+                }
+                .environment(\.colorScheme, .light)
+            }
+        }
     }
 
     private func orderNavigation(_ layout: StationLayout) -> some View {
         let available = store.game.buildableBuildingCount(displayedCredits: displayedCredits)
         let side = layout.navigationSide
-        let faceInset: CGFloat = side < 46 ? 1 : 0
-        let ticketBleed = store.game.station.orders.isEmpty ? 0
-            : OrderStrip.ticketBottomBleed(ticketHeight: layout.ticketHeight)
-        return VStack(spacing: 0) {
-            ToyPlanetButton(kind: .shop, compact: layout.compact, iconOnly: true, faceInset: faceInset) {
-                page = .shop
+        return HStack(spacing: layout.controlGap) {
+            OrderNavigationButton(asset: "toy-planet-hud-shop-bag", label: "상점", side: side) {
+                openShop(from: .shop)
             }
-            .frame(width: side, height: side)
-            Spacer(minLength: 0)
-            ToyPlanetButton(kind: .village, compact: layout.compact, iconOnly: true,
-                            badge: available > 0 ? String(available) : nil,
-                            highlighted: BoardGuidance.next(store.game, now: store.now).village, faceInset: faceInset) {
+            .accessibilityFocused($shopEntryFocus, equals: .shop)
+            OrderNavigationButton(asset: "toy-planet-village", label: "마을", side: side,
+                                  badge: available > 0 ? available : nil,
+                                  highlighted: BoardGuidance.next(store.game, now: store.now).village) {
                 openVillage()
             }
-            .frame(width: side, height: side)
         }
-        .frame(width: side, height: layout.orderHeight + ticketBleed + 2 * faceInset)
-        .offset(y: -faceInset)
-        .frame(width: layout.navigationWidth, height: layout.orderHeight, alignment: .topLeading)
+        .padding(.top, OrderCounterLayout.headroom)
     }
 
     private var firstSteps: String? {
-        BoardGuidance.next(store.game, now: store.now).message
+        let game = store.game
+        if game.board.emptyCount == 0 { return BoardGuidance.space(game, now: store.now).message }
+        guard game.guidesGate || game.guidesGreenhouse else { return nil }
+        if game.guidesGreenhouse {
+            guard let cost = game.buildings.first(where: { $0.id == 12 })?.cost else { return nil }
+            let missing = cost - game.station.credits
+            return missing > 0 ? "다음은 온실이에요! 손님에게 납품해 금화 \(missing)개를 더 모아요."
+                : "마을에서 온실을 업그레이드해 보세요."
+        }
+        if let gate = game.buildings.first, game.canBuild(gate) {
+            return "왼쪽 마을 버튼을 눌러 금화 18개로 도킹 게이트를 완성해요."
+        }
+        let orders = game.displayOrders
+        if let ready = orders.first(where: { $0.isReady(on: game.board) }) {
+            return "\(ready.guestName)의 체크를 눌러 납품하고 금화를 받아요."
+        }
+        let ore = game.board.count(of: Item(chain: .miner, level: 2))
+        let rocks = game.board.count(of: Item(chain: .miner, level: 1))
+        if ore >= 2 && orders.contains(where: { $0.id == 2 }) {
+            return "철광석 두 개를 겹쳐 금속판을 만들어요."
+        }
+        if orders.contains(where: FirstLight.isOreRequest) {
+            if let step = FirstBoardStep.next(in: game) { return instruction(for: step) }
+            if game.energy.current < game.multiplier.energyCost {
+                return "에너지가 부족해요. 회복 후 채굴해요."
+            }
+            return "채굴기를 눌러 돌조각을 꺼내요."
+        }
+        if rocks >= 2 { return "돌조각을 다른 돌조각 위로 끌어요." }
+        if orders.contains(where: { $0.id == 2 }) {
+            return "철광석 두 개를 합치면 금속판! 주문 그림을 누르면 제작법이 열려요."
+        }
+        return "수경 농장에서 씨앗을 꺼내 합쳐요. 주문 그림을 눌러 제작법을 확인해요."
     }
 
-    private var canShowBoardGuide: Bool {
-        receipt == nil && batchBonus == nil &&
-            BoardLayout.allPositions.filter { $0.row < 2 }.allSatisfy { store.game.board[$0] == .sealed }
+    private func gateLabel(_ line: FirstLight.GateProgress.Line) -> some View {
+        // Measure each candidate at its natural width. Only the last resort may shrink.
+        ViewThatFits(in: .horizontal) {
+            Text(line.preferred).fixedSize(horizontal: true, vertical: false)
+            Text(line.shorter).fixedSize(horizontal: true, vertical: false)
+            Text(line.narrow).fixedSize(horizontal: true, vertical: false)
+            Text(line.fallback).minimumScaleFactor(0.75)
+        }
+        .font(.jua(.footnote))
+        .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private func goalRow(_ layout: StationLayout, revision: Int) -> some View {
+        if let goal = layout.goal {
+            // Reserve space even during settlement so the receipt and drag coordinates stay fixed.
+            let discovery = receipt == nil && !store.isEnergyPanelOpen
+                ? store.discoveryBanner : nil
+            let memory = memoryRevision == revision
+            let detail = memory ? FirstLight.memory : discovery.map { "도감에 추가 · \($0.name) Lv\($0.level)" }
+            VStack(spacing: 1) {
+                if let gate = FirstLight.GateProgress(in: store.game, displayedCredits: displayedCredits) {
+                    let singleRow = layout.goalHeight < 40
+                    gateLabel(gate.line(memory: singleRow && memory, discovery: singleRow ? discovery : nil))
+                    if !singleRow, let detail {
+                        Text(detail).font(.jua(.footnote)).lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                } else {
+                    VStack(spacing: 1) {
+                        if layout.goalHeight < 40, let discovery,
+                           let shortGoal = FirstLight.goal(in: store.game, displayedCredits: displayedCredits, compact: true) {
+                            Text("\(shortGoal) · 도감 +\(discovery.name) Lv\(discovery.level)").font(.caption.bold())
+                        } else {
+                            Text(goal).font(.jua(.footnote))
+                            if let detail { Text(detail).font(.caption.bold()) }
+                        }
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                }
+            }
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .padding(.horizontal, 5)
+            .frame(width: layout.width, height: layout.goalHeight)
+            .background(ToyPlanetSurface.cream, in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(memory ? goal : [goal, detail].compactMap { $0 }.joined(separator: ". "))
+            .accessibilityFocused($cooldownFocus, equals: .energyTitle)
+            .task(id: memoryRevision) {
+                guard memoryRevision == revision else { return }
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, store.restoreRevision == revision else { return }
+                memoryRevision = nil
+            }
+        }
+    }
+
+    private func instruction(for step: FirstBoardStep) -> String {
+        switch step {
+        case .produce: "비보 · 철광석 주문이 왔어요. 채굴기를 눌러요."
+        case .unlock: "돌조각을 잠긴 돌조각 위로 끌어요."
+        }
+    }
+
+    private func invalidateBoardInput() {
+        boardInputGeneration = UUID()
+        store.resetDoubleTouch()
+    }
+
+    private func focusedStep(_ layout: StationLayout) -> FirstBoardStep? {
+        let grid = BoardGrid(side: layout.cellSide, displayScale: displayScale)
+        let tolerance = 0.5 / max(1, displayScale)
+        guard !boardInputPaused, guideSkippedRevision != store.restoreRevision,
+              !layout.needsScroll, grid.artSide >= StationLayout.minimumTouch,
+              guideInfoFrame.width >= 128, guideInfoFrame.height >= StationLayout.minimumTouch,
+              abs(boardFrame.width - grid.size.width) < tolerance,
+              abs(boardFrame.height - grid.size.height) < tolerance,
+              store.game.displayOrders.contains(where: FirstLight.isOreRequest),
+              !store.game.buildings.contains(where: { $0.id == 11 && store.game.canBuild($0) }),
+              !store.isSorting else { return nil }
+        return FirstBoardStep.next(in: store.game)
+    }
+
+    private func guidanceDim(_ step: FirstBoardStep, layout: StationLayout) -> some View {
+        let grid = BoardGrid(origin: boardFrame.origin, side: layout.cellSide, displayScale: displayScale)
+        return ModalBackdrop()
+            .mask {
+                GeometryReader { geometry in
+                    Path { path in
+                        path.addRect(CGRect(origin: .zero, size: geometry.size))
+                        for position in [step.source, step.target].compactMap({ $0 }) {
+                            path.addRect(grid.touchBounds(at: position))
+                        }
+                        if layout.goalHeight > 0 {
+                            path.addRect(CGRect(x: 0, y: StationLayout.minimumTouch,
+                                                width: layout.width, height: layout.goalHeight))
+                        }
+                        path.addRect(CGRect(x: 0, y: 0, width: StationLayout.minimumTouch, height: StationLayout.minimumTouch))
+                        path.addRect(guideInfoFrame)
+                    }
+                    .fill(style: FillStyle(eoFill: true))
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func station(_ layout: StationLayout) -> some View {
         let revision = store.restoreRevision
-        return VStack(spacing: 0) {
+        let energySession = self.energySession
+        let affinityPresentation = stationAffinityPresentation
+        let affinityFocusRevision = canReturnAffinityFocus ? affinityFocusReturn : nil
+        let generation = boardInputGeneration
+        let step = focusedStep(layout)
+        let inputFrame = boardFrame
+        let infoFrame = guideInfoFrame
+        let sourcePiece = step.flatMap { store.pieceID(at: $0.source) }
+        let sourceCell = step.map { store.game.board[$0.source] }
+        let restoreAfterGuide = {
+            guard revision == store.restoreRevision, !boardInputPaused,
+                  UIAccessibility.isVoiceOverRunning else { return }
+            firstGuideFocusReturn = FirstGuideFocusReturn(revision: revision)
+        }
+        let skipGuide = {
+            guard step != nil, step == focusedStep(layout),
+                  revision == store.restoreRevision, generation == boardInputGeneration else { return }
+            guideSkippedRevision = revision
+            restoreAfterGuide()
+            invalidateBoardInput()
+        }
+        let controls = VStack(spacing: 0) {
             StationHUD(store: store, width: layout.width, spacing: layout.controlGap, showsMultiplier: true,
-                       onProfile: { page = .profile },
-                       onEnergy: { store.isEnergyPanelOpen.toggle() },
-                       onMatter: { page = .matter },
+                       profileOnly: step != nil, profileFocus: $profileFocused,
+                       onProfile: {
+                           guard revision == store.restoreRevision, !boardInputPaused else { return }
+                           profileFocused = false
+                           openStationPage(.profile)
+                       },
+                       onEnergy: { openEnergy(from: .hud) },
+                       onMatter: { openShop(from: .diamonds) },
                        isNavigationCurrent: {
-                           page == nil && store.cooldownPosition == nil && cooldownConfirmation == nil
+                           page == nil && store.cooldownPosition == nil
+                               && cooldownConfirmation == nil
                                && saleConfirmation == nil
                        },
                        creditsOverride: displayedCredits,
                        onCreditsCenterChange: { creditsCenter = $0 },
-                       onCredits: { showsCredits = true },
+                       onCredits: {
+                           invalidateStarlightFocus()
+                           showsCredits = true
+                       },
                        isCreditsCurrent: { canInspectCredits && !showsCredits },
-                       creditsFocus: $creditsFocus)
+                       creditsFocus: $creditsFocus, energyReturnFocus: $cooldownFocus,
+                       shopEntryFocus: $shopEntryFocus)
                 .id(revision)
                 .frame(width: layout.width, height: StationLayout.minimumTouch)
+            if layout.goal != nil {
+                goalRow(layout, revision: revision)
+            } else {
+                Color.clear.frame(height: layout.goalHeight)
+                    .accessibilityHidden(true)
+            }
             HStack(alignment: .top, spacing: layout.controlGap) {
                 orderNavigation(layout)
-                if store.game.station.orders.isEmpty {
-                    StationHeader(store: store)
-                        .frame(height: layout.orderHeight)
-                } else {
-                    OrderStrip(store: store, portraitHeight: layout.portraitHeight,
-                               ticketHeight: layout.ticketHeight, orderToReveal: $orderToReveal,
-                               promotionSuspended: dragLocation != nil || showsCredits || !canInspectCredits) {
+                ZStack {
+                    OrderStrip(store: store, panelHeight: layout.navigationSide, orderToReveal: dockingOrderBinding,
+                               promotionSuspended: step != nil || dragLocation != nil || showsCredits || !canInspectCredits,
+                               isStationInputCurrent: { focusedStep(layout) == nil },
+                               onModalVisibility: { visible in
+                                   guard revision == store.restoreRevision else { return }
+                                   orderModalOpen = visible
+                                   if visible {
+                                       invalidateStarlightFocus()
+                                       orderHeadingFocused = false
+                                   }
+                               },
+                               focusOrderHeading: {
+                                   guard revision == store.restoreRevision else { return }
+                                   orderHeadingFocused = true
+                               }) {
                         guard revision == store.restoreRevision else { return }
                         presentDelivery($0, layout: layout)
                     }
                     .id(revision)
+                    if store.game.displayOrders.isEmpty && store.game.pendingItemRewards.isEmpty {
+                        StationHeader(store: store)
+                            .frame(height: layout.orderHeight)
+                            .accessibilityElement(children: .contain)
+                            .accessibilityLabel("주문")
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityFocused($orderHeadingFocused)
+                    }
                 }
             }
             .frame(width: layout.width)
+            .allowsHitTesting(step == nil)
+            .accessibilityHidden(step != nil)
             .padding(.top, layout.rowGap)
             BoardView(
                 store: store,
                 cellSide: layout.cellSide,
                 boardFrame: $boardFrame,
                 onDropOutside: { position, point in
+                    guard !boardInputPaused, revision == store.restoreRevision,
+                          generation == boardInputGeneration, focusedStep(layout) == nil else { return }
                     if isOverStorage(point) { store.store(from: position) }
                 },
-                onDragMove: { dragLocation = $0 }
+                onDragMove: { dragLocation = $0 },
+                ignoresTap: { point, bounds in
+                    guard let lastSaleTap, ContinuousClock.now < lastSaleTap.expires else { return false }
+                    // At a tile edge SwiftUI can send the exact same contact to its neighbour.
+                    let distance = hypot(point.x - lastSaleTap.point.x, point.y - lastSaleTap.point.y)
+                    return distance <= 1 || (distance <= 10 && bounds.contains(lastSaleTap.point))
+                },
+                firstStep: step,
+                inputAllowed: !boardInputPaused,
+                inputGeneration: generation,
+                isInputCurrent: {
+                    guard !boardInputPaused, revision == store.restoreRevision,
+                          generation == boardInputGeneration, step == focusedStep(layout) else { return false }
+                    guard let step else { return true }
+                    return inputFrame == boardFrame && infoFrame == guideInfoFrame
+                        && sourcePiece == store.pieceID(at: step.source)
+                        && sourceCell == store.game.board[step.source]
+                },
+                onFirstGuideCompleted: restoreAfterGuide,
+                cellFocus: $boardCellFocus
             )
             .id(revision)
-            .frame(width: layout.width, height: layout.boardHeight)
-            .overlay(alignment: .top) {
-                if canShowBoardGuide, let message = store.toast ?? firstSteps {
-                    ClayMessage(text: message)
-                    .padding(.horizontal, 10).padding(.top, 6)
-                    .allowsHitTesting(false)
-                }
-            }
-            .padding(.top, layout.rowGap)
+            .frame(width: layout.boardWidth, height: layout.boardHeight)
+            .padding(.top, layout.boardGap)
             .task(id: batchBonus?.number) {
                 guard batchBonus != nil else { return }
                 try? await Task.sleep(for: .milliseconds(1_200))
                 guard !Task.isCancelled, revision == store.restoreRevision else { return }
                 batchBonus = nil
             }
-            BottomBar(page: $page, store: store, layout: layout,
+            BottomBar(openCatalog: {
+                          guard revision == store.restoreRevision, page == nil else { return }
+                          catalogOriginRevision = revision
+                          cooldownFocus = nil
+                          openStationPage(.catalog)
+                      }, store: store, layout: layout,
                       isStorageHighlighted: dragLocation.map(isOverStorage) ?? false,
+                      storageEntryFocused: $storageEntryFocused,
+                      onStorageOpen: {
+                          invalidateStarlightFocus()
+                          storageOriginRevision = store.restoreRevision
+                          storageEntryFocused = false
+                      },
+                      canSort: {
+                          revision == store.restoreRevision && dragLocation == nil && focusedStep(layout) == nil
+                      },
+                      sortBoard: {
+                          guard revision == store.restoreRevision,
+                                dragLocation == nil, focusedStep(layout) == nil else { return }
+                          store.sortBoard()
+                      },
+                      canUseProcessingControls: {
+                          revision == store.restoreRevision && !boardInputPaused
+                              && dragLocation == nil && focusedStep(layout) == nil
+                      },
+                      focusGuide: step != nil,
+                      guideMessage: boardInputPaused || (step == nil && store.selected != nil) ? nil
+                          : step.map(instruction(for:)) ?? firstSteps,
+                      skipGuide: skipGuide, guideInfoFrame: $guideInfoFrame,
                       cooldownFocus: $cooldownFocus, openCooldownConfirmation: openCooldownConfirmation,
                       openSaleConfirmation: openSaleConfirmation,
-                      onRecipeVisibility: { isRecipeOpen = $0 })
+                      openEnergy: { openEnergy(from: .summary) },
+                      onRecipeVisibility: { visible in
+                          guard revision == store.restoreRevision else { return }
+                          if visible { invalidateStarlightFocus() }
+                          isRecipeOpen = visible
+                      })
                 .id(revision)
                 .frame(width: layout.width, height: layout.footerHeight)
-                .padding(.top, StationLayout.boardFooterGap)
+                .padding(.top, layout.footerGap)
         }
+        let guidedControls = controls.overlay {
+            if let step { guidanceDim(step, layout: layout) }
+        }
+        .onChange(of: step) { _, next in
+            if next != nil { firstGuideFocusReturn = nil }
+            invalidateBoardInput()
+        }
+        .onChange(of: boardFrame) { invalidateBoardInput() }
+        .onChange(of: guideInfoFrame) { invalidateBoardInput() }
         .overlay {
             if let receipt, !reduced {
                 RewardFlight(receipt: receipt, creditsCenter: creditsCenter ?? receipt.guest)
                     .id(receipt.delivery.order.id)
+                    .mask {
+                        VStack(spacing: 0) {
+                            Color.white.frame(height: StationLayout.minimumTouch)
+                            Color.clear.frame(height: layout.goalHeight)
+                            Color.white
+                        }
+                    }
             }
         }
         .overlay(alignment: .top) {
@@ -220,11 +614,11 @@ struct MergeScreen: View {
                     .padding(.top, boardFrame.minY + 4)
             }
         }
-        .coordinateSpace(name: "station")
+        let stationContent = guidedControls.coordinateSpace(name: "station")
         .overlay(alignment: .top) {
             ZStack {
-                if let item = store.discoveryBanner, !store.isEnergyPanelOpen {
-                    DiscoveryBanner(item: item).padding(.top, 2)
+                if layout.goal == nil, let item = store.discoveryBanner, !store.isEnergyPanelOpen {
+                    DiscoveryBanner(item: item).padding(.top, 50)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -237,7 +631,12 @@ struct MergeScreen: View {
             ZStack {
                 if store.isEnergyPanelOpen {
                     ModalBackdrop()
-                    EnergyPanel(store: store)
+                    EnergyPanel(store: store, isCurrent: {
+                        isEnergyPanelCurrent(session: energySession, revision: revision)
+                    }, onClose: {
+                        closeEnergy(session: energySession, revision: revision)
+                    })
+                        .id(energySession)
                         .id(revision)
                         .padding(.top, 42)
                         .padding(.bottom, layout.footerHeight)
@@ -248,15 +647,34 @@ struct MergeScreen: View {
         }
         .overlay {
             ZStack {
-                if let message = store.toast, !store.isEnergyPanelOpen,
-                   !canShowBoardGuide {
-                    ClayMessage(text: message).padding(.horizontal, 14)
+                if let message = store.toast, !store.isEnergyPanelOpen {
+                    Text(message)
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(.black.opacity(0.75), in: Capsule())
                         .id(message)
                         .transition(reduced ? .opacity : .offset(y: 12).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
             }
             .animation(reduced ? nil : .smooth(duration: 0.24), value: store.toast)
+        }
+        .onChange(of: energyFocusObscured) { _, obscured in
+            if obscured { energyFocusReturn = nil }
+        }
+        .task(id: starlightRestoreFocusRevision) { [starlightRestoreFocusRevision] in
+            guard let starlightRestoreFocusRevision else { return }
+            await restoreStarlightFallback(revision: starlightRestoreFocusRevision, layout: layout)
+        }
+        .task(id: firstGuideFocusReturn) { [firstGuideFocusReturn] in
+            guard let firstGuideFocusReturn else { return }
+            await restoreFirstGuideFocus(firstGuideFocusReturn, layout: layout)
+        }
+        .task(id: energyFocusReturn) { [energyFocusReturn] in
+            guard let energyFocusReturn else { return }
+            await restoreEnergyFocus(energyFocusReturn, layout: layout)
         }
         .onChange(of: store.toast) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
@@ -276,7 +694,7 @@ struct MergeScreen: View {
             case "intro": store.cutscene = .intro
             case "story": store.cutscene = Cutscene.chapter(UserDefaults.standard.integer(forKey: "chapter"))
             case "levelup": store.levelUp = LevelUpNotice(level: 13, energy: 100, energyFilled: true)
-            case "energy": store.isEnergyPanelOpen = true
+            case "energy": openEnergy(from: nil)
             case "affinity": store.showAffinityNotice(AffinityNotice(species: .porong, hearts: 2, movedIn: false))
             case "movein": store.showAffinityNotice(AffinityNotice(species: .tinkerbot, hearts: 5, movedIn: true))
             default: break
@@ -291,43 +709,49 @@ struct MergeScreen: View {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        .sheet(item: sheetPage) {
-            StationSheet(store: store, page: $0)
+        let stationWithSheets = stationContent.fullScreenCover(item: sheetPage, onDismiss: presentRestoredLocation) { _ in
+            GuestDirectory(store: store)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .fullScreenCover(item: coverPage, onDismiss: {
+            let catalogOrigin = catalogOriginRevision
+            catalogOriginRevision = nil
+            if awaitsRestoredLocation { presentRestoredLocation(); return }
             guard revision == store.restoreRevision else { return }
-            if let dockingOrderID {
-                orderToReveal = dockingOrderID
-                self.dockingOrderID = nil
+            revealDockingOrder()
+            restoreShopFocus(layout: layout)
+            if catalogOrigin == revision, page == nil, !boardInputPaused,
+               UIApplication.shared.applicationState == .active,
+               UIAccessibility.isVoiceOverRunning, focusedStep(layout) == nil {
+                cooldownFocus = .info
             }
         }) { page in
             StationCover(store: store, page: page) { orderID in
                 guard revision == store.restoreRevision else { return }
-                dockingOrderID = orderID
+                reserveDockingOrder(orderID)
             }
+                .environment(\.villageAffinityEntryRevision, villageAffinityEntryRevision)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-        .fullScreenCover(isPresented: Binding(get: { store.isStorageOpen }, set: { store.isStorageOpen = $0 })) {
+        .fullScreenCover(isPresented: Binding(get: { store.isStorageOpen }, set: { store.isStorageOpen = $0 }),
+                         onDismiss: { restoreStorageFocus(layout: layout) }) {
             StoragePopup(store: store) { store.isStorageOpen = false }
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
                 .presentationBackground(.clear)
                 .interactiveDismissDisabled()
         }
-        .fullScreenCover(isPresented: Binding(
-            get: { store.starlightLensPosition != nil },
-            set: { if !$0 { store.starlightLensPosition = nil } }
-        )) {
-            if let lens = store.starlightLensPosition {
-                StarlightLensPopup(store: store, lens: lens) { store.starlightLensPosition = nil }
-                    .id(revision)
-                    .presentationBackground(.clear)
-                    .interactiveDismissDisabled()
+        .onChange(of: store.starlightLensPosition, initial: true) { _, position in
+            if let position { beginStarlightPresentation(at: position) }
+        }
+        .background {
+            if let presentation = starlightPresentation {
+                starlightCover(presentation, layout: layout)
+                    .id(presentation.id)
             }
         }
         // 마을이 열려 있으면 마을 화면이 컷신을 띄운다
         .fullScreenCover(item: Binding(
-            get: { page == nil ? store.cutscene : nil },
+            get: { page == nil && !awaitsRestoredLocation ? store.cutscene : nil },
             set: { if revision == store.restoreRevision { store.cutscene = $0 } }
         )) { scene in
             CutscenePlayer(scene: scene) {
@@ -337,28 +761,58 @@ struct MergeScreen: View {
                 .id(revision)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-        .overlay {
+        return stationWithSheets.overlay {
             if let position = store.cooldownPosition {
                 CooldownOverlay(store: store, position: position, focus: $cooldownFocus,
                                 openConfirmation: openCooldownConfirmation) { store.cooldownPosition = nil }
                     .transition(.opacity)
             }
         }
+        .accessibilityHidden(store.levelUp != nil)
         .overlay {
             if let notice = store.levelUp {
-                LevelUpOverlay(notice: notice) { store.levelUp = nil }
-                    .transition(.opacity)
-            }
-        }
-        .overlay {
-            // 마을, 상점처럼 화면을 덮는 곳이 열려 있으면 그 화면이 띄운다
-            if page == nil, let notice = store.affinityNotice {
-                AffinityOverlay(notice: notice, goToVillage: {
-                    store.dismissAffinityNotice()
-                    openVillage()
-                }, close: { store.dismissAffinityNotice() })
+                LevelUpOverlay(notice: notice) {
+                    store.levelUp = nil
+                    if store.affinityNotice == nil { creditsFocus = .chip }
+                }
                 .transition(.opacity)
             }
+        }
+        .disabled(affinityPresentation != nil)
+        .allowsHitTesting(affinityPresentation == nil)
+        .accessibilityHidden(affinityPresentation != nil)
+        .overlay {
+            if let presentation = affinityPresentation, let notice = store.affinityNotice {
+                let isCurrent = {
+                    scenePhase == .active && UIApplication.shared.applicationState == .active
+                        && stationAffinityPresentation == presentation
+                }
+                AffinityOverlay(notice: notice, goToVillage: {
+                    guard notice.movedIn, isCurrent(), store.dismissAffinityNotice(presentation) else { return }
+                    openVillage(affinityRevision: presentation.revision)
+                }, isCurrent: isCurrent) {
+                    guard isCurrent(), store.dismissAffinityNotice(presentation) else { return }
+                    if store.affinityNotice == nil { affinityFocusReturn = presentation.revision }
+                }
+                .id(presentation)
+                .transition(.opacity)
+            }
+        }
+        .onChange(of: affinityPresentation) { previous, current in
+            if current != nil {
+                affinityFocusReturn = nil
+                cooldownFocus = nil
+            } else if let previous, previous.revision != store.restoreRevision {
+                affinityFocusReturn = store.restoreRevision
+            }
+        }
+        .task(id: affinityFocusRevision) {
+            guard let affinityFocusRevision else { return }
+            await Task.yield()
+            guard !Task.isCancelled, affinityFocusReturn == affinityFocusRevision,
+                  affinityFocusRevision == store.restoreRevision, canReturnAffinityFocus else { return }
+            affinityFocusReturn = nil
+            if UIAccessibility.isVoiceOverRunning { cooldownFocus = .info }
         }
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.affinityNotice)
         .animation(reduced ? nil : .easeInOut(duration: 0.2), value: store.cooldownPosition)
@@ -394,6 +848,17 @@ struct MergeScreen: View {
         .transaction { if reduced { $0.animation = nil; $0.disablesAnimations = true } }
     }
 
+    private var stationAffinityPresentation: GameStore.AffinityPresentation? {
+        guard page == nil, !showsCredits, !store.isStorageOpen, starlightPresentation == nil,
+              store.starlightLensPosition == nil, store.cutscene == nil, !isRecipeOpen, !orderModalOpen else { return nil }
+        return store.affinityPresentation(at: .board)
+    }
+
+    private var canReturnAffinityFocus: Bool {
+        !boardInputPaused && store.playLocation == .board && starlightPresentation == nil
+            && UIApplication.shared.applicationState == .active
+    }
+
     private var acceptsCooldownInput: Bool {
         scenePhase == .active && UIApplication.shared.applicationState == .active
             && page == nil && !store.isEnergyPanelOpen && !store.isStorageOpen
@@ -401,12 +866,210 @@ struct MergeScreen: View {
             && store.levelUp == nil && store.affinityNotice == nil
     }
 
-    private var boardInputPaused: Bool {
-        scenePhase != .active || page != nil || store.isEnergyPanelOpen || store.isStorageOpen
+    private var energyFocusObscured: Bool {
+        scenePhase != .active || showsCredits || page != nil || store.isStorageOpen
             || store.starlightLensPosition != nil || store.cooldownPosition != nil || store.cutscene != nil
+            || store.levelUp != nil || store.affinityNotice != nil || cooldownConfirmation != nil
+            || saleConfirmation != nil || isRecipeOpen || orderModalOpen
+    }
+
+    private func openEnergy(from origin: EnergyReturnFocus?) {
+        guard !store.isEnergyPanelOpen else { return }
+        invalidateStarlightFocus()
+        energyFocusReturn = nil
+        cooldownFocus = nil
+        energySession = UUID()
+        energyOrigin = origin
+        store.isEnergyPanelOpen = true
+    }
+
+    private func isEnergyPanelCurrent(session: UUID, revision: Int) -> Bool {
+        session == energySession && revision == store.restoreRevision && store.isEnergyPanelOpen
+            && !energyFocusObscured && UIApplication.shared.applicationState == .active
+    }
+
+    private func closeEnergy(session: UUID, revision: Int) {
+        guard isEnergyPanelCurrent(session: session, revision: revision) else { return }
+        if store.pendingEnergyRefill != nil { store.cancelEnergyRefill() }
+        store.isEnergyPanelOpen = false
+        energyFocusReturn = EnergyFocusReturn(session: session, revision: revision, origin: energyOrigin)
+        energyOrigin = nil
+    }
+
+    private func restoreEnergyFocus(_ request: EnergyFocusReturn, layout: StationLayout) async {
+        // The station's accessibility-hidden state is removed before requesting focus.
+        await Task.yield()
+        guard !Task.isCancelled, energyFocusReturn == request else { return }
+        energyFocusReturn = nil
+        guard request.session == energySession, request.revision == store.restoreRevision,
+              !store.isEnergyPanelOpen, !energyFocusObscured,
+              UIApplication.shared.applicationState == .active else { return }
+        let guideActive = focusedStep(layout) != nil
+        switch request.target(summaryVisible: !guideActive, hudVisible: !guideActive,
+                              titleVisible: layout.goal != nil) {
+        case .summary: cooldownFocus = .info
+        case .hud: cooldownFocus = .energyHUD
+        case .title: cooldownFocus = .energyTitle
+        case nil: break
+        }
+    }
+
+    private func beginStarlightPresentation(at position: BoardPosition) {
+        starlightRestoreFocusRevision = nil
+        let active = scenePhase == .active && UIApplication.shared.applicationState == .active
+        starlightPresentation = StarlightPresentation(
+            revision: store.restoreRevision, position: position, pieceID: store.pieceID(at: position),
+            returnsFocus: active && !starlightFocusObscured
+        )
+        guard active else { return }
+        boardCellFocus = nil
+        storageEntryFocused = false
+        cooldownFocus = nil
+    }
+
+    private func prepareStarlightRestoreFocus() {
+        // A lens already opened in the restored game owns its normal return.
+        guard starlightPresentation?.revision != store.restoreRevision else { return }
+        let needsFallback = starlightPresentation?.returnsFocus == true || starlightRestoreFocusRevision != nil
+        invalidateStarlightFocus()
+        if needsFallback { starlightRestoreFocusRevision = store.restoreRevision }
+    }
+
+    private func starlightCover(_ presentation: StarlightPresentation, layout: StationLayout) -> some View {
+        // Key the presenter so a delayed dismissal keeps the identity of its own lens.
+        Color.clear.fullScreenCover(isPresented: Binding(
+            get: { isCurrentStarlightPresentation(presentation) && store.starlightLensPosition == presentation.position },
+            set: { if !$0 { closeStarlight(presentation) } }
+        ), onDismiss: { restoreStarlightFocus(presentation, layout: layout) }) {
+            StarlightLensPopup(
+                store: store, lens: presentation.position, revision: presentation.revision,
+                isPresentationCurrent: { isCurrentStarlightPresentation(presentation) },
+                close: { closeStarlight(presentation) }
+            )
+                .presentationBackground(.clear)
+                .interactiveDismissDisabled()
+        }
+    }
+
+    private func isCurrentStarlightPresentation(_ presentation: StarlightPresentation) -> Bool {
+        presentation.id == starlightPresentation?.id && presentation.revision == store.restoreRevision
+    }
+
+    private func closeStarlight(_ presentation: StarlightPresentation) {
+        guard isCurrentStarlightPresentation(presentation),
+              store.starlightLensPosition == presentation.position else { return }
+        store.starlightLensPosition = nil
+    }
+
+    private func invalidateStarlightFocus() {
+        starlightPresentation?.returnsFocus = false
+        starlightRestoreFocusRevision = nil
+    }
+
+    private func restoreStarlightFocus(_ presentation: StarlightPresentation, layout: StationLayout) {
+        guard isCurrentStarlightPresentation(presentation), store.starlightLensPosition == nil,
+              let current = starlightPresentation else { return }
+        starlightPresentation = nil
+        guard current.returnsFocus, canReturnStarlightFocus(layout) else { return }
+
+        if let id = current.pieceID, let piece = store.pieceList.first(where: { $0.id == id }),
+           case .special(let source) = store.game.board[piece.position], source.kind == .starlightLens {
+            boardCellFocus = piece.position
+        } else {
+            focusStarlightFallback()
+        }
+    }
+
+    private func restoreStarlightFallback(revision: Int, layout: StationLayout) async {
+        // Resolve the fallback from the restored board after its accessibility state updates.
+        await Task.yield()
+        guard !Task.isCancelled, starlightRestoreFocusRevision == revision,
+              revision == store.restoreRevision else { return }
+        starlightRestoreFocusRevision = nil
+        guard canReturnStarlightFocus(layout) else { return }
+        focusStarlightFallback()
+    }
+
+    private func canReturnStarlightFocus(_ layout: StationLayout) -> Bool {
+        !starlightFocusObscured && store.starlightLensPosition == nil && focusedStep(layout) == nil
+            && UIApplication.shared.applicationState == .active && UIAccessibility.isVoiceOverRunning
+    }
+
+    private func focusStarlightFallback() {
+        if storageFrame.isEmpty || store.game.pendingSpecials.contains(where: { $0.kind == .starlightLens }) {
+            cooldownFocus = .info
+        } else {
+            storageEntryFocused = true
+        }
+    }
+
+    private func restoreFirstGuideFocus(_ request: FirstGuideFocusReturn, layout: StationLayout) async {
+        // Let the guide's accessibility restrictions lift before moving focus.
+        await Task.yield()
+        guard !Task.isCancelled, firstGuideFocusReturn == request else { return }
+        firstGuideFocusReturn = nil
+        guard request.revision == store.restoreRevision, !boardInputPaused,
+              UIApplication.shared.applicationState == .active, UIAccessibility.isVoiceOverRunning,
+              focusedStep(layout) == nil, energyFocusReturn == nil else { return }
+        let hasGoal = FirstLight.goal(in: store.game, displayedCredits: displayedCredits) != nil
+        cooldownFocus = hasGoal ? .energyTitle : .info
+    }
+
+    private var awaitsRestoredLocation: Bool {
+        presentedRestoreRevision != store.restoreRevision
+    }
+
+    private var hidesBoardForVillageRestore: Bool {
+        store.playLocation == .village && (awaitsRestoredLocation || (isRestoredVillageCover && page == .village))
+    }
+
+    private var blocksBoardForRestorePresentation: Bool {
+        awaitsRestoredLocation || hidesBoardForVillageRestore || (page == nil && store.cutscene != nil)
+    }
+
+    private func reserveDockingOrder(_ id: Int?) {
+        guard store.playLocation == .village, let id, let request = store.dockingOrderReveal(),
+              request.id == id else { return }
+        dockingOrder = request
+    }
+
+    private func revealDockingOrder() {
+        defer { dockingOrder = nil }
+        guard let dockingOrder, dockingOrder == store.dockingOrderReveal(),
+              canRevealDockingOrder else { return }
+        revealedDockingOrder = dockingOrder
+    }
+
+    private var canRevealDockingOrder: Bool {
+        !showsRestoredVillage && !boardInputPaused && store.playLocation == .board
+            && UIApplication.shared.applicationState == .active
+    }
+
+    private var dockingOrderBinding: Binding<Int?> {
+        Binding(get: {
+            guard let request = revealedDockingOrder, canRevealDockingOrder,
+                  request == store.dockingOrderReveal() else { return nil }
+            return request.id
+        }, set: { value in
+            if value == nil { revealedDockingOrder = nil }
+        })
+    }
+
+    private var boardInputPaused: Bool {
+        boardObscured || store.starlightLensPosition != nil
+    }
+
+    private var starlightFocusObscured: Bool {
+        boardObscured || store.playLocation != .board
+    }
+
+    private var boardObscured: Bool {
+        awaitsRestoredLocation || scenePhase != .active || showsCredits
+            || page != nil || store.isEnergyPanelOpen || store.isStorageOpen
+            || store.cooldownPosition != nil || store.cutscene != nil
             || store.levelUp != nil || store.affinityNotice != nil
             || receipt != nil || batchBonus != nil || cooldownConfirmation != nil || saleConfirmation != nil
-            || isRecipeOpen
+            || isRecipeOpen || orderModalOpen
     }
 
     private var canPresentRanchPlacement: Bool {
@@ -462,7 +1125,7 @@ struct MergeScreen: View {
     private func cooldownConfirmationCard(_ confirmation: ClayConfirmation<CooldownSkipQuote>) -> some View {
         let quote = confirmation.value
         return OverlayCard(dismiss: nil) {
-            VStack(spacing: 8) {
+            VStack(spacing: Theme.Spacing.small) {
                 ClayTitle(title: "\(quote.source.name) 대기 건너뛰기")
                     .accessibilityFocused($cooldownFocus, equals: .confirmation)
                 Text("다이아 \(quote.cost)개를 사용할까요?")
@@ -493,7 +1156,7 @@ struct MergeScreen: View {
             && receipt == nil && batchBonus == nil && !showsCredits && !isRecipeOpen && dragLocation == nil
     }
 
-    private var visibleSaleConfirmation: ClayConfirmation<ItemSaleQuote>? {
+    private var visibleSaleConfirmation: SaleConfirmation? {
         guard let confirmation = saleConfirmation, acceptsSaleInput,
               store.selectedSaleQuote == confirmation.value else { return nil }
         return confirmation
@@ -501,7 +1164,12 @@ struct MergeScreen: View {
 
     private func openSaleConfirmation(_ quote: ItemSaleQuote) {
         guard saleConfirmation == nil, acceptsSaleInput, store.selectedSaleQuote == quote else { return }
-        saleConfirmation = ClayConfirmation(value: quote)
+        saleConfirmation = SaleConfirmation(value: quote, restoreRevision: store.restoreRevision)
+    }
+
+    private func isCurrentSaleCard(_ confirmation: SaleConfirmation) -> Bool {
+        confirmation.restoreRevision == store.restoreRevision
+            && visibleSaleConfirmation?.id == confirmation.id
     }
 
     private func dismissSaleConfirmation() {
@@ -510,19 +1178,20 @@ struct MergeScreen: View {
         cooldownFocus = acceptsSaleInput && store.selectedSaleQuote != nil ? .sale : nil
     }
 
-    private func confirmSale(_ confirmation: ClayConfirmation<ItemSaleQuote>) {
+    private func confirmSale(_ confirmation: SaleConfirmation, at point: CGPoint? = nil) {
         guard visibleSaleConfirmation?.id == confirmation.id else { return }
         saleConfirmation = nil
         if store.sellSelected(confirmation.value) {
+            lastSaleTap = point.map { ($0, ContinuousClock.now.advanced(by: .milliseconds(350))) }
             cooldownFocus = .info
             AccessibilityNotification.Announcement("판매 완료, 금화 \(confirmation.value.price)개 획득").post()
         }
     }
 
-    private func saleConfirmationCard(_ confirmation: ClayConfirmation<ItemSaleQuote>) -> some View {
+    private func saleConfirmationCard(_ confirmation: SaleConfirmation) -> some View {
         let quote = confirmation.value
         return OverlayCard(dismiss: nil) {
-            VStack(spacing: 8) {
+            VStack(spacing: Theme.Spacing.small) {
                 ClayTitle(title: "\(quote.cell.saleDisplayName) 판매")
                     .accessibilityFocused($cooldownFocus, equals: .saleConfirmation)
                 Text("금화 \(quote.price)개를 받아요.")
@@ -533,23 +1202,49 @@ struct MergeScreen: View {
                 }
             }
         } actions: {
-            ClayConfirmationActions(
-                id: confirmation.id,
-                isCurrent: { visibleSaleConfirmation?.id == confirmation.id },
-                cancel: dismissSaleConfirmation,
-                confirm: { confirmSale(confirmation) }
-            ) {
-                Text("취소")
-            } confirmLabel: {
-                Text("판매")
+            HStack(spacing: 9) {
+                BoundedClayAction(actionID: confirmation.id, style: ClayActionStyle(tone: .grey),
+                                  isCurrent: { visibleSaleConfirmation?.id == confirmation.id },
+                                  action: dismissSaleConfirmation) {
+                    Text("취소")
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("판매") { confirmSale(confirmation) }
+                    .buttonStyle(ClayActionStyle(tone: .action, pointerPressed: isSaleConfirmPressed))
+                    .allowsHitTesting(false)
+                    .overlay {
+                        GeometryReader { proxy in
+                            let bounds = proxy.frame(in: .global)
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                                    .updating($isSaleConfirmPressed) { value, pressed, _ in
+                                        pressed = bounds.contains(value.location)
+                                    }
+                                    .onEnded { value in
+                                        guard bounds.contains(value.startLocation),
+                                              bounds.contains(value.location) else { return }
+                                        confirmSale(confirmation, at: value.location)
+                                    })
+                        }
+                        .accessibilityHidden(true)
+                    }
             }
         }
-        .accessibilityAction(.escape) { dismissSaleConfirmation() }
+        .accessibilityAction(.escape) {
+            guard isCurrentSaleCard(confirmation) else { return }
+            dismissSaleConfirmation()
+        }
         .onKeyPress(.escape) {
+            guard isCurrentSaleCard(confirmation) else { return .ignored }
             dismissSaleConfirmation()
             return .handled
         }
-        .onAppear { cooldownFocus = .saleConfirmation }
+        .onAppear {
+            guard isCurrentSaleCard(confirmation) else { return }
+            cooldownFocus = .saleConfirmation
+        }
     }
 
     private var displayedCredits: Int? {
@@ -591,29 +1286,86 @@ struct MergeScreen: View {
 
     private func finishDelivery(_ delivery: Delivery) {
         receipt = nil
-        var announcement = "주문 완료, 금화 \(delivery.credits)개"
-        if let bonus = delivery.completedOrderBatch {
-            batchBonus = bonus
-            announcement += ", 주문 묶음 완료, 보너스 금화 \(bonus.bonusCredits)개 포함"
+        if let bonus = delivery.completedOrderBatch { batchBonus = bonus }
+        guard !delivery.leveledUp else { return }
+        var summary = delivery.orderAccessibilitySummary
+        let revision = store.restoreRevision
+        if recalledRevision != revision, FirstLight.recallsGrandmother(delivery.order, after: store.game) {
+            recalledRevision = revision
+            if scenePhase == .active, page == nil {
+                memoryRevision = revision
+                summary += ". " + FirstLight.memory
+            }
         }
-        AccessibilityNotification.Announcement(announcement).post()
+        AccessibilityNotification.Announcement(summary).post()
     }
 
-    private func openVillage() {
+    private func openShop(from entry: ShopEntryFocus) {
+        guard !showsRestoredVillage, page == nil, shopOrigin == nil else { return }
+        shopOrigin = (entry, store.restoreRevision)
+        shopEntryFocus = nil
+        openStationPage(entry == .shop ? .shop : .matter)
+    }
+
+    private func restoreShopFocus(layout: StationLayout) {
+        guard let origin = shopOrigin else { return }
+        let shopPage: StationPage = origin.entry == .shop ? .shop : .matter
+        guard page != shopPage else { return }
+        shopOrigin = nil
+        guard origin.revision == store.restoreRevision, !boardInputPaused,
+              !showsRestoredVillage, UIApplication.shared.applicationState == .active,
+              UIAccessibility.isVoiceOverRunning, focusedStep(layout) == nil else { return }
+        shopEntryFocus = origin.entry
+    }
+
+    private func restoreStorageFocus(layout: StationLayout) {
+        guard !store.isStorageOpen, let revision = storageOriginRevision else { return }
+        storageOriginRevision = nil
+        guard revision == store.restoreRevision, store.playLocation == .board,
+              !boardInputPaused, shopOrigin == nil,
+              energyFocusReturn == nil, firstGuideFocusReturn == nil,
+              UIApplication.shared.applicationState == .active, UIAccessibility.isVoiceOverRunning,
+              focusedStep(layout) == nil else { return }
+        storageEntryFocused = true
+    }
+
+    private func presentRestoredLocation() {
+        guard awaitsRestoredLocation else { return }
+        // Route the latest successful restore
+        // without saving its location again or presenting a cutscene from the board first.
+        let restoresVillage = store.playLocation == .village
+        var transaction = Transaction()
+        transaction.disablesAnimations = reduced
+        withTransaction(transaction) {
+            isRestoredVillageCover = restoresVillage
+            page = restoresVillage ? .village : nil
+            presentedRestoreRevision = store.restoreRevision
+        }
+    }
+
+    private func openVillage(affinityRevision: Int? = nil) {
+        isRestoredVillageCover = false
+        villageAffinityEntryRevision = affinityRevision
         store.setPlayLocation(.village)
-        page = .village
+        openStationPage(.village)
+    }
+
+    private func openStationPage(_ destination: StationPage) {
+        invalidateStarlightFocus()
+        affinityFocusReturn = nil
+        page = destination
     }
 
     /** 상점처럼 화면 전체를 덮는 곳과, 아래에서 올라오는 시트를 나눈다 */
     private var coverPage: Binding<StationPage?> {
-        Binding(get: { page?.isFullScreen == true ? page : nil }, set: { next in
+        Binding(get: { !showsRestoredVillage && page?.isFullScreen == true ? page : nil }, set: { next in
             if page == .village && next == nil { store.setPlayLocation(.board) }
             page = next
         })
     }
 
     private var sheetPage: Binding<StationPage?> {
-        Binding(get: { page?.isFullScreen == false ? page : nil }, set: { page = $0 })
+        Binding(get: { page == .guests ? page : nil }, set: { page = $0 })
     }
 
     private func isOverStorage(_ point: CGPoint) -> Bool {
@@ -622,84 +1374,98 @@ struct MergeScreen: View {
 }
 
 /// Reserve reachable controls, then give the proposed space to the largest square-cell board.
-private struct StationLayout {
-    static let minimumTouch: CGFloat = 44
+struct StationLayout {
+    static let minimumTouch = Theme.Touch.minimum
     static let edgeInset: CGFloat = 2
-    private static let minimumGap: CGFloat = 4
-    static let boardFooterGap: CGFloat = 8
-    private static let footerInset: CGFloat = 3
+    static let footerControlGap = Theme.Spacing.small
 
     let width: CGFloat
+    let boardWidth: CGFloat
     let cellSide: CGFloat
     let boardHeight: CGFloat
-    let portraitHeight: CGFloat
-    let ticketHeight: CGFloat
-    let navigationWidth: CGFloat
     let navigationSide: CGFloat
+    let goal: String?
+    let goalHeight: CGFloat
     let footerHeight: CGFloat
+    let infoHeight: CGFloat
     let rowGap: CGFloat
+    let boardGap: CGFloat
+    let footerGap: CGFloat
     let bottomInset: CGFloat
     let needsScroll: Bool
     let origin: CGPoint
 
     var compact: Bool { cellSide < 52 }
-    var orderHeight: CGFloat { portraitHeight + ticketHeight }
-    var height: CGFloat { Self.minimumTouch + orderHeight + boardHeight + footerHeight + 2 * rowGap + Self.boardFooterGap }
-    var controlGap: CGFloat { compact ? 4 : 6 }
-    var actionSide: CGFloat { max(Self.minimumTouch, cellSide) }
-    var infoWidth: CGFloat { width - actionSide - controlGap }
+    var orderHeight: CGFloat { navigationSide + OrderCounterLayout.headroom }
+    var height: CGFloat {
+        Self.minimumTouch + goalHeight + rowGap + orderHeight + boardGap + boardHeight + footerGap + footerHeight
+    }
+    var controlGap: CGFloat { 4 }
+    var actionSide: CGFloat { infoHeight }
 
-    init(size: CGSize, displayScale: CGFloat, safeBottom: CGFloat) {
-        let rim = 2 * BoardGrid.rim
-        let maxWidth = min(480, max(0, size.width - 22))
-        bottomInset = max(0, 7.5 - safeBottom)
-        let chromeMinimum = 2 * Self.minimumTouch + OrderStrip.minimumTicketHeight + 2 * Self.footerInset
-            + 2 * Self.minimumGap + Self.boardFooterGap + Self.edgeInset + bottomInset
-        let room = size.height - chromeMinimum - rim
+    init(size: CGSize, displayScale: CGFloat, safeBottom: CGFloat, goal: String?) {
+        self.goal = goal
         let scale = max(1, displayScale)
         func pixels(_ value: CGFloat) -> CGFloat { floor(value * scale) / scale }
 
-        // The footer consumes one more cell side, or 44pt when the cells are smaller.
+        // Size the original 7 × 9 board before budgeting any of the redesigned controls.
+        // Reserve the old goal line in the sizing formula even after that goal goes away.
+        let legacyGoal: CGFloat = size.height < 680 ? 19 : 40
+        let legacyBottom = max(0, 7.5 - safeBottom)
+        let legacyWidth = min(480, max(0, size.width - 22))
+        let rim = 2 * BoardGrid.rim
+        let legacyControlHeight = legacyGoal + 2 * Self.minimumTouch + 45 + 6 + 8 + 9 + Self.edgeInset
+        let room = size.height - legacyControlHeight - legacyBottom - rim
         let rows = CGFloat(BoardLayout.rows)
         let gridGaps = BoardGrid.gap(displayScale: scale) * (rows - 1)
         let fitting = min(
-            BoardGrid.fittingSide(in: CGSize(width: maxWidth - rim, height: room - Self.minimumTouch),
+            BoardGrid.fittingSide(in: CGSize(width: legacyWidth - rim, height: room - Self.minimumTouch),
                                   displayScale: scale),
             pixels((room - gridGaps) / (rows + 1))
         )
-        // Keep the controls reachable by scrolling when a very short viewport cannot fit them.
         let minimum = BoardGrid.fittingSide(
-            in: CGSize(width: min(282, maxWidth) - rim, height: .greatestFiniteMagnitude),
+            in: CGSize(width: min(282, legacyWidth) - rim, height: .greatestFiniteMagnitude),
             displayScale: scale
         )
         let side = max(fitting, minimum)
+        let board = BoardGrid(side: side, displayScale: scale).size
+        let boardH = board.height + rim
+        let stationWidth = board.width + rim
+
+        // On the shortest display the controls give back space to the fixed board.
+        let tight = size.height < 600
+        let goalLine: CGFloat = size.height < 680 ? 19 : 32
+        let info: CGFloat = size.width < 375 ? 44 : (size.height < 720 ? 50 : 60)
+        let footer = info + (tight ? 4 : 6)
+        let bottom = max(0, (tight ? 2 : (size.height < 680 ? 6 : 8)) - safeBottom)
+        let minimumGap: CGFloat = tight ? 3 : 4
+        let minimumFooterGap: CGFloat = tight ? 3 : 7
+        let desiredPanel = min(89, max(75, 75 + (size.width - 390) * 14 / 50))
+        let otherHeight = Self.minimumTouch + goalLine + OrderCounterLayout.headroom + footer + boardH
+        let roomForPanel = size.height - otherHeight - 2 * minimumGap - minimumFooterGap - Self.edgeInset - bottom
+        let panel = pixels(max(Self.minimumTouch, min(desiredPanel, roomForPanel)))
+        let spare = max(0, roomForPanel - panel)
+        let gap = pixels(spare / 3)
+        let topGap = minimumGap + gap
+        let middleGap = minimumGap + gap
+        let bottomGap = minimumFooterGap + gap
+        let total = otherHeight + panel + topGap + middleGap + bottomGap
+
+        width = stationWidth
+        boardWidth = board.width + rim
         cellSide = side
-        let boardSize = BoardGrid(side: side, displayScale: scale).size
-        width = boardSize.width + rim
-        boardHeight = boardSize.height + rim
-        let buttonSide = max(Self.minimumTouch, side)
-        let spare = size.height - boardHeight - chromeMinimum - buttonSide
-        needsScroll = spare < -0.0001
-        let extra = max(0, spare)
-
-        let availablePortrait = Self.minimumTouch + pixels(min(72, extra * 0.60))
-        let ticket = OrderStrip.minimumTicketHeight + pixels(min(20, extra * 0.15))
-        let footer = buttonSide + 2 * Self.footerInset
-        let gap = Self.minimumGap + pixels(min(13, extra * 0.25 / 2))
-        let navigationColumn = max(Self.minimumTouch, min(80, pixels((availablePortrait + ticket - Self.minimumGap) / 2)))
-        let orderWidth = boardSize.width + rim - navigationColumn - (side < 52 ? 4 : 6)
-        let portrait = min(availablePortrait, pixels(OrderStrip.maximumPortraitHeight(in: orderWidth)))
-        portraitHeight = portrait
-        ticketHeight = ticket
-        // Keep the order viewport width while fitting two square buttons to the visible row.
-        navigationWidth = navigationColumn
-        navigationSide = max(Self.minimumTouch, min(navigationColumn, pixels((portrait + ticket - 8) / 2)))
+        boardHeight = boardH
+        navigationSide = panel
+        goalHeight = goalLine
+        infoHeight = info
         footerHeight = footer
-        rowGap = gap
-
-        let height = Self.minimumTouch + portrait + ticket + boardHeight + footer + 2 * gap + Self.boardFooterGap
-        origin = CGPoint(x: pixels(max(0, (size.width - width) / 2)),
-                         y: pixels(max(0, size.height - height - bottomInset)))
+        rowGap = topGap
+        boardGap = middleGap
+        footerGap = bottomGap
+        bottomInset = bottom
+        needsScroll = total + bottom + Self.edgeInset > size.height + 0.0001
+        origin = CGPoint(x: pixels(max(0, (size.width - stationWidth) / 2)),
+                         y: pixels(max(Self.edgeInset, size.height - total - bottom)))
     }
 }
 
@@ -716,18 +1482,28 @@ struct StorageFrameKey: PreferenceKey {
 // MARK: - 아래 줄 (M8~M10)
 
 private struct BottomBar: View {
-    @Binding var page: StationPage?
+    @Environment(\.displayScale) private var displayScale
+    let openCatalog: () -> Void
     let store: GameStore
     let layout: StationLayout
     let isStorageHighlighted: Bool
+    let storageEntryFocused: AccessibilityFocusState<Bool>.Binding
+    let onStorageOpen: () -> Void
+    let canSort: () -> Bool
+    let sortBoard: () -> Void
+    let canUseProcessingControls: () -> Bool
+    let focusGuide: Bool
+    let guideMessage: String?
+    let skipGuide: () -> Void
+    @Binding var guideInfoFrame: CGRect
     let cooldownFocus: AccessibilityFocusState<CooldownFocus?>.Binding
     let openCooldownConfirmation: (CooldownSkipQuote) -> Void
     let openSaleConfirmation: (ItemSaleQuote) -> Void
+    let openEnergy: () -> Void
     let onRecipeVisibility: (Bool) -> Void
     @State private var recipe: RecipeDestination?
 
     private enum RecipeDestination: Hashable, Identifiable {
-        case machines
         case product(Cell)
 
         var id: Self { self }
@@ -735,26 +1511,21 @@ private struct BottomBar: View {
 
     var body: some View {
         let side = layout.actionSide
-        HStack(spacing: layout.controlGap) {
+        HStack(spacing: StationLayout.footerControlGap) {
             storage.frame(width: side, height: side)
-            HStack(spacing: 0) {
-                info.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if store.game.isProcessingUnlocked {
-                    greenhouse.frame(width: side, height: side)
+                .allowsHitTesting(!focusGuide)
+                .accessibilityHidden(focusGuide)
+            info
+                .frame(maxWidth: .infinity)
+                .frame(height: layout.infoHeight)
+                .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: 19))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("station")) } action: {
+                    guideInfoFrame = $0
                 }
-                tidy.frame(width: side, height: side)
-                    .padding(.trailing, layout.compact ? 3 : 5)
-            }
-            .frame(width: layout.infoWidth, height: layout.footerHeight)
-            .background {
-                InfoCardFace()
-                    .fill(.linearGradient(colors: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)],
-                                          startPoint: .top, endPoint: .bottom))
-                    .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 3, y: 3)
-                    .allowsHitTesting(false)
-            }
+            tidy.frame(width: side, height: side)
+                .allowsHitTesting(!focusGuide)
+                .accessibilityHidden(focusGuide)
         }
-        .buttonStyle(ClayPressStyle(depth: 0))
         .onChange(of: recipe != nil) { _, open in
             if open {
                 store.resetDoubleTouch()
@@ -764,8 +1535,6 @@ private struct BottomBar: View {
         .fullScreenCover(item: $recipe, onDismiss: { onRecipeVisibility(false) }) { destination in
             Group {
                 switch destination {
-                case .machines:
-                    OrderRecipePopup(processing: store, close: { recipe = nil })
                 case .product(let cell):
                     if case .processed = cell {
                         OrderRecipePopup(root: cell, store: store, close: { recipe = nil })
@@ -781,12 +1550,16 @@ private struct BottomBar: View {
     }
 
     private var storage: some View {
-        ToyPlanetButton(kind: .storage, compact: layout.compact, iconOnly: true,
-                        badge: "\(store.game.storage.count)/\(store.game.storageCapacity)",
-                        highlighted: isStorageHighlighted) {
+        let count = store.game.storage.count
+        let capacity = store.game.storageCapacity
+        return shortcut(.storage, asset: "toy-planet-storage", tone: .mint,
+                        badge: "\(count)/\(capacity)", highlighted: isStorageHighlighted) {
+            if !store.isStorageOpen { onStorageOpen() }
             store.isStorageOpen.toggle()
         }
+        .accessibilityValue("보관 \(count)개, 용량 \(capacity)칸")
         .accessibilityIdentifier("merge-storage")
+        .accessibilityFocused(storageEntryFocused)
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: StorageFrameKey.self, value: proxy.frame(in: .global))
@@ -795,35 +1568,93 @@ private struct BottomBar: View {
     }
 
     private var tidy: some View {
-        ToyPlanetButton(kind: .tidy, compact: layout.compact, iconOnly: true, action: store.sortBoard)
+        shortcut(.tidy, asset: "toy-planet-tidy", tone: .gold, isCurrent: canSort, action: sortBoard)
     }
 
-    private var greenhouse: some View {
-        ToyPlanetButton(kind: .mixer, compact: layout.compact, iconOnly: true) {
-            recipe = .machines
+    private func shortcut(_ kind: ToyPlanetButton.Kind, asset: String, tone: ClaySurface.Tone,
+                          badge: String? = nil, highlighted: Bool = false,
+                          isCurrent: @escaping () -> Bool = { true }, action: @escaping () -> Void) -> some View {
+        let side = layout.actionSide
+        let radius: CGFloat = layout.compact ? 19 : 22
+        let artSide = side * 0.90
+        let sourceSide: CGFloat = displayScale >= 3 ? 222 : displayScale >= 2 ? 148 : 74
+        let verticalOffset: CGFloat = switch kind {
+        case .storage: -artSide * 0.5 / sourceSide
+        case .tidy: artSide * 0.014
+        default: 2
         }
-        .accessibilityIdentifier("merge-mixer")
+        return BoundedButton(actionID: kind, style: ClayPressStyle(depth: 0, shade: 0.08),
+                             isCurrent: isCurrent, action: action) {
+            Image(decorative: asset)
+                .resizable().scaledToFit()
+                .frame(width: artSide, height: artSide)
+                .offset(x: kind == .tidy ? artSide * 0.01 : 0,
+                        y: verticalOffset)
+                .frame(width: side, height: side)
+                .background {
+                    ClaySurface(radius: radius, tone: tone)
+                        .overlay {
+                            if highlighted {
+                                RoundedRectangle(cornerRadius: radius)
+                                    .strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
+                            }
+                        }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let badge {
+                        ClayBadge(content: .quantity(badge), raised: true)
+                            .padding(.trailing, 1)
+                            .offset(y: -4)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(kind.title)
     }
 
+    @ViewBuilder
     private var info: some View {
-        InfoBar(store: store, compact: layout.compact, cooldownFocus: cooldownFocus,
-                openCooldownConfirmation: openCooldownConfirmation, openSaleConfirmation: openSaleConfirmation) {
+        if !focusGuide, let position = store.selected,
+           case .processingMachine(let machine) = store.game.board[position],
+           let contact = store.processingContact(for: machine) {
+            ProcessingControls(store: store, machine: machine, isCurrent: {
+                canUseProcessingControls() && store.isCurrentProcessingContact(contact)
+                    && store.selected == position
+            })
+        } else {
+            standardInfo
+        }
+    }
+
+    private var standardInfo: some View {
+        InfoBar(store: store, guideMessage: guideMessage,
+                skipGuide: focusGuide ? skipGuide : nil, cooldownFocus: cooldownFocus,
+                openCooldownConfirmation: openCooldownConfirmation, openSaleConfirmation: openSaleConfirmation,
+                openEnergy: openEnergy) {
             let cell = store.selected.map { store.game.board[$0] }
-            if let cell, OrderRecipePopup.opensRecipe(cell) {
+            if let cell, OrderRecipePopup.opensRecipe(cell, store: store) {
                 recipe = .product(cell)
             } else {
-                page = .catalog
+                openCatalog()
             }
         }
     }
 }
 
 private struct InfoBar: View {
+    private enum ActionID: Hashable {
+        case info(BoardPosition?)
+        case energy
+        case cooldown(Int, SpecialGenerator)
+    }
+
     let store: GameStore
-    let compact: Bool
+    let guideMessage: String?
+    let skipGuide: (() -> Void)?
     let cooldownFocus: AccessibilityFocusState<CooldownFocus?>.Binding
     let openCooldownConfirmation: (CooldownSkipQuote) -> Void
     let openSaleConfirmation: (ItemSaleQuote) -> Void
+    let openEnergy: () -> Void
     let openInfo: () -> Void
 
     private var offer: CooldownSkipQuote? { store.cooldownSkipQuote(for: .info, at: store.now) }
@@ -835,9 +1666,56 @@ private struct InfoBar: View {
         }
     }
 
+    private enum BoardGuidance: String {
+        case ready = "손님에게 건네요"
+        case merge = "같은 아이템을 합쳐요"
+        case store = "창고로 옮겨요"
+        case boardFull = "보드가 꽉 찼어요"
+        case storageFull = "보드·창고가 꽉 찼어요"
+        case energy = "에너지가 부족해요"
+        case tidy = "정리로 모아 보세요"
+        case empty = "주문 아이템이 없어요"
+    }
+
+    private var guidance: BoardGuidance {
+        let game = store.game
+        if game.displayOrders.contains(where: { $0.isReady(on: game.board) }) { return .ready }
+        var candidates: [Cell] = []
+        var hasItem = false
+        for position in BoardLayout.allPositions {
+            let cell = game.board[position]
+            guard cell.isMovable else { continue }
+            if candidates.contains(where: { MergeGame.merge($0, cell) != nil }) { return .merge }
+            candidates.append(cell)
+            if case .item = cell { hasItem = true }
+        }
+        if game.board.emptyCount == 0 {
+            let hasRoom = game.storage.count < game.storageCapacity
+            if hasRoom && hasItem { return .store }
+            return hasRoom ? .boardFull : .storageFull
+        }
+        if game.energy.current < game.multiplier.energyCost { return .energy }
+        return hasItem ? .tidy : .empty
+    }
+
     var body: some View {
-        if let quote = store.selectedSaleQuote {
-            HStack(spacing: 8) {
+        if let guideMessage, let skipGuide {
+            HStack(spacing: Theme.Spacing.tight) {
+                guidanceContent(guideMessage)
+                Button(action: skipGuide) {
+                    Text("건너뛰기")
+                        .font(.jua(.caption))
+                        .foregroundStyle(ToyPlanetSurface.ink)
+                        .frame(minWidth: StationLayout.minimumTouch, minHeight: StationLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("첫 안내 건너뛰기")
+                .accessibilityFocused(cooldownFocus, equals: .info)
+            }
+            .padding(.horizontal, Theme.Inset.compact)
+            .accessibilityAction(.escape) { skipGuide() }
+        } else if let quote = store.selectedSaleQuote {
+            HStack(spacing: Theme.Spacing.small) {
                 let details = saleDetails(quote)
                 ViewThatFits(in: .vertical) {
                     details.fixedSize(horizontal: false, vertical: true)
@@ -846,7 +1724,9 @@ private struct InfoBar: View {
                 }
                 .id(quote.pieceID)
 
-                Button { openSaleConfirmation(quote) } label: {
+                BoundedButton(actionID: quote.pieceID, style: ClayPressStyle(depth: 0),
+                              isCurrent: { store.selectedSaleQuote == quote },
+                              action: { openSaleConfirmation(quote) }) {
                     HStack(spacing: 3) {
                         Image(decorative: "toy-planet-hud-coin")
                             .resizable().scaledToFit()
@@ -857,7 +1737,7 @@ private struct InfoBar: View {
                             .minimumScaleFactor(0.65)
                     }
                     .foregroundStyle(ToyPlanetSurface.ink)
-                    .frame(width: StationLayout.minimumTouch, height: StationLayout.minimumTouch)
+                    .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel("판매")
@@ -868,6 +1748,18 @@ private struct InfoBar: View {
             }
         } else {
             standardInfo
+        }
+    }
+
+    private func guidanceContent(_ message: String) -> some View {
+        let text = Text(message)
+            .font(.jua(.subheadline))
+            .foregroundStyle(ToyPlanetSurface.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        return ViewThatFits(in: .vertical) {
+            text
+            ScrollView { text }.scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -896,30 +1788,32 @@ private struct InfoBar: View {
     private func saleDetails(_ quote: ItemSaleQuote) -> some View {
         let detail = switch quote.cell {
         case .item(let item): itemMergeDetail(item)
-        case .processed: "온실 믹서기"
+        case .processed(let item): item.machine.displayName
         case .converted: quote.cell.selfMergeResultName.map { "합치면 \($0)" } ?? "가공 재료"
         case .kitchen(let item): kitchenDetail(item)
         default: ""
         }
         let pending = pendingProducers
-        return Button(action: openInfo) {
+        let spokenDetail = spokenBoardDetail(detail, for: quote.cell)
+        return BoundedButton(actionID: quote.pieceID, style: ClayPressStyle(depth: 0),
+                             isCurrent: { store.selectedSaleQuote == quote }, action: openInfo) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(quote.cell.saleDisplayName)
-                    .font(.jua(.footnote))
                 if let pending {
-                    Text(pending.visible).font(.jua(.caption))
+                    Text(pending.visible)
                 } else if !detail.isEmpty {
-                    Text(detail).font(.jua(.caption))
+                    Text(detail)
                 }
             }
+            .font(.jua(13))
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, 6)
-            .frame(maxWidth: .infinity, minHeight: StationLayout.minimumTouch, alignment: .leading)
+            .padding(.leading, Theme.Inset.compact)
+            .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum, alignment: .leading)
             .foregroundStyle(ToyPlanetSurface.ink)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel([quote.cell.saleDisplayName, detail, pending?.spoken ?? ""]
+        .accessibilityLabel([quote.cell.saleDisplayName, spokenDetail, pending?.spoken ?? ""]
             .filter { !$0.isEmpty }.joined(separator: ". "))
         .accessibilityHint("정보 열기")
         .accessibilityFocused(cooldownFocus, equals: .info)
@@ -928,19 +1822,47 @@ private struct InfoBar: View {
     private var standardInfo: some View {
         let current = offer
         let selection = store.selected.map { store.game.board[$0] }
-        let opensEnergy = canOpenEnergy(for: selection)
-        return Button {
+        let hint: BoardGuidance? = switch selection {
+        case .item, .processed, .converted, .kitchen, .generator, .ranch, .mill, .special, .energyBox, .energyPiece: nil
+        default: guidance
+        }
+        let opensEnergy = if selection == .mill && !store.game.isMillUnlocked {
+            false
+        } else if isStandardGenerator(selection) {
+            store.game.board.emptyCount > 0 && store.game.energy.current < store.game.multiplier.energyCost
+        } else {
+            hint == .energy
+        }
+        let actionID = if let current {
+            ActionID.cooldown(current.pieceID, current.source)
+        } else if opensEnergy {
+            ActionID.energy
+        } else {
+            ActionID.info(store.selected)
+        }
+        let showsCatalogReward = current == nil && !opensEnergy && guideMessage == nil
+            && !(selection.map { OrderRecipePopup.opensRecipe($0, store: store) } ?? false)
+            && store.game.catalogCollection.hasPending
+        return BoundedButton(actionID: actionID, style: ClayPressStyle(depth: 0), action: {
             if let current {
                 openCooldownConfirmation(current)
             } else if opensEnergy {
-                store.isEnergyPanelOpen = true
+                openEnergy()
             } else {
                 openInfo()
             }
-        } label: {
-            content(selection, opensEnergy: opensEnergy)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        }) {
+            if let guideMessage {
+                guidanceContent(guideMessage).padding(.horizontal, Theme.Inset.compact)
+            } else {
+                content(selection, hint: hint, opensEnergy: opensEnergy)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            }
         }
+        .overlay(alignment: .topTrailing) {
+            if showsCatalogReward { CatalogPendingDot().padding(4) }
+        }
+        .accessibilityHint(showsCatalogReward ? "도감에서 받을 보상이 있어요" : "")
         .contextMenu {
             if current != nil {
                 Button("정보", action: openInfo)
@@ -954,12 +1876,12 @@ private struct InfoBar: View {
         }
     }
 
-    private func content(_ selection: Cell?, opensEnergy: Bool) -> some View {
+    private func content(_ selection: Cell?, hint: BoardGuidance?, opensEnergy: Bool) -> some View {
         let summary = switch selection {
         case .item(let item):
             ("\(item.name) \(item.level)단계", itemMergeDetail(item))
         case .processed(let item):
-            (item.displayName, "온실 믹서기")
+            (item.displayName, item.machine.displayName)
         case .converted(let item):
             (BoardIngredient.converted(item).displayName,
              selection?.selfMergeResultName.map { "합치면 \($0)" } ?? "가공 재료")
@@ -970,7 +1892,7 @@ private struct InfoBar: View {
         case .ranch:
             ("별빛 목장 1단계", generatorDetail)
         case .mill:
-            ("별가루 제분소 1단계", generatorDetail)
+            ("별가루 제분소 1단계", store.game.isMillUnlocked ? generatorDetail : "빛버섯 정원 완공 필요")
         case .special(let source):
             (source.name, specialDetail(source))
         case .energyBox(let box):
@@ -978,18 +1900,15 @@ private struct InfoBar: View {
         case .energyPiece(let piece):
             ("에너지 +\(piece.amount)", energyPieceDetail(amount: piece.amount))
         default:
-            (boardStatus(opensEnergy: opensEnergy), "")
+            ((hint ?? .empty).rawValue, "")
         }
         let pending = pendingProducers
         let title = pending != nil && isStandardGenerator(selection) && offer == nil
             ? summary.0 : visibleTitle(selection, title: summary.0, opensEnergy: opensEnergy)
-        let details = [summary.0, summary.1, pending?.spoken ?? ""]
+        let details = [summary.0, spokenBoardDetail(summary.1, for: selection), pending?.spoken ?? ""]
             .filter { !$0.isEmpty }.joined(separator: ". ")
-        let titleFont: Font = switch selection {
-        case .item, .processed, .generator, .ranch, .mill, .special, .energyBox, .energyPiece: .jua(.subheadline)
-        default: .system(.subheadline, design: .rounded, weight: .heavy)
-        }
-        return HStack(spacing: 0) {
+        let statusIcon: String? = offer != nil ? "clay-timer" : opensEnergy ? "toy-planet-hud-bolt" : nil
+        return HStack(spacing: Theme.Spacing.tight) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .lineLimit(pending != nil ? 1 : 2)
@@ -998,24 +1917,32 @@ private struct InfoBar: View {
                         .lineLimit(1)
                 }
             }
-                .font(titleFont)
-                .minimumScaleFactor(0.75)
-                .padding(.leading, 10)
-                .padding(.trailing, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            .font(.jua(13))
+            .minimumScaleFactor(0.75)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Image(decorative: offer != nil ? "clay-timer" : opensEnergy ? "toy-planet-hud-bolt" : "clay-info")
-                .resizable().scaledToFit()
-                .frame(width: compact ? 21 : 26, height: compact ? 21 : 26)
-                .frame(width: compact ? 29 : 35)
-                .accessibilityHidden(true)
+            if let statusIcon {
+                Image(decorative: statusIcon)
+                    .resizable().scaledToFit()
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+            }
         }
+        .padding(.horizontal, Theme.Inset.panel)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(details)
-        .accessibilityHint(offer != nil ? "대기 건너뛰기" : opensEnergy ? "에너지 충전 열기" : "정보 열기")
+        .accessibilityHint(offer != nil ? "대기 건너뛰기" : opensEnergy ? "에너지 충전 열기"
+                           : hint != nil ? "도감 열기" : "정보 열기")
         .foregroundStyle(ToyPlanetSurface.ink)
-        .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum, maxHeight: .infinity)
         .contentShape(Rectangle())
+    }
+
+    private func spokenBoardDetail(_ detail: String, for cell: Cell?) -> String {
+        guard let cell, let entry = HydroFarmStages.entry(of: cell),
+              entry.line == .vegetable, entry.isMaxLevel else { return detail }
+        return detail + ". 최고 단계예요"
     }
 
     /** 합치기가 가능할 때만 결과를 보여 준다. 가공 결과와 마지막 단계는 보유 수만 알린다 */
@@ -1046,68 +1973,27 @@ private struct InfoBar: View {
 
     private func specialDetail(_ source: SpecialGenerator) -> String {
         if source.kind == .starlightLens { return "탭해서 별빛 융합" }
-        let remaining = "남은 \(source.remaining(at: store.now))회"
+        let remaining = "남은 \(source.totalRemaining)회"
         guard let offer else { return remaining }
         let seconds = Int(ceil((source.cooldownUntil ?? store.now).timeIntervalSince(store.now)))
         return "\(remaining). \(seconds)초 남음. 다이아 \(offer.cost)개로 건너뛰기"
     }
 
-    private func canOpenEnergy(for selection: Cell?) -> Bool {
-        let game = store.game
-        guard game.board.emptyCount > 0, game.energy.current < game.multiplier.energyCost else { return false }
-        switch selection {
-        case .item, .processed, .converted, .kitchen, .special, .energyBox, .energyPiece:
-            return false
-        case .generator, .ranch, .mill:
-            return true
-        default:
-            guard !game.station.orders.contains(where: { $0.isReady(on: game.board) }) else { return false }
-            var candidates: [Cell] = []
-            for position in BoardLayout.allPositions {
-                let cell = game.board[position]
-                guard cell.isMovable else { continue }
-                if candidates.contains(where: { MergeGame.merge($0, cell) != nil }) { return false }
-                candidates.append(cell)
-            }
-            return true
-        }
-    }
-
-    private func boardStatus(opensEnergy: Bool) -> String {
-        if store.game.board.emptyCount == 0 { return "보드가 꽉 찼어요" }
-        if opensEnergy { return "에너지가 부족해요" }
-        return "도감"
-    }
-
     private func visibleTitle(_ cell: Cell?, title: String, opensEnergy: Bool) -> String {
         if isStandardGenerator(cell), opensEnergy || store.game.board.emptyCount == 0 {
-            return boardStatus(opensEnergy: opensEnergy)
+            return (opensEnergy ? BoardGuidance.energy : .boardFull).rawValue
         }
         if let offer, let until = offer.source.cooldownUntil {
             let seconds = Int(ceil(until.timeIntervalSince(store.now)))
             let remaining = String(format: "%02d:%02d", seconds / 60, seconds % 60)
-            return "\(remaining) · 다이아 \(offer.cost)"
+            return "남은 \(offer.source.totalRemaining)회 · \(remaining) · 다이아 \(offer.cost)"
         }
         if case .special(let source) = cell, source.kind != .starlightLens {
-            return "\(source.name) · \(source.remaining(at: store.now))회"
+            return "\(source.name) · \(source.totalRemaining)회"
         }
         return title
     }
 
-}
-
-private struct InfoCardFace: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = RoundedRectangle(cornerRadius: 19).path(in: rect)
-        let x = rect.midX
-        path.move(to: CGPoint(x: x - 7, y: rect.minY + 1))
-        path.addQuadCurve(to: CGPoint(x: x, y: rect.minY - 3),
-                          control: CGPoint(x: x - 2, y: rect.minY - 3))
-        path.addQuadCurve(to: CGPoint(x: x + 7, y: rect.minY + 1),
-                          control: CGPoint(x: x + 2, y: rect.minY - 3))
-        path.closeSubpath()
-        return path
-    }
 }
 
 private extension Cell {
@@ -1126,12 +2012,14 @@ private extension Cell {
 
 
 
-private struct EnergyPanel: View {
+struct EnergyPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var focus: Focus?
     let store: GameStore
-    @State private var confirmation: ClayConfirmation<EnergyRefillStatus>?
+    let isCurrent: () -> Bool
+    let onClose: () -> Void
+    @State private var confirmation: ClayConfirmation<(status: EnergyRefillStatus, revision: Int)>?
     @State private var inputSuspended = false
     @State private var inputRevision = 0
     @State private var restoresRefillFocus = false
@@ -1146,17 +2034,20 @@ private struct EnergyPanel: View {
         case cancelAd(UUID)
     }
 
-    private var acceptsInput: Bool {
-        !inputSuspended && store.isEnergyPanelOpen && scenePhase == .active
-            && UIApplication.shared.applicationState == .active
-    }
+    private var acceptsInput: Bool { !inputSuspended && scenePhase == .active && isCurrent() }
 
     var body: some View {
         Group {
             if let confirmation {
                 confirmationContent(confirmation)
             } else {
-                panelContent.onAppear { focus = restoresRefillFocus ? .refill : .panel }
+                panelContent.task(id: acceptsInput) {
+                    await Task.yield()
+                    guard !Task.isCancelled, acceptsInput, confirmation == nil else { return }
+                    let status = store.energyRefillStatus(.darkMatter)
+                    focus = restoresRefillFocus && isRefillEnabled(status) ? .refill : .panel
+                    restoresRefillFocus = false
+                }
             }
         }
         .foregroundStyle(ToyPlanetSurface.ink)
@@ -1189,24 +2080,24 @@ private struct EnergyPanel: View {
             }
         }
         .onChange(of: store.energyRefillStatus(.darkMatter)) { _, latest in
-            guard let confirmation, !matches(confirmation.value, latest) else { return }
+            guard let confirmation, !matches(confirmation.value.status, latest) else { return }
             dismissConfirmation()
             showRefillBlock(latest)
         }
-        .task(id: feedback) {
-            guard let feedback else { return }
+        .onChange(of: acceptsInput) { _, acceptsInput in
+            if !acceptsInput { clearFeedback() }
+        }
+        .task(id: feedback) { [feedback] in
+            guard let feedback, !Task.isCancelled, acceptsInput, self.feedback == feedback else { return }
             AccessibilityNotification.Announcement(feedback).post()
             try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled {
-                self.feedback = nil
-                rewarded = false
-            }
+            if !Task.isCancelled, self.feedback == feedback { clearFeedback() }
         }
     }
 
     private var panelContent: some View {
         let energy = store.game.energy
-        return VStack(spacing: 8) {
+        return VStack(spacing: Theme.Spacing.small) {
             ClayPopupHeader(close: CloseButton(label: "에너지 패널 닫기", action: close)) {
                 Label {
                     Text("\(Text("에너지").font(.jua(.headline))) \(energy.current) / \(Energy.capacity)")
@@ -1226,8 +2117,8 @@ private struct EnergyPanel: View {
         }
     }
 
-    private func confirmationContent(_ current: ClayConfirmation<EnergyRefillStatus>) -> some View {
-        let status = current.value
+    private func confirmationContent(_ current: ClayConfirmation<(status: EnergyRefillStatus, revision: Int)>) -> some View {
+        let status = current.value.status
         return VStack(spacing: 9) {
             Text("\(Text("에너지").font(.jua(.title2))) +\(status.amount)")
                 .font(.title2.bold())
@@ -1243,7 +2134,7 @@ private struct EnergyPanel: View {
                 cancel: dismissConfirmation,
                 confirm: {
                     dismissConfirmation()
-                    submit(status)
+                    submit(status, revision: current.value.revision)
                 }
             ) {
                 Text("취소")
@@ -1252,7 +2143,11 @@ private struct EnergyPanel: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .onAppear { focus = .confirmation }
+        .task(id: acceptsInput) {
+            await Task.yield()
+            guard !Task.isCancelled, acceptsInput, confirmation?.id == current.id else { return }
+            focus = .confirmation
+        }
     }
 
     private var options: some View {
@@ -1313,7 +2208,7 @@ private struct EnergyPanel: View {
         }
         let pending = store.pendingEnergyRefill == source ? store.pendingRefillID : nil
         let waiting = pending != nil
-        let enabled = status.isAvailable && request == nil && store.pendingEnergyRefill == nil
+        let enabled = isRefillEnabled(status)
         let actionID = pending.map(ActionID.cancelAd)
             ?? .offer(source, cost: status.cost, usedToday: status.quote?.usedToday,
                       reset: status.quote?.nextReset, remaining: status.remaining)
@@ -1333,12 +2228,12 @@ private struct EnergyPanel: View {
             if pending != nil {
                 cancel()
             } else if source == .darkMatter {
-                confirmation = ClayConfirmation(value: status)
+                confirmation = ClayConfirmation(value: (status: status, revision: store.restoreRevision))
             } else {
-                submit(status)
+                submit(status, revision: store.restoreRevision)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 HStack {
                     Text(title).font(.jua(.subheadline))
                     Spacer(minLength: 4)
@@ -1361,6 +2256,10 @@ private struct EnergyPanel: View {
         }
     }
 
+    private func isRefillEnabled(_ status: EnergyRefillStatus) -> Bool {
+        status.isAvailable && request == nil && store.pendingEnergyRefill == nil
+    }
+
     private func optionIsCurrent(_ status: EnergyRefillStatus, pending: UUID?) -> Bool {
         if let pending {
             return store.pendingEnergyRefill == status.source && store.pendingRefillID == pending
@@ -1373,7 +2272,13 @@ private struct EnergyPanel: View {
         latest.isAvailable && latest.quote == status.quote && latest.remaining == status.remaining
     }
 
+    private func clearFeedback() {
+        feedback = nil
+        rewarded = false
+    }
+
     private func showRefillBlock(_ latest: EnergyRefillStatus) {
+        guard acceptsInput else { return }
         rewarded = false
         feedback = message(latest.block ?? .costChanged, latest.source)
     }
@@ -1400,13 +2305,12 @@ private struct EnergyPanel: View {
         return true
     }
 
-    private func submit(_ status: EnergyRefillStatus) {
+    private func submit(_ status: EnergyRefillStatus, revision restoreRevision: Int) {
         guard acceptsInput, request == nil, store.pendingEnergyRefill == nil else { return }
         let source = status.source
         let id = UUID()
         request = id
         let revision = inputRevision
-        let restoreRevision = store.restoreRevision
         Task { @MainActor in
             guard request == id, store.restoreRevision == restoreRevision else { return }
             guard acceptsInput, inputRevision == revision, store.pendingEnergyRefill == nil else {
@@ -1419,11 +2323,11 @@ private struct EnergyPanel: View {
                 showRefillBlock(latest)
                 return
             }
-            rewarded = false
-            feedback = nil
-            let result = await store.refillEnergy(source, quote: status.quote)
+            clearFeedback()
+            let result = await store.refillEnergy(source, quote: status.quote, revision: restoreRevision)
             guard request == id, store.restoreRevision == restoreRevision else { return }
             request = nil
+            guard acceptsInput else { return }
             switch result {
             case .success(let receipt):
                 rewarded = true
@@ -1441,8 +2345,8 @@ private struct EnergyPanel: View {
 
     private func close() {
         guard acceptsInput else { return }
-        if request != nil || store.pendingEnergyRefill != nil { cancel() }
-        store.isEnergyPanelOpen = false
+        request = nil
+        onClose()
     }
 
     private func message(_ block: EnergyRefillBlock, _ source: EnergyRefillSource) -> String {
@@ -1467,20 +2371,20 @@ private struct DiscoveryBanner: View {
     let item: Item
 
     var body: some View {
-        HStack(spacing: 10) {
-            ItemArt(name: item.assetName).frame(width: 34, height: 34)
+        HStack(spacing: Theme.Spacing.medium) {
+            ItemArt(name: item.assetName).frame(width: 46, height: 46)
                 .background(ToyPlanetPanels.lavender, in: Circle())
             VStack(alignment: .leading, spacing: 0) {
-                Text("도감에 추가!").font(.jua(12))
-                Text(item.name).font(.jua(18))
+                Text("도감에 추가!").font(Theme.Typography.captionSmall)
+                Text(item.name).font(Theme.Typography.detailHeading)
             }
             Spacer(minLength: 8)
             Text("Lv\(item.level)").font(.system(size: 12, weight: .heavy, design: .rounded))
                 .padding(.horizontal, 9).padding(.vertical, 3)
                 .background(ToyPlanetPanels.lavender, in: Capsule())
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 3)
+        .padding(.horizontal, Theme.Inset.card)
+        .padding(.vertical, Theme.Inset.small)
         .frame(maxWidth: 320)
         .foregroundStyle(ToyPlanetSurface.ink)
         .background { ClaySurface(radius: 18) }
@@ -1501,18 +2405,18 @@ private struct StationHeader: View {
 
     var body: some View {
         let scraps = BoardLayout.allPositions.filter { store.game.board[$0] == .scrap }.count
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Spacing.medium) {
             if hintVisible {
                 let hint = scraps == 0 ? "고철을 모두 치웠어요!" : "고철 옆에서 합치면 칸이 열려요"
                 Button {
                     hintVisible = false
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Theme.Spacing.compact) {
                         BiboPortrait().frame(width: 36, height: 36).accessibilityHidden(true)
                         Text(hint).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
                         ClayCloseGlyph()
                     }
-                    .frame(minHeight: 44)
+                    .frame(minHeight: Theme.Touch.minimum)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(ClayPressStyle(depth: 0))
@@ -1529,7 +2433,7 @@ private struct StationHeader: View {
                 .contentTransition(.numericText())
                 .accessibilityLabel("남은 고철 \(scraps)개")
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, Theme.Inset.small)
         .frame(height: 56)
         .background { ClaySurface(radius: 18) }
         .foregroundStyle(ToyPlanetSurface.ink)

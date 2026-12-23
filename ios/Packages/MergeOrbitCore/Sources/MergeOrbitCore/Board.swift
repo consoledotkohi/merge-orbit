@@ -9,6 +9,7 @@ public enum Cell: Hashable, Codable, Sendable {
     case locked(Item)
     case item(Item)
     case processed(ProcessedItem)
+    case processingMachine(ProcessingMachine)
     case generator(Generator)
     /** 상단 캠프 완공 보상인 별빛 목장 생산기 */
     case ranch
@@ -23,7 +24,7 @@ public enum Cell: Hashable, Codable, Sendable {
     case kitchen(KitchenBoardItem)
 
     private enum SavedCase: String, CodingKey {
-        case empty, scrap, sealed, locked, item, processed, generator, ranch, mill, special, energyBox, energyPiece, converted, kitchen
+        case empty, scrap, sealed, locked, item, processed, processingMachine, generator, ranch, mill, special, energyBox, energyPiece, converted, kitchen
     }
 
     private enum SavedPayload: String, CodingKey { case _0 }
@@ -43,6 +44,7 @@ public enum Cell: Hashable, Codable, Sendable {
         case .locked: self = .locked(try payload.decode(Item.self, forKey: ._0))
         case .item: self = .item(try payload.decode(Item.self, forKey: ._0))
         case .processed: self = .processed(try payload.decode(ProcessedItem.self, forKey: ._0))
+        case .processingMachine: self = .processingMachine(try payload.decode(ProcessingMachine.self, forKey: ._0))
         case .generator: self = .generator(try payload.decode(Generator.self, forKey: ._0))
         case .ranch: self = .ranch
         case .mill: self = .mill
@@ -67,7 +69,7 @@ public enum Cell: Hashable, Codable, Sendable {
     /** 드래그로 옮길 수 있는 칸인지 */
     public var isMovable: Bool {
         switch self {
-        case .item, .processed, .generator, .ranch, .mill, .special, .energyBox, .energyPiece, .converted, .kitchen: true
+        case .item, .processed, .processingMachine, .generator, .ranch, .mill, .special, .energyBox, .energyPiece, .converted, .kitchen: true
         case .empty, .scrap, .sealed, .locked: false
         }
     }
@@ -76,6 +78,10 @@ public enum Cell: Hashable, Codable, Sendable {
 /** 7×9 보드 */
 public struct Board: Hashable, Codable, Sendable {
     private var cells: [Cell]
+
+    func processingMachinePosition(for machine: ProcessingMachine) -> BoardPosition? {
+        BoardLayout.allPositions.first { self[$0] == .processingMachine(machine) }
+    }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -187,23 +193,50 @@ public struct Board: Hashable, Codable, Sendable {
 // MARK: - 시작 보드
 
 extension Board {
+    private static let guidedOpenColumns = 1...5
+    private static let guidedOpenRows = 5...7
+
     /// 두 생산기 주변 5×3칸에서 시작한다. 나머지는 한 겹씩만 드러난다.
     static func guidedStart() -> Board {
         var board = chapterOneStart()
-        let open = Set(BoardLayout.allPositions.filter {
-            (1...5).contains($0.column) && (5...7).contains($0.row)
-        })
-        for position in BoardLayout.allPositions where !open.contains(position) {
-            board[position] = neighbors(of: position).contains(where: open.contains)
-                ? lockedMaterial(at: position) : .sealed
+        for position in BoardLayout.allPositions {
+            switch guidedDepth(at: position) {
+            case 0: break
+            case 1: board[position] = lockedMaterial(at: position)
+            default: board[position] = .sealed
+            }
         }
         return board
     }
 
+    /// 시작 영역의 가장 가까운 칸까지 상하좌우로 이동하는 횟수.
+    private static func guidedDepth(at position: BoardPosition) -> Int {
+        let columns = max(0, guidedOpenColumns.lowerBound - position.column, position.column - guidedOpenColumns.upperBound)
+        let rows = max(0, guidedOpenRows.lowerBound - position.row, position.row - guidedOpenRows.upperBound)
+        return columns + rows
+    }
+
     static func lockedMaterial(at position: BoardPosition) -> Cell {
-        let line: ItemChain = (position.row + position.column).isMultiple(of: 2) ? .miner : .hydrofarm
-        let level = (position.row * 2 + position.column).isMultiple(of: 3) ? 2 : 1
-        return .locked(Item(chain: line, level: level))
+        let depth = guidedDepth(at: position)
+        let column = position.column
+        let row = position.row
+        let chain: ItemChain = depth >= 5 || (row + column).isMultiple(of: 2) ? .miner : .hydrofarm
+        let level: Int
+        switch depth {
+        case 1:
+            // 첫 안내가 고르는 돌조각과 기존 시작 경계를 그대로 유지한다.
+            level = (row * 2 + column).isMultiple(of: 3) ? 2 : 1
+        case 2, 3:
+            level = chain == .miner && (row + column * 2).isMultiple(of: 3) ? depth + 1 : depth
+        case 5:
+            // 수경 5단계부터는 첫 주문 묶음 뒤에 나오는 과일이 필요하다.
+            level = column == 2 || column == 4 ? 6 : 5
+        case 6:
+            level = column == 0 ? 6 : 7
+        default:
+            level = max(1, depth)
+        }
+        return .locked(Item(chain: chain, level: level))
     }
 
     /// 기존 시작 보드와 첫 주문 발급 기준

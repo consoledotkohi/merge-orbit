@@ -1,4 +1,5 @@
 import SwiftUI
+import MergeOrbitCore
 
 /** O5 스토리 컷신. 그림 한 장에 대사 여러 줄. 비보는 투덜대는 존댓말, 유리는 친근한 반말 */
 struct Cutscene: Identifiable, Equatable {
@@ -21,7 +22,7 @@ struct Cutscene: Identifiable, Equatable {
             case .vivo: Color(red: 0.36, green: 0.75, blue: 0.64)
             case .letter: Color(red: 0.54, green: 0.42, blue: 1.0)
             case .leo: Color(red: 0.25, green: 0.30, blue: 0.48)
-            case .guest: Color(red: 0.94, green: 0.62, blue: 0.24)
+            case .guest: Theme.Palette.goldShade
             }
         }
     }
@@ -40,11 +41,11 @@ struct Cutscene: Identifiable, Equatable {
     /** 튜토리얼 0단계: 할머니 편지와 도착 장면 */
     static let intro = Cutscene(id: "intro", lines: [
         Line(image: "cutscene-ch1-01", caption: "조종석에서 편지를 읽는 유리", speaker: .letter,
-             text: "유리야, 오빗 7호를 네게 맡긴다."),
+             text: "유리야, 오빗 7호를 네게 맡긴다. 도착하면 예전처럼 불을 두 번 깜빡여 주렴."),
         Line(image: "cutscene-ch1-02", caption: "불 꺼진 오빗 7호에 도착한 유리", speaker: .yuri,
-             text: "할머니가 물려주신 오빗 7호야. 그런데 정거장 불이 다 꺼졌네."),
+             text: "할머니가 돌아가신 뒤론 처음 와 봐. 이젠 누가 내 인사에 답해 주지?"),
         Line(image: "cutscene-ch1-02", caption: "오빗 7호에 도착한 유리와 비보", speaker: .vivo,
-             text: "신참 주인님, 어서 오세요. 할머님이 여기서 기다리라고 하셨어요.")
+             text: "정거장 로봇 비보입니다! 주문을 배달해 번 금화로 게이트부터 고치죠.")
     ], autoAdvanceInterval: .seconds(5))
 
     /** 챕터 마지막 스토리 건물을 완성하면 재생한다 */
@@ -54,11 +55,11 @@ struct Cutscene: Identifiable, Equatable {
         case 1:
             lines = [
                 Line(image: "cutscene-ch1-03", caption: "다락방에서 낡은 항로 지도를 펼친 유리", speaker: .yuri,
-                     text: "낡은 항로 지도야. 할머니 편지도 있어!"),
+                     text: "여기야! 불빛이 온 쪽에 할머니가 별표를 그려 두셨어."),
                 Line(image: "cutscene-ch1-03", caption: "다락방에서 낡은 항로 지도를 펼친 유리", speaker: .letter,
                      text: "오빗 라인은 아직 살아 있단다. 불을 다시 켜 주렴."),
                 Line(image: "cutscene-ch1-03", caption: "다락방에서 낡은 항로 지도를 펼친 유리", speaker: .vivo,
-                     text: "지도를 따라 프로스티아로 가요. 그곳의 불도 켜야죠.")
+                     text: "첫 번째 표시가 프로스티아예요. 답이 온 곳을 따라가죠.")
             ]
         case 2:
             lines = [
@@ -138,5 +139,129 @@ struct Cutscene: Identifiable, Equatable {
             return nil
         }
         return Cutscene(id: "ch\(number)", lines: lines)
+    }
+}
+
+/// Saved progress supplies context. Only a fresh receipt or build notice supplies dialogue.
+enum FirstLight {
+    static let memory = "틴커봇 · 네 할머니도 문을 닫고 나면 꼭 저쪽 하늘을 보셨지."
+    static let greeting = "불을 두 번 깜빡이면 ‘다녀왔어’. 할머니는 늘 길게 한 번, ‘어서 와’였지."
+    static let reply = "길게 한 번… ‘어서 와’잖아. 끊긴 항로에서 누가 답한 거지?"
+    static let signal = "게이트에서 짧게 두 번. 먼 항로에서 길게 한 번, 어서 와."
+    static let arrival = "비보 · 손님들이 오셨어요. 온실을 고치면 간식을 만들 수 있어요."
+
+    struct GateProgress {
+        let price: String
+        var full: String { "유리가 물려받은 할머니의 정거장 · 주문 대금으로 게이트 수리 \(price)" }
+        var compact: String { "게이트 수리 \(price)" }
+
+        init?(in game: MergeGame, displayedCredits: Int?) {
+            guard game.chapter == 1,
+                  let cost = game.buildings.first(where: { $0.id == 11 })?.cost else { return nil }
+            price = "\(displayedCredits ?? game.station.credits)/\(cost)금화"
+        }
+
+        struct Line {
+            let preferred: String
+            let shorter: String
+            let narrow: String
+            let fallback: String
+        }
+
+        // The receipt and discovery share the goal row only on short boards.
+        func line(memory: Bool, discovery: Item?) -> Line {
+            if memory {
+                return Line(preferred: "틴커봇 “할머니도 저 하늘을 보셨지.” · 게이트 \(price)",
+                            shorter: "틴커봇 · 할머니가 보던 하늘 · 게이트 \(price)",
+                            narrow: "할머니가 보던 하늘 · \(price)",
+                            fallback: "할머니의 하늘 · \(price)")
+            }
+            if let item = discovery {
+                return Line(preferred: "\(compact) · 도감 +\(item.name) Lv\(item.level)",
+                            shorter: "게이트 \(price) · 도감 +\(item.name)",
+                            narrow: "도감 +\(item.name) · \(price)",
+                            fallback: "+\(item.name) · \(price)")
+            }
+            return Line(preferred: full,
+                        shorter: "할머니의 정거장 · 주문으로 게이트 수리 \(price)",
+                        narrow: "할머니의 정거장 · 주문→게이트 \(price)",
+                        fallback: "주문→게이트 \(price)")
+        }
+    }
+
+    static func goal(in game: MergeGame, displayedCredits: Int?, compact: Bool = false) -> String? {
+        guard game.chapter == 1 else {
+            return game.chapter == 2 && game.buildings.allSatisfy { $0.stage == 0 }
+                ? "할머니의 항로 지도 · 첫 번째 표시, 프로스티아" : nil
+        }
+        let buildings = game.buildings
+        let credits = displayedCredits ?? game.station.credits
+        if let gate = GateProgress(in: game, displayedCredits: displayedCredits) {
+            return compact ? gate.compact : gate.full
+        }
+        if let greenhouse = buildings.first(where: { $0.id == 12 }), let cost = greenhouse.cost {
+            if compact { return "온실 수리 \(credits)/\(cost)금화" }
+            return "‘어서 와’ 긴 불빛이 온 곳은? · 온실 수리 \(credits)/\(cost)금화"
+        }
+        if buildings.contains(where: { $0.id == 16 && $0.isComplete }) {
+            return "할머니의 항로 지도 · 첫 번째 표시, 프로스티아"
+        }
+        return compact ? "할머니의 다락방" : "긴 불빛이 온 곳은? · 할머니의 다락방에 단서가 있어요"
+    }
+
+    static let recollection = "에스텔 씨가 다락방에서 매일 항로 지도를 펼쳐 보곤 했지."
+
+    enum Clue: String, Identifiable {
+        case note = "도킹 게이트 · 할머니의 쪽지"
+        case answer = "도킹 게이트 · 끊긴 항로의 답신"
+        case lounge = "손님 라운지 · 손님의 기억"
+        case attic = "할머니의 다락방 · 지도와 편지"
+
+        var id: String { rawValue }
+
+        var text: String {
+            switch self {
+            case .note: return Cutscene.intro.lines[0].text
+            case .answer: return "유리 · " + greeting + "\n" + reply
+            case .lounge: return recollection
+            case .attic:
+                return Cutscene.chapter(1)?.lines.map { "\($0.speaker.title) · \($0.text)" }
+                    .joined(separator: "\n") ?? ""
+            }
+        }
+    }
+
+    // Chapter 1 ends as soon as building 16 is complete. The rail only gates physical visits.
+    static func clues(in game: MergeGame, buildingID: Int? = nil) -> [Clue] {
+        let buildings = game.buildings
+        func earned(_ id: Int) -> Bool {
+            game.chapter > 1 || buildings.contains { $0.id == id && $0.isComplete }
+        }
+        var result: [Clue] = []
+        if buildingID == nil || buildingID == 11 {
+            if earned(11) { result.append(.answer) }
+            result.append(.note)
+        }
+        if (buildingID == nil || buildingID == 14 || buildingID == 16) && earned(14) {
+            result.append(.lounge)
+        }
+        if (buildingID == nil || buildingID == 16) && earned(16) {
+            result.append(.attic)
+        }
+        return result
+    }
+
+    static func isOreRequest(_ order: SupplyOrder) -> Bool {
+        order.id == 1 && order.guest == .tinkerbot
+            && order.requiredCells == [.item(Item(chain: .miner, level: 2))]
+    }
+
+    static func recallsGrandmother(_ order: SupplyOrder, after game: MergeGame) -> Bool {
+        game.guidesGate && game.station.deliveries == 1 && isOreRequest(order)
+            && !game.station.orders.contains { $0.id == order.id }
+    }
+
+    static func answers(chapter: Int, buildingID: Int, from: Int, to: Int, maximum: Int) -> Bool {
+        chapter == 1 && buildingID == 11 && from == 0 && to > 0 && to == maximum
     }
 }

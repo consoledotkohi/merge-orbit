@@ -46,7 +46,12 @@ struct MergeOrbitRoot: View {
                         guard store == nil else { return }
                         // 로딩 화면의 작업에서 저장을 읽고, 화면 생명주기 동안 같은 스토어를 사용한다.
                         let loadedStore = GameStore()
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        let cloud = CloudSaveModel.shared
+                        cloud.attachLocalSave(loaded: loadedStore.cloudLoadedSave,
+                                              latest: loadedStore.cloudSavedProgress)
+                        loadedStore.cloudSaveDidChange = { cloud.localSaveDidChange($0) }
+                        let restoresVillage = loadedStore.playLocation == .village
+                        withAnimation(reduceMotion || restoresVillage ? nil : .easeOut(duration: 0.2)) {
                             store = loadedStore
                         }
                     }
@@ -54,6 +59,9 @@ struct MergeOrbitRoot: View {
         }
         .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         .preferredColorScheme(.dark)
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            CloudSaveModel.shared.setActive(phase == .active)
+        }
         .onChange(of: musicRequest, initial: true) { _, request in
             MusicPlayer.shared.update(request)
         }

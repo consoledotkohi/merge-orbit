@@ -37,11 +37,16 @@ enum RecoveryKeyVault: RecoveryKeyStorage {
 
     @discardableResult
     static func save(_ key: String, scope: String? = nil) -> Bool {
-        SecItemDelete(query(scope) as CFDictionary)
-        var item = query(scope)
-        item[kSecValueData as String] = Data(key.utf8)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        let attributes: [String: Any] = [
+            kSecValueData as String: Data(key.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        let match = query(scope)
+        let status = SecItemAdd(match.merging(attributes) { _, new in new } as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            return SecItemUpdate(match as CFDictionary, attributes as CFDictionary) == errSecSuccess
+        }
+        return status == errSecSuccess
     }
 
     @discardableResult
@@ -280,6 +285,12 @@ private final class PinnedTrustDelegate: NSObject, URLSessionTaskDelegate, Senda
     }
 }
 
+enum LocalCloudSaveChange {
+    case written(Data)
+    case replacing
+    case replaced(Data)
+}
+
 /// 설정 화면의 계정 연결 상태와 동작. 연결만으로는 저장을 바꾸지 않는다.
 @MainActor
 @Observable
@@ -296,10 +307,32 @@ final class CloudSaveModel {
         let action: Action
     }
 
+    enum AutomaticBackupStatus {
+        case off, ready, pending, needsConfirmation
+    }
+
+    private struct BackupPreference: Codable {
+        let account: String
+        var enabled: Bool
+        var revision: Int?
+        var localDigest: Data?
+        var pending: Bool
+    }
+
+    var automaticBackupStatus: AutomaticBackupStatus {
+        guard let preference = backupPreference, preference.enabled else { return .off }
+        if preference.revision == nil { return .needsConfirmation }
+        return preference.pending ? .pending : .ready
+    }
+
+    var isSavingManually: Bool { request != nil }
+
     private(set) var isLinked = false
-    var isBusy: Bool { request != nil }
+    private(set) var needsFirstSave = false
+    var isBusy: Bool { isSavingManually || automaticRequest != nil }
     private(set) var message: String?
     private(set) var messageIsError = false
+    private(set) var repeatedErrorID: UUID?
     private(set) var revealedKey: String?
     private(set) var confirmation: Confirmation?
 
@@ -309,24 +342,197 @@ final class CloudSaveModel {
     private var presentation: UUID?
     private var request: Task<Void, Never>?
     private var requestID: UUID?
+    private var issuedKey: String?
+    private let automaticDefaultsKey: String?
+    private let backupDelay: Duration
+    private let retryDelay: Duration
+    private var localSaveAttached = false
+    private var latestDurableSave: Data?
+    private var backupPreference: BackupPreference?
+    private var active = false
+    private var automaticTimer: Task<Void, Never>?
+    private var automaticRequest: Task<Void, Never>?
+    private var manualRequestsInFlight = 0
+
     private var scope: String? { client?.scope }
     private var syncedKey: String { scope.map { "cloud.syncedRevision.\($0)" } ?? "cloud.syncedRevision" }
+    private var firstSaveKey: String { scope.map { "cloud.firstSave.\($0)" } ?? "cloud.firstSave" }
 
     init(client: CloudSaveClient? = .configured(), vault: any RecoveryKeyStorage.Type = RecoveryKeyVault.self,
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard, backupDelay: Duration = .seconds(2),
+         retryDelay: Duration = .seconds(15)) {
         self.client = client
         self.vault = vault
         self.defaults = defaults
+        self.backupDelay = backupDelay
+        self.retryDelay = retryDelay
+        automaticDefaultsKey = client.map {
+            let origin = Data("\(Bundle.main.bundleIdentifier ?? "")\n\($0.baseURL.absoluteString)\n".utf8)
+            return "cloud.automaticBackup.\(Self.digest(origin + ($0.anchorDER ?? Data())).base64EncodedString())"
+        }
     }
 
     var isAvailable: Bool { client != nil }
+
+    // The startup bytes precede any resume-time rewrite. A missing or different file
+    // cannot inherit permission to overwrite the cloud, even if the keychain survived.
+    func attachLocalSave(loaded: Data?, latest: Data?) {
+        stopAutomaticWork()
+        localSaveAttached = true
+        latestDurableSave = latest
+        backupPreference = nil
+        guard let automaticDefaultsKey, let stored = defaults.data(forKey: automaticDefaultsKey),
+              var preference = try? JSONDecoder().decode(BackupPreference.self, from: stored),
+              let key = vault.load(scope: scope), preference.account == Self.fingerprint(key) else { return }
+        if loaded == nil || latest == nil || loaded.map(Self.digest) != preference.localDigest {
+            preference.revision = nil
+            preference.pending = false
+            defaults.removeObject(forKey: syncedKey)
+        }
+        preference.localDigest = latest.map(Self.digest)
+        rememberBackup(preference)
+        scheduleAutomaticBackup()
+    }
+
+    func localSaveDidChange(_ change: LocalCloudSaveChange) {
+        switch change {
+        case .replacing:
+            invalidate()
+            suspendAutomaticBackup()
+        case .replaced(let data):
+            latestDurableSave = data
+        case .written(let data):
+            latestDurableSave = data
+            guard var preference = backupPreference else { return }
+            let digest = Self.digest(data)
+            guard digest != preference.localDigest else { return }
+            preference.localDigest = digest
+            preference.pending = preference.revision != nil
+            rememberBackup(preference)
+            scheduleAutomaticBackup()
+        }
+    }
+
+    func setActive(_ enabled: Bool) {
+        active = enabled
+        if enabled {
+            scheduleAutomaticBackup()
+        } else {
+            invalidate()
+            stopAutomaticWork()
+        }
+    }
+
+    func setAutomaticBackup(_ enabled: Bool, in owner: UUID?) {
+        guard owns(owner), isAvailable, isLinked, let key = vault.load(scope: scope) else { return }
+        let account = Self.fingerprint(key)
+        var preference = backupPreference.flatMap { $0.account == account ? $0 : nil }
+            ?? BackupPreference(account: account, enabled: false, revision: nil,
+                                localDigest: latestDurableSave.map(Self.digest), pending: false)
+        guard enabled != preference.enabled else { return }
+        preference.enabled = enabled
+        rememberBackup(preference)
+        if enabled {
+            scheduleAutomaticBackup()
+        } else {
+            if automaticRequest != nil { suspendAutomaticBackup() }
+            stopAutomaticWork()
+        }
+    }
+
+    private func rememberBackup(_ preference: BackupPreference) {
+        backupPreference = preference
+        if let automaticDefaultsKey, let encoded = try? JSONEncoder().encode(preference) {
+            defaults.set(encoded, forKey: automaticDefaultsKey)
+        }
+    }
+
+    private func forgetAutomaticBackup() {
+        stopAutomaticWork()
+        backupPreference = nil
+        if let automaticDefaultsKey { defaults.removeObject(forKey: automaticDefaultsKey) }
+    }
+
+    private func suspendAutomaticBackup() {
+        stopAutomaticWork()
+        guard var preference = backupPreference, preference.revision != nil else { return }
+        preference.revision = nil
+        preference.pending = false
+        rememberBackup(preference)
+        defaults.removeObject(forKey: syncedKey)
+    }
+
+    private func stopAutomaticWork() {
+        cancelAutomaticTimer()
+        automaticRequest?.cancel()
+    }
+
+    private func cancelAutomaticTimer() {
+        automaticTimer?.cancel()
+        automaticTimer = nil
+    }
+
+    private static func digest(_ data: Data) -> Data {
+        Data(SHA256.hash(data: data))
+    }
+
+    private func scheduleAutomaticBackup(after delay: Duration? = nil) {
+        guard active, automaticTimer == nil, !isBusy, manualRequestsInFlight == 0,
+              confirmation == nil, automaticBackupStatus == .pending else { return }
+        automaticTimer = Task { [weak self, delay = delay ?? backupDelay] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            automaticTimer = nil
+            startAutomaticBackup()
+        }
+    }
+
+    private func startAutomaticBackup() {
+        guard active, !isBusy, manualRequestsInFlight == 0, confirmation == nil,
+              let client, let preference = backupPreference, preference.enabled, preference.pending,
+              let revision = preference.revision, let data = latestDurableSave,
+              let key = vault.load(scope: scope), preference.account == Self.fingerprint(key) else { return }
+        guard data.count <= CloudSaveClient.maxSaveBytes, GameStore.isRestorableSave(data) else {
+            suspendAutomaticBackup()
+            return
+        }
+        automaticRequest = Task { [self] in
+            var nextDelay: Duration?
+            defer {
+                automaticRequest = nil
+                scheduleAutomaticBackup(after: nextDelay)
+            }
+            do {
+                // Use the last confirmed revision directly. A fresh GET cannot grant overwrite permission.
+                let next = try await client.upload(data, revision: revision, key: key)
+                try Task.checkCancellation()
+                guard var current = backupPreference, current.account == preference.account,
+                      current.revision == revision, vault.load(scope: scope) == key else { return }
+                current.revision = next
+                current.pending = current.localDigest != preference.localDigest
+                rememberBackup(current)
+                markSynced(next, key: key)
+            } catch {
+                guard !Task.isCancelled else { return }
+                switch error as? CloudSaveError {
+                case .conflict, .unauthorized, .tooLarge, .insecureAddress:
+                    suspendAutomaticBackup()
+                default:
+                    nextDelay = retryDelay
+                }
+            }
+        }
+    }
 
     func open() -> UUID {
         invalidate()
         let id = UUID()
         presentation = id
-        isLinked = vault.load(scope: scope) != nil
+        let key = isAvailable ? vault.load(scope: scope) : nil
+        isLinked = key != nil
+        needsFirstSave = key.map { defaults.string(forKey: firstSaveKey) == Self.fingerprint($0) } ?? false
         message = nil
+        repeatedErrorID = nil
         return id
     }
 
@@ -345,6 +551,7 @@ final class CloudSaveModel {
         cancelRequest()
         confirmation = nil
         revealedKey = nil
+        scheduleAutomaticBackup()
     }
 
     private func cancelRequest() {
@@ -363,6 +570,20 @@ final class CloudSaveModel {
 
     private func markSynced(_ revision: Int, key: String) {
         defaults.set("\(Self.fingerprint(key)):\(revision)", forKey: syncedKey)
+        if needsFirstSave {
+            defaults.removeObject(forKey: firstSaveKey)
+            needsFirstSave = false
+        }
+    }
+
+    private func markManuallySynced(_ revision: Int, key: String, startingFrom local: Data?) {
+        markSynced(revision, key: key)
+        guard localSaveAttached, let local, let latestDurableSave else { return }
+        let account = Self.fingerprint(key)
+        let enabled = backupPreference?.account == account && backupPreference?.enabled == true
+        rememberBackup(BackupPreference(account: account, enabled: enabled, revision: revision,
+                                       localDigest: Self.digest(latestDurableSave),
+                                       pending: local != latestDurableSave))
     }
 
     private static func fingerprint(_ key: String) -> String {
@@ -370,6 +591,7 @@ final class CloudSaveModel {
     }
 
     private func report(_ text: String, error: Bool = false) {
+        repeatedErrorID = error && messageIsError && message == text ? UUID() : nil
         message = text
         messageIsError = error
     }
@@ -387,14 +609,18 @@ final class CloudSaveModel {
 
     private func run(_ work: @escaping @MainActor () async throws -> Void) -> Task<Void, Never>? {
         guard !isBusy, confirmation == nil else { return nil }
+        cancelAutomaticTimer()
         let id = UUID()
         requestID = id
+        manualRequestsInFlight += 1
         let task = Task {
             defer {
                 if requestID == id {
                     request = nil
                     requestID = nil
                 }
+                manualRequestsInFlight -= 1
+                scheduleAutomaticBackup()
             }
             do {
                 try Task.checkCancellation()
@@ -402,6 +628,7 @@ final class CloudSaveModel {
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
+                if (error as? CloudSaveError) == .conflict { suspendAutomaticBackup() }
                 report(text(for: error), error: true)
             }
         }
@@ -410,12 +637,22 @@ final class CloudSaveModel {
     }
 
     @discardableResult
-    func createAccount(in owner: UUID?) -> Task<Void, Never>? {
+    func createAccountAndSave(store: GameStore, in owner: UUID?) -> Task<Void, Never>? {
         guard owns(owner), let client, !isLinked else { return nil }
         return run { [self] in
-            let key = try await client.createAccount()
+            guard let data = try snapshot(from: store) else { return }
+            let local = latestDurableSave
+            let key: String
+            if let issuedKey {
+                key = issuedKey
+            } else {
+                key = try await client.createAccount()
+            }
             try Task.checkCancellation()
-            link(key, message: "계정을 만들었어요. 복구키는 꼭 따로 적어 두세요.")
+            issuedKey = key
+            guard link(key, needsFirstSave: true) else { return }
+            // New accounts start at revision zero. A concurrent write must get a 409.
+            try await upload(data, client: client, key: key, revision: 0, startingFrom: local)
         }
     }
 
@@ -431,7 +668,7 @@ final class CloudSaveModel {
         return run { [self] in
             _ = try await client.fetch(key: key)
             try Task.checkCancellation()
-            link(key, message: "계정을 연결했어요. 저장은 바뀌지 않았어요.")
+            if link(key) { report("계정을 연결했어요. 저장은 바뀌지 않았어요.") }
         }
     }
 
@@ -440,30 +677,42 @@ final class CloudSaveModel {
         cancelRequest()
     }
 
-    private func link(_ key: String, message: String) {
+    private func link(_ key: String, needsFirstSave: Bool = false) -> Bool {
         guard vault.save(key, scope: scope) else {
             report("복구키를 기기에 보관하지 못했어요. 다시 시도해 주세요.", error: true)
-            return
+            return false
         }
+        issuedKey = nil
+        forgetAutomaticBackup()
         defaults.removeObject(forKey: syncedKey)
+        if needsFirstSave {
+            defaults.set(Self.fingerprint(key), forKey: firstSaveKey)
+        } else {
+            defaults.removeObject(forKey: firstSaveKey)
+        }
+        self.needsFirstSave = needsFirstSave
         isLinked = true
-        report(message)
+        return true
     }
 
     func disconnect(in owner: UUID?) {
-        guard owns(owner) else { return }
+        guard owns(owner), isAvailable, isLinked else { return }
         invalidate()
+        stopAutomaticWork()
         guard vault.delete(scope: scope) else {
             report("복구키를 기기에서 지우지 못했어요. 다시 시도해 주세요.", error: true)
             return
         }
         defaults.removeObject(forKey: syncedKey)
+        defaults.removeObject(forKey: firstSaveKey)
+        forgetAutomaticBackup()
+        needsFirstSave = false
         isLinked = false
         report("연결을 해제했어요. 기기 진행과 서버 저장은 그대로예요.")
     }
 
     func revealKey(in owner: UUID?) {
-        guard owns(owner) else { return }
+        guard owns(owner), isAvailable, isLinked else { return }
         revealedKey = vault.load(scope: scope)
     }
 
@@ -475,6 +724,7 @@ final class CloudSaveModel {
     func cancelConfirmation(_ id: UUID, in owner: UUID?) {
         guard owns(owner), confirmation?.id == id else { return }
         confirmation = nil
+        scheduleAutomaticBackup()
     }
 
     /// 서버에 저장. 서버에 다른 기기의 저장이 있으면 덮어쓰기 전에 확인한다.
@@ -482,13 +732,16 @@ final class CloudSaveModel {
     func save(store: GameStore, in owner: UUID?) -> Task<Void, Never>? {
         guard owns(owner), let client, let key = vault.load(scope: scope) else { return nil }
         return run { [self] in
+            guard let data = try snapshot(from: store) else { return }
+            let local = latestDurableSave
             let remote = try await client.fetch(key: key)
             try Task.checkCancellation()
             if remote.payload != nil, remote.revision != syncedRevision(for: key) {
+                suspendAutomaticBackup()
                 confirmation = Confirmation(action: .overwriteServer(revision: remote.revision))
                 return
             }
-            try await upload(store: store, client: client, key: key, revision: remote.revision)
+            try await upload(data, client: client, key: key, revision: remote.revision, startingFrom: local)
         }
     }
 
@@ -500,21 +753,34 @@ final class CloudSaveModel {
         self.confirmation = nil
         return run { [self] in
             // 사용자가 확인한 리비전으로만 올린다. 그 사이 다른 기기가 저장했다면 409로 멈춘다.
-            try await upload(store: store, client: client, key: key, revision: revision)
+            guard let data = try snapshot(from: store) else { return }
+            try await upload(data, client: client, key: key, revision: revision, startingFrom: latestDurableSave)
         }
     }
 
-    private func upload(store: GameStore, client: CloudSaveClient, key: String, revision: Int) async throws {
+    private func snapshot(from store: GameStore) throws -> Data? {
         let data = store.exportSaveData()
         if let data, data.count > CloudSaveClient.maxSaveBytes { throw CloudSaveError.tooLarge }
         guard let data, GameStore.isRestorableSave(data) else {
-            report("저장 데이터를 만들지 못했어요.", error: true)
-            return
+            report("이 기기의 진행을 읽지 못해 서버에 저장하지 않았어요.", error: true)
+            return nil
         }
+        return data
+    }
+
+    private func upload(_ data: Data, client: CloudSaveClient, key: String, revision: Int,
+                        startingFrom local: Data?) async throws {
+        let firstSave = needsFirstSave
         let next = try await client.upload(data, revision: revision, key: key)
         try Task.checkCancellation()
-        markSynced(next, key: key)
-        report("서버에 저장했어요.")
+        if firstSave {
+            let verified = try await client.fetch(key: key)
+            try Task.checkCancellation()
+            guard verified.revision == next else { throw CloudSaveError.conflict }
+            guard verified.payload == data else { throw CloudSaveError.invalidResponse }
+        }
+        markManuallySynced(next, key: key, startingFrom: local)
+        report(firstSave ? "첫 진행을 서버에 저장했어요. 복구키를 따로 보관해 주세요." : "서버에 저장했어요.")
     }
 
     /// 서버 저장을 받아 검증한 뒤, 바꾸기 전에 사용자 확인을 요청한다.
@@ -524,6 +790,9 @@ final class CloudSaveModel {
         return run { [self] in
             let remote = try await client.fetch(key: key)
             try Task.checkCancellation()
+            if let revision = backupPreference?.revision, remote.revision != revision {
+                suspendAutomaticBackup()
+            }
             guard let payload = remote.payload else {
                 report("서버에 저장된 진행이 아직 없어요.", error: true)
                 return
@@ -541,8 +810,9 @@ final class CloudSaveModel {
               case .replaceLocal(let revision, let payload) = confirmation.action,
               let key = vault.load(scope: scope) else { return }
         self.confirmation = nil
+        suspendAutomaticBackup()
         if store.restoreSave(from: payload) {
-            markSynced(revision, key: key)
+            markManuallySynced(revision, key: key, startingFrom: latestDurableSave)
             report("서버 저장을 불러왔어요. 이전 진행은 기기에 백업했어요.")
         } else {
             report("불러오지 못했어요. 이 기기의 진행은 그대로예요.", error: true)

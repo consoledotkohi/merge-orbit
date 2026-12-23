@@ -12,7 +12,7 @@ struct BoardGuidance {
         let board = game.board
         let full = board.emptyCount == 0
         guard game.guidesGate || game.guidesGreenhouse || full else { return Self() }
-        let orders = game.station.displayOrders
+        let orders = game.displayOrders
         let ready = orders.first { $0.isReady(on: board) }
         if game.guidesGate, let gate = game.buildings.first, game.canBuild(gate) {
             return Self(message: "마을에서 도킹 게이트를 완성해요. 금화 18개가 필요해요.", village: true)
@@ -60,7 +60,7 @@ struct BoardGuidance {
 
     static func space(_ game: MergeGame, now: Date) -> Self {
         let board = game.board
-        let orders = game.station.displayOrders
+        let orders = game.displayOrders
         if let order = orders.first(where: { $0.isReady(on: board) }) {
             return Self(message: "\(order.guestName)에게 납품해 빈칸을 만들어요.")
         }

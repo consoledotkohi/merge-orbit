@@ -21,6 +21,73 @@ enum Theme {
     static let selection = Color(red: 0.55, green: 0.90, blue: 1.00)
 }
 
+// Shared layout values in points. Keep optical and artwork geometry local.
+extension Theme {
+    enum Spacing {
+        static let hairline: CGFloat = 2
+        static let tight: CGFloat = 4
+        static let compact: CGFloat = 6
+        static let small: CGFloat = 8
+        static let medium: CGFloat = 10
+        static let regular: CGFloat = 12
+        static let section: CGFloat = 16
+    }
+
+    enum Inset {
+        static let chip: CGFloat = 4
+        static let compact: CGFloat = 6
+        static let small: CGFloat = 8
+        static let card: CGFloat = 12
+        static let panel: CGFloat = 16
+        static let screen: CGFloat = 16
+        static let modalMargin: CGFloat = 20
+    }
+
+    enum Radius {
+        static let tile: CGFloat = 14
+        static let insetCard: CGFloat = 16
+        static let tabTrack: CGFloat = 20
+        static let card: CGFloat = 22
+        static let popup: CGFloat = 24
+        static let framedPopup: CGFloat = 26
+    }
+
+    enum Touch {
+        static let minimum: CGFloat = 44
+        static let actionHeight: CGFloat = 48
+        static let tabHeight: CGFloat = 52
+    }
+
+    enum Palette {
+        static let lavender = Color(red: 228 / 255, green: 214 / 255, blue: 245 / 255)
+        static let goldShade = Color(red: 0.94, green: 0.62, blue: 0.24)
+        static let panelShade = Color(red: 0.10, green: 0.11, blue: 0.27)
+    }
+
+    enum Typography {
+        static let captionSmall = Font.jua(.caption)
+        static let caption = Font.jua(.footnote)
+        static let screenTitle = Font.jua(31)
+        static let compactLabel = Font.jua(14)
+        static let detailHeading = Font.jua(18)
+        static let featureTitle = Font.jua(26)
+
+        static func roundedDigits(_ size: CGFloat, weight: Font.Weight = .heavy) -> Font {
+            .system(size: size, weight: weight, design: .rounded).monospacedDigit()
+        }
+
+        static func roundedDigits(_ style: Font.TextStyle, weight: Font.Weight = .heavy) -> Font {
+            .system(style, design: .rounded, weight: weight).monospacedDigit()
+        }
+    }
+
+    enum Shadow {
+        static let badgeOpacity = 0.26
+        static let badgeRadius: CGFloat = 1
+        static let badgeOffset: CGFloat = 1
+    }
+}
+
 extension ItemChain {
     /** 생성기 칸 테두리 색 */
     var tint: Color {

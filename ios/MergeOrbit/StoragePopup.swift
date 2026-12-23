@@ -5,16 +5,21 @@ struct StoragePopup: View {
     let store: GameStore
     let close: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var focus: Focus?
     @ScaledMetric(relativeTo: .caption2) private var priceSize: CGFloat = 12
     @State private var expansion = StorageExpansionConfirmation()
     @State private var showsBoardFull = false
+    @State private var boardFullReturn: BoardFullReturn?
+    @State private var expansionOrigin: StorageExpansionConfirmation.Quote?
+    @State private var openingRevision: Int?
 
     private enum Focus: Hashable {
-        case title, expansion, openedSlot(Int)
+        case title, expansion, openedSlot(Int), cargo(Int)
     }
 
     private struct DepositTarget: Hashable {
+        let restoreRevision: Int
         let selectionRevision: Int
         let storageRevision: Int
         let pieceID: Int
@@ -23,14 +28,28 @@ struct StoragePopup: View {
     }
 
     private struct RetrievalTarget: Hashable {
+        let restoreRevision: Int
         let storageRevision: Int
         let index: Int
         let item: Item
     }
 
+    private struct BoardFullReturn: Equatable {
+        let id = UUID()
+        let target: RetrievalTarget
+    }
+
+    private var isCurrent: Bool {
+        store.isStorageOpen && openingRevision == store.restoreRevision
+    }
+
+    private var acceptsCargoInput: Bool {
+        isCurrent && scenePhase == .active && !showsBoardFull && expansion.pending == nil
+    }
+
     private static let columnCount = 5
     private static let spacing: CGFloat = 4
-    private static let panelInset: CGFloat = 12
+    private static let panelInset = Theme.Inset.card
 
     private var isStorageFull: Bool { game.storage.count >= game.storageCapacity }
 
@@ -55,15 +74,13 @@ struct StoragePopup: View {
         .background { ModalBackdrop() }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
-        .onAppear { focus = .title }
+        .onAppear {
+            openingRevision = store.restoreRevision
+            focus = .title
+        }
+        .onDisappear { openingRevision = nil }
         .modifier(StorageExpansionModal(store: store, confirmation: expansion, purchaseTitle: "구매",
-            restoreFocus: { openedSlot in
-                if let openedSlot, openedSlot < game.storageCapacity {
-                    focus = .openedSlot(openedSlot)
-                } else {
-                    focus = game.storageExpansionPrice == nil ? .title : .expansion
-                }
-            },
+            routeIsCurrent: { isCurrent && !showsBoardFull }, restoreFocus: restoreExpansionFocus,
             onPurchase: { quote in
                 AccessibilityNotification.Announcement("창고가 \(quote.capacity + 1)칸으로 확장됐어요").post()
             }))
@@ -72,13 +89,41 @@ struct StoragePopup: View {
         } message: {
             Text("보드에 빈 칸을 만든 다음 화물을 꺼내세요.")
         }
+        .task(id: acceptsCargoInput ? boardFullReturn : nil) {
+            guard acceptsCargoInput, let request = boardFullReturn else { return }
+            // SwiftUI alerts expose no dismissal completion. Let the system alert animate out.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, acceptsCargoInput, boardFullReturn == request,
+                  UIApplication.shared.applicationState == .active else { return }
+            boardFullReturn = nil
+            focus = isCurrentCargo(request.target) ? .cargo(request.target.index) : .title
+        }
+    }
+
+    private func isCurrentCargo(_ target: RetrievalTarget) -> Bool {
+        store.restoreRevision == target.restoreRevision && store.storageBumpToken == target.storageRevision &&
+            game.storage.indices.contains(target.index) && game.storage[target.index] == target.item
+    }
+
+    private func restoreExpansionFocus(openedSlot: Int?) {
+        let origin = expansionOrigin
+        expansionOrigin = nil
+        guard isCurrent, !showsBoardFull, boardFullReturn == nil else { return }
+        if let openedSlot, openedSlot < game.storageCapacity, !game.storage.indices.contains(openedSlot) {
+            focus = .openedSlot(openedSlot)
+        } else if openedSlot == nil, let origin, game.storageCapacity == origin.capacity,
+                  game.storageExpansionPrice == origin.price, game.canExpandStorage {
+            focus = .expansion
+        } else {
+            focus = .title
+        }
     }
 
     private func panel(width: CGFloat) -> some View {
         let columnCount = Self.columnCount
         let availableWidth = max(0, width - 2 * Self.panelInset - CGFloat(columnCount - 1) * Self.spacing)
         let slot = min(60, floor(availableWidth / CGFloat(columnCount)))
-        return VStack(spacing: 8) {
+        return VStack(spacing: Theme.Spacing.small) {
             header
 
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(slot), spacing: Self.spacing), count: columnCount),
@@ -93,23 +138,27 @@ struct StoragePopup: View {
         .foregroundStyle(ToyPlanetSurface.ink)
         .padding(Self.panelInset)
         .frame(width: width)
-        .background { ClayPopupSurface(radius: 22) }
-        .padding(.vertical, 8)
+        .background { ClayPopupSurface(radius: Theme.Radius.card) }
+        .padding(.vertical, Theme.Inset.small)
     }
 
     private var depositTarget: DepositTarget? {
-        guard !isStorageFull, let position = store.selected, let id = store.pieceID(at: position),
+        guard acceptsCargoInput, !isStorageFull, let position = store.selected, let id = store.pieceID(at: position),
               case .item(let item) = game.board[position] else { return nil }
-        return DepositTarget(selectionRevision: store.selectionRevision, storageRevision: store.storageBumpToken,
+        return DepositTarget(restoreRevision: store.restoreRevision, selectionRevision: store.selectionRevision,
+                             storageRevision: store.storageBumpToken,
                              pieceID: id, position: position, item: item)
     }
 
     private var depositButton: some View {
         let target = depositTarget
-        return BoundedClayAction(actionID: target, style: ClayActionStyle(tone: .action, height: 44),
+        return BoundedClayAction(actionID: target, style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum),
                                  isCurrent: { target != nil && depositTarget == target }) {
-            if let target {
-                store.store(from: target.position)
+            guard let target else { return }
+            store.store(from: target.position)
+            if acceptsCargoInput, UIApplication.shared.applicationState == .active,
+               store.storageBumpToken != target.storageRevision {
+                focus = .title
             }
         } label: {
             Text("보관")
@@ -127,8 +176,8 @@ struct StoragePopup: View {
     }
 
     private var header: some View {
-        HStack(spacing: 4) {
-            Color.clear.frame(width: 44, height: 1)
+        HStack(spacing: Theme.Spacing.tight) {
+            Color.clear.frame(width: Theme.Touch.minimum, height: 1)
                 .accessibilityHidden(true)
             ClayTitle(title: "화물 창고")
                 .multilineTextAlignment(.center)
@@ -150,12 +199,14 @@ struct StoragePopup: View {
     private func cell(at index: Int, side: CGFloat) -> some View {
         if game.storage.indices.contains(index) {
             let item = game.storage[index]
-            let target = RetrievalTarget(storageRevision: store.storageBumpToken, index: index, item: item)
+            let target = RetrievalTarget(restoreRevision: store.restoreRevision, storageRevision: store.storageBumpToken,
+                                         index: index, item: item)
             BoundedButton(actionID: target, style: ClayPressStyle(depth: 0, shade: 0.08), isCurrent: {
-                store.storageBumpToken == target.storageRevision &&
-                game.storage.indices.contains(target.index) && game.storage[target.index] == target.item
+                acceptsCargoInput && isCurrentCargo(target)
             }) {
                 if game.board.emptyCount == 0 {
+                    boardFullReturn = BoardFullReturn(target: target)
+                    focus = nil
                     showsBoardFull = true
                 } else {
                     store.retrieve(slot: index)
@@ -169,18 +220,25 @@ struct StoragePopup: View {
             }
             .accessibilityLabel("\(index + 1)번 칸, \(item.name) \(item.level)단계 꺼내기")
             .accessibilityIdentifier("storage.item.\(index)")
+            .accessibilityFocused($focus, equals: .cargo(index))
         } else if index < game.storageCapacity {
             inactiveCell(at: index, side: side, locked: false)
         } else if index == game.storageCapacity, let price = game.storageExpansionPrice {
             let cost = price.amount
             let canExpand = game.canExpandStorage
             let shortage = canExpand ? "" : ", 금화 \((cost - game.station.credits).formatted()) 부족"
-            BoundedButton(actionID: index, style: ClayPressStyle(depth: 0, shade: 0.08), isCurrent: {
-                game.storageCapacity == index && game.storageExpansionPrice == price && game.canExpandStorage
+            let offer = StorageExpansionConfirmation.Offer(
+                revision: store.restoreRevision, capacity: index, price: price)
+            BoundedButton(actionID: offer, style: ClayPressStyle(depth: 0, shade: 0.08), isCurrent: {
+                isCurrent && !showsBoardFull && scenePhase == .active && offer.isAvailable(in: store)
             }) {
-                expansion.present(capacity: index, price: price)
+                guard isCurrent, !showsBoardFull, scenePhase == .active,
+                      let quote = expansion.present(offer, in: store) else { return }
+                expansionOrigin = quote
+                boardFullReturn = nil
+                focus = nil
             } label: {
-                VStack(spacing: 2) {
+                VStack(spacing: Theme.Spacing.hairline) {
                     HStack(spacing: 3) {
                         ClayIcon(kind: .plus, size: 17)
                             .saturation(canExpand ? 1 : 0)
@@ -255,22 +313,40 @@ struct StoragePopup: View {
 @MainActor
 @Observable
 final class StorageExpansionConfirmation {
-    struct Quote {
-        let id = UUID()
+    struct Offer: Hashable {
+        let revision: Int
         let capacity: Int
         let price: StoragePrice
+
+        @MainActor
+        func isAvailable(in store: GameStore) -> Bool {
+            revision == store.restoreRevision &&
+                store.game.storageCapacity == capacity && store.game.storageExpansionPrice == price &&
+                price.currency == .credits && store.game.station.credits >= price.amount
+        }
+    }
+
+    struct Quote {
+        let id = UUID()
+        let offer: Offer
+
+        var capacity: Int { offer.capacity }
+        var price: StoragePrice { offer.price }
     }
 
     private(set) var pending: Quote?
     private weak var scene: UIWindowScene?
 
-    func present(capacity: Int, price: StoragePrice) {
-        guard pending == nil, UIApplication.shared.applicationState == .active,
+    @discardableResult
+    func present(_ offer: Offer, in store: GameStore) -> Quote? {
+        guard offer.isAvailable(in: store), pending == nil, UIApplication.shared.applicationState == .active,
               let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: {
                   $0.activationState == .foregroundActive && $0.windows.contains(where: \.isKeyWindow)
-              }) else { return }
+              }) else { return nil }
+        let quote = Quote(offer: offer)
         self.scene = scene
-        pending = Quote(capacity: capacity, price: price)
+        pending = quote
+        return quote
     }
 
     func invalidate(in deactivatingScene: UIScene) {
@@ -282,22 +358,26 @@ final class StorageExpansionConfirmation {
         scene = nil
     }
 
+    func discardBeforeRestoreRevision(_ revision: Int) -> Bool {
+        guard let pending, pending.offer.revision < revision else { return false }
+        invalidate()
+        return true
+    }
+
     func cancel(_ quote: Quote) {
         if pending?.id == quote.id { invalidate() }
     }
 
-    func purchase(_ quote: Quote, in store: GameStore) -> Bool {
+    func purchase(_ quote: Quote, in store: GameStore, routeIsCurrent: Bool) -> Bool {
         guard pending?.id == quote.id else { return false }
         defer { invalidate() }
-        guard UIApplication.shared.applicationState == .active, scene?.activationState == .foregroundActive,
-              store.game.storageCapacity == quote.capacity, store.game.storageExpansionPrice == quote.price,
-              quote.price.currency == .credits, store.game.station.credits >= quote.price.amount else { return false }
+        guard routeIsCurrent, isCurrent(quote, in: store), quote.offer.isAvailable(in: store) else { return false }
         return store.expandStorage(quotedCapacity: quote.capacity)
     }
 
-    func isCurrent(_ quote: Quote) -> Bool {
-        pending?.id == quote.id && UIApplication.shared.applicationState == .active &&
-            scene?.activationState == .foregroundActive
+    func isCurrent(_ quote: Quote, in store: GameStore) -> Bool {
+        pending?.id == quote.id && quote.offer.revision == store.restoreRevision &&
+            UIApplication.shared.applicationState == .active && scene?.activationState == .foregroundActive
     }
 }
 
@@ -305,11 +385,27 @@ struct StorageExpansionModal: ViewModifier {
     let store: GameStore
     let confirmation: StorageExpansionConfirmation
     let purchaseTitle: String
+    let routeIsCurrent: () -> Bool
     let restoreFocus: (Int?) -> Void
     let onPurchase: (StorageExpansionConfirmation.Quote) -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var titleFocused: Bool
+    @State private var appIsActive = true
+    @State private var deactivatedSceneID: String?
     @State private var needsFocusRestoration = false
-    @State private var openedSlot: Int?
+    @State private var purchasedQuote: StorageExpansionConfirmation.Quote?
+
+    private struct FocusUpdate: Equatable {
+        let quoteID: UUID?
+        let revision: Int
+        let canRestore: Bool
+    }
+
+    private var focusUpdate: FocusUpdate {
+        FocusUpdate(quoteID: confirmation.pending?.id, revision: store.restoreRevision,
+                    canRestore: appIsActive && scenePhase == .active && deactivatedSceneID == nil)
+    }
 
     func body(content: Content) -> some View {
         content
@@ -326,25 +422,57 @@ struct StorageExpansionModal: ViewModifier {
                 }
             }
             .interactiveDismissDisabled(confirmation.pending != nil)
-            .task(id: confirmation.pending?.id) {
+            .task(id: focusUpdate) { [update = focusUpdate] in
+                guard !Task.isCancelled, focusUpdate == update else { return }
                 if confirmation.pending != nil {
                     needsFocusRestoration = true
-                    titleFocused = true
+                    titleFocused = routeIsCurrent() && confirmation.pending?.offer.revision == store.restoreRevision
                 } else if needsFocusRestoration {
                     titleFocused = false
+                    await Task.yield()
+                    guard !Task.isCancelled, focusUpdate == update, update.canRestore,
+                          UIApplication.shared.applicationState == .active else { return }
                     needsFocusRestoration = false
-                    restoreFocus(openedSlot)
-                    openedSlot = nil
+                    let openedSlot = purchasedQuote?.offer.revision == update.revision ? purchasedQuote?.capacity : nil
+                    purchasedQuote = nil
+                    if routeIsCurrent() { restoreFocus(openedSlot) }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                appIsActive = false
+                if confirmation.pending != nil { needsFocusRestoration = true }
                 confirmation.invalidate()
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                appIsActive = true
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { notification in
-                if let scene = notification.object as? UIScene { confirmation.invalidate(in: scene) }
+                guard let scene = notification.object as? UIScene else { return }
+                let wasPending = confirmation.pending != nil
+                confirmation.invalidate(in: scene)
+                if wasPending && confirmation.pending == nil {
+                    deactivatedSceneID = scene.session.persistentIdentifier
+                    needsFocusRestoration = true
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { notification in
+                if let scene = notification.object as? UIScene,
+                   deactivatedSceneID == scene.session.persistentIdentifier {
+                    deactivatedSceneID = nil
+                }
+            }
+            .onChange(of: store.restoreRevision) {
+                if confirmation.discardBeforeRestoreRevision(store.restoreRevision) {
+                    needsFocusRestoration = true
+                }
+            }
+            .onChange(of: routeIsCurrent()) {
+                if !routeIsCurrent() { confirmation.invalidate() }
             }
             .onDisappear { confirmation.invalidate() }
     }
+
+    private var acceptsInput: Bool { routeIsCurrent() && focusUpdate.canRestore }
 
     private func popup(_ quote: StorageExpansionConfirmation.Quote) -> some View {
         VStack(spacing: 9) {
@@ -356,11 +484,13 @@ struct StorageExpansionModal: ViewModifier {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             ClayConfirmationActions(
-                id: quote.id, isCurrent: { confirmation.isCurrent(quote) },
-                cancel: { confirmation.cancel(quote) },
+                id: quote.id, isCurrent: { acceptsInput && confirmation.isCurrent(quote, in: store) },
+                cancel: { cancel(quote) },
                 confirm: {
-                    if confirmation.purchase(quote, in: store) {
-                        openedSlot = quote.capacity
+                    guard confirmation.pending?.id == quote.id else { return }
+                    needsFocusRestoration = true
+                    if confirmation.purchase(quote, in: store, routeIsCurrent: acceptsInput) {
+                        purchasedQuote = quote
                         onPurchase(quote)
                     }
                 }
@@ -373,15 +503,21 @@ struct StorageExpansionModal: ViewModifier {
         .padding(14)
         .frame(maxWidth: 368)
         .foregroundStyle(ToyPlanetSurface.ink)
-        .background { ClayPopupSurface(radius: 26) }
-        .padding(.horizontal, 12)
+        .background { ClayPopupSurface(radius: Theme.Radius.framedPopup) }
+        .padding(.horizontal, Theme.Inset.card)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { confirmation.cancel(quote) }
+        .accessibilityAction(.escape) { cancel(quote) }
         .onKeyPress(.escape) {
-            guard confirmation.isCurrent(quote) else { return .ignored }
-            confirmation.cancel(quote)
+            guard acceptsInput, confirmation.isCurrent(quote, in: store) else { return .ignored }
+            cancel(quote)
             return .handled
         }
+    }
+
+    private func cancel(_ quote: StorageExpansionConfirmation.Quote) {
+        guard acceptsInput, confirmation.isCurrent(quote, in: store) else { return }
+        needsFocusRestoration = true
+        confirmation.cancel(quote)
     }
 }

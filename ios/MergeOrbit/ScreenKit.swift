@@ -3,7 +3,7 @@ import UIKit
 import MergeOrbitCore
 
 /** 상점, 프로필, 마을, 오버레이가 같이 쓰는 입체 v2 조각들 */
-enum Palette {
+extension Theme.Palette {
     static let card = LinearGradient(colors: [.white, Color(red: 0.86, green: 0.89, blue: 1.0)],
                                      startPoint: .top, endPoint: .bottom)
     static let cardEdge = Color(red: 0.56, green: 0.60, blue: 0.79)
@@ -11,13 +11,13 @@ enum Palette {
     static let pink = Color(red: 1.0, green: 0.60, blue: 0.84)
     static let green = LinearGradient(colors: [Color(red: 0.55, green: 0.92, blue: 0.55), Color(red: 0.24, green: 0.70, blue: 0.38)],
                                       startPoint: .top, endPoint: .bottom)
-    static let gold = LinearGradient(colors: [Color(red: 1.0, green: 0.86, blue: 0.48), Color(red: 0.94, green: 0.62, blue: 0.24)],
+    static let gold = LinearGradient(colors: [Color(red: 1.0, green: 0.86, blue: 0.48), goldShade],
                                      startPoint: .top, endPoint: .bottom)
     static let grey = LinearGradient(colors: [Color(red: 0.80, green: 0.83, blue: 0.92), Color(red: 0.56, green: 0.60, blue: 0.72)],
                                      startPoint: .top, endPoint: .bottom)
     static let sky = LinearGradient(colors: [Color(red: 0.70, green: 0.88, blue: 1.0), Color(red: 0.33, green: 0.62, blue: 0.95)],
                                     startPoint: .top, endPoint: .bottom)
-    static let panel = LinearGradient(colors: [Color(red: 0.17, green: 0.20, blue: 0.42), Color(red: 0.10, green: 0.11, blue: 0.27)],
+    static let panel = LinearGradient(colors: [Color(red: 0.17, green: 0.20, blue: 0.42), panelShade],
                                       startPoint: .top, endPoint: .bottom)
 }
 
@@ -124,14 +124,14 @@ struct TabPills<Tab: Hashable>: View {
                 wrappedTabs
             } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 4) { buttons(singleLine: true) }
+                    HStack(spacing: Theme.Spacing.tight) { buttons(singleLine: true) }
                     wrappedTabs
                 }
             }
         }
-        .padding(4)
-        .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(ToyPlanetSurface.edge))
+        .padding(Theme.Inset.chip)
+        .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: Theme.Radius.tabTrack))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.tabTrack).strokeBorder(ToyPlanetSurface.edge))
     }
 
     private var wrappedTabs: some View {
@@ -151,9 +151,9 @@ struct TabPills<Tab: Hashable>: View {
                     .foregroundStyle(ToyPlanetSurface.ink)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: singleLine, vertical: true)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, minHeight: 52,
+                    .padding(.horizontal, Theme.Inset.compact)
+                    .padding(.vertical, Theme.Inset.compact)
+                    .frame(maxWidth: .infinity, minHeight: Theme.Touch.tabHeight,
                            maxHeight: singleLine ? nil : .infinity)
             }
         }
@@ -161,7 +161,7 @@ struct TabPills<Tab: Hashable>: View {
 }
 
 private struct EqualTabGrid: Layout {
-    private let spacing: CGFloat = 4
+    private let spacing = Theme.Spacing.tight
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width: CGFloat
@@ -196,18 +196,18 @@ private struct EqualTabGrid: Layout {
 
 /** 밝은 카드 (상점 상품, 손님, 건설 목록) */
 struct LightCard: ViewModifier {
-    var radius: CGFloat = 14
-    var edge: Color = Palette.cardEdge
+    var radius: CGFloat = Theme.Radius.tile
+    var edge: Color = Theme.Palette.cardEdge
 
     func body(content: Content) -> some View {
         content
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(Theme.Palette.ink)
             .background { ClaySurface(radius: radius, tone: .cream, shadowTint: edge) }
     }
 }
 
 extension View {
-    func lightCard(radius: CGFloat = 14, edge: Color = Palette.cardEdge) -> some View {
+    func lightCard(radius: CGFloat = Theme.Radius.tile, edge: Color = Theme.Palette.cardEdge) -> some View {
         modifier(LightCard(radius: radius, edge: edge))
     }
 }
@@ -217,9 +217,9 @@ typealias ChunkyButtonStyle = ClayActionStyle
 struct RewardClaimLabel<Icon: View>: View {
     var title: LocalizedStringKey = "받기"
     var amount: Int?
-    var spacing: CGFloat = 8
+    var spacing: CGFloat = Theme.Spacing.small
     var titleFont: Font = .jua(.subheadline)
-    var amountFont: Font = .system(.subheadline, design: .rounded, weight: .heavy).monospacedDigit()
+    var amountFont: Font = Theme.Typography.roundedDigits(.subheadline)
     @ViewBuilder let icon: () -> Icon
 
     var body: some View {
@@ -243,7 +243,7 @@ struct OverlayActionLabel: View {
     let symbol: String
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: Theme.Spacing.tight) {
             switch symbol {
             case "checkmark":
                 ClayIcon(kind: .check, size: 24)
@@ -294,7 +294,7 @@ struct OverlayCard<Content: View, Actions: View>: View {
     var body: some View {
         ZStack {
             ModalBackdrop(dismiss: dismiss)
-            VStack(spacing: 12) {
+            VStack(spacing: Theme.Spacing.regular) {
                 if let dismiss {
                     CloseButton(action: dismiss)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -308,11 +308,11 @@ struct OverlayCard<Content: View, Actions: View>: View {
             }
             .multilineTextAlignment(.center)
             .foregroundStyle(ToyPlanetSurface.ink)
-            .padding(16)
+            .padding(Theme.Inset.panel)
             .frame(maxWidth: 340)
             .background { ClayPopupSurface() }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.horizontal, Theme.Inset.modalMargin)
+            .padding(.vertical, Theme.Inset.card)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
         }
@@ -333,7 +333,7 @@ struct ModalBackdrop: View {
 }
 
 struct ClayPopupSurface: View {
-    var radius: CGFloat = 24
+    var radius: CGFloat = Theme.Radius.popup
     var tone: ClaySurface.Tone = .cream
 
     var body: some View {
@@ -352,6 +352,47 @@ struct ClayPopupHeader<Lead: View>: View {
             lead()
             if pushesClose { Spacer(minLength: 0) }
             close
+        }
+    }
+}
+
+/// The transparent full-screen cover carries one dim layer and a centered clay panel.
+struct CollectionPopupFrame<Content: View>: View {
+    @ViewBuilder var content: (CGFloat, CGFloat) -> Content
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = min(390, max(0, geometry.size.width - 32))
+            let height = max(0, geometry.size.height - 32)
+            content(width - 28, height - 28)
+                .padding(14)
+                .frame(width: width)
+                .frame(maxHeight: height)
+                .background { ClayPopupSurface(radius: 30) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { ModalBackdrop() }
+        }
+        .foregroundStyle(ToyPlanetSurface.ink)
+        .presentationBackground(.clear)
+        .preferredColorScheme(.light)
+        .accessibilityAddTraits(.isModal)
+    }
+}
+
+struct CollectionPopupHeader: View {
+    let title: String
+    let close: () -> Void
+
+    var body: some View {
+        ClayPopupHeader(spacing: Theme.Spacing.small, pushesClose: false,
+                        close: CloseButton(label: "\(title) 닫기",
+                                           tone: .custom(top: Color(red: 1, green: 0.65, blue: 0.71),
+                                                         bottom: Color(red: 0.97, green: 0.39, blue: 0.52)),
+                                           tint: .white, action: close)) {
+            Color.clear.frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
+                .accessibilityHidden(true)
+            ClayTitle(title: title)
+                .frame(maxWidth: .infinity)
         }
     }
 }
@@ -375,23 +416,23 @@ struct RecipeMaterialCard<Art: View>: View {
     var surfaceTone: ClaySurface.Tone?
     var artSize: CGFloat = 44
     var spacing: CGFloat? = nil
-    var inset: CGFloat = 6
+    var inset: CGFloat = Theme.Inset.compact
     var titleFont: Font?
     var titleLineLimit: Int?
     @ViewBuilder let art: () -> Art
 
     var body: some View {
         let layout = axis == .horizontal
-            ? AnyLayout(HStackLayout(spacing: spacing ?? 8))
-            : AnyLayout(VStackLayout(spacing: spacing ?? 2))
+            ? AnyLayout(HStackLayout(spacing: spacing ?? Theme.Spacing.small))
+            : AnyLayout(VStackLayout(spacing: spacing ?? Theme.Spacing.hairline))
         layout {
             art().frame(width: artSize, height: artSize).accessibilityHidden(true)
             if title != nil || detail != nil {
-                VStack(alignment: axis == .horizontal ? .leading : .center, spacing: 2) {
+                VStack(alignment: axis == .horizontal ? .leading : .center, spacing: Theme.Spacing.hairline) {
                     if let detail { Text(detail) }
                     if let title {
                         Text(title)
-                            .font(titleFont ?? (axis == .vertical ? .jua(.caption) : .jua(.body)))
+                            .font(titleFont ?? (axis == .vertical ? Theme.Typography.captionSmall : .jua(.body)))
                             .lineLimit(titleLineLimit ?? (axis == .vertical ? 1 : nil))
                             .minimumScaleFactor(axis == .vertical ? 0.75 : 1)
                     }
@@ -410,7 +451,7 @@ struct RecipeMaterialCard<Art: View>: View {
         .frame(height: height, alignment: axis == .vertical ? .top : .center)
         .background {
             if let surfaceTone {
-                ClaySurface(radius: 14, tone: surfaceTone, elevation: .low)
+                ClaySurface(radius: Theme.Radius.tile, tone: surfaceTone, elevation: .low)
             } else {
                 Color.clear.clayTile(fill: fill)
             }

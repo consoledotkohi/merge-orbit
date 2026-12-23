@@ -100,6 +100,7 @@ final class GameStore {
             if selected != oldValue {
                 if !keepsDoubleTouchInput { doubleTouchInput.reset() }
                 selectionRevision += 1
+                processingBubble = nil
                 selectedMergePieceID = nil
                 armedEnergyPieceID = nil
             }
@@ -112,17 +113,39 @@ final class GameStore {
     var isStorageOpen = false
     var isEnergyPanelOpen = false
     /** O2: 쿨다운 중인 특수 생성기를 탭하면 그 칸 */
-    var cooldownPosition: BoardPosition?
+    var cooldownPosition: BoardPosition? {
+        didSet {
+            if cooldownPosition != oldValue { pendingCooldownAdID = nil }
+        }
+    }
     var starlightLensPosition: BoardPosition?
     /** O3: 납품 보상 연출이 끝난 뒤 띄운다 */
-    var levelUp: LevelUpNotice?
+    var levelUp: LevelUpNotice? {
+        didSet {
+            if oldValue != nil { cancelOrderContactIfAffinityOpened() }
+        }
+    }
     /** O6: 레벨업 창이 닫힌 뒤 차례로 띄운다 */
-    private(set) var affinityNotices: [AffinityNotice] = []
+    private(set) var affinityNotices: [AffinityNotice] = [] {
+        didSet {
+            if oldValue.isEmpty { cancelOrderContactIfAffinityOpened() }
+        }
+    }
     var affinityNotice: AffinityNotice? { levelUp == nil ? affinityNotices.first : nil }
+    static let affinityNoticeDidOpen = Notification.Name("MergeOrbit.affinityNoticeDidOpen")
+
+    private func cancelOrderContactIfAffinityOpened() {
+        guard affinityNotice != nil else { return }
+        // Cancel UIKit contacts before the SwiftUI overlay update.
+        NotificationCenter.default.post(name: Self.affinityNoticeDidOpen, object: self)
+    }
     /** O5: 재생할 컷신. 건설 완료 창(O4)을 닫으면 이어서 튼다 */
     var cutscene: Cutscene?
     private var pendingCutscene: Cutscene?
     private var pendingStoryScene: PendingStoryScene?
+    private(set) var firstGateFollowUp: FirstGateFollowUp?
+    private var firstGateRepairReset: Date?
+    private var resumedDockingOrder: DockingOrderReveal?
     private var levelUpTask: Task<Void, Never>?
     private var pendingLevelUp: LevelUpNotice?
     static let introSeenKey = "story.introSeen"
@@ -153,7 +176,11 @@ final class GameStore {
     }
 
     private(set) var playLocation: PlayLocation = .board
+    private var celebratedVillageArrivals: Set<Int> = []
     private let saveURL: URL
+    @ObservationIgnored private(set) var cloudLoadedSave: Data?
+    @ObservationIgnored private(set) var cloudSavedProgress: Data?
+    @ObservationIgnored var cloudSaveDidChange: ((LocalCloudSaveChange) -> Void)?
     private let gameplayClock: GameplayClock
     private static let localSeasonLaunch: Date? = nil
     private let confirmedSeasonStartsAt: Date?
@@ -163,12 +190,17 @@ final class GameStore {
     }
     private var isSaveBlocked: Bool
     private var needsSaveWarning = false
+    @ObservationIgnored private var saveRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var retrySaveAfter: ContinuousClock.Instant?
     /** 알림 구독 토큰. 스토어가 사라질 때 해제한다 */
     @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
     /** 실광고·결제 연동 전까지 본앱은 미연동 기본값을 쓰고, 테스트에서만 주입한다 */
     private let adRewards: any AdRewardProviding
     private let supplyEligibility: any SupplyEligibilityProviding
     /** 광고 시청을 기다리는 충전 수단. 대기 중에는 같은 요청을 다시 받지 않는다 */
+    private var pendingCooldownAdID: UUID?
+    var cooldownAdPending: Bool { pendingCooldownAdID != nil }
+
     private(set) var pendingEnergyRefill: EnergyRefillSource?
     private(set) var pendingRefillID: UUID?
 
@@ -188,14 +220,23 @@ final class GameStore {
         self.adRewards = adRewards
         self.supplyEligibility = supplyEligibility
         switch StoredGame.load(from: saveURL) {
-        case .loaded(let saved):
+        case .loaded(let saved, let bytes):
+            cloudLoadedSave = bytes
+            cloudSavedProgress = bytes
             isSaveBlocked = false
             game = saved.game
             hasAnnouncedRanchPlacement = saved.hasAnnouncedRanchPlacement
+            celebratedVillageArrivals = saved.celebratedVillageArrivals
             pendingStoryScene = saved.pendingStoryScene
+            firstGateFollowUp = saved.firstGateFollowUp
+            firstGateRepairReset = saved.firstGateRepairReset
             cutscene = pendingStoryScene?.cutscene
             if pendingStoryScene != .intro { playLocation = saved.playLocation }
             game.resume(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
+            if firstGateFollowUp != nil, playLocation == .village,
+               firstGateRepairReset == game.station.nextReset {
+                resumedDockingOrder = dockingOrderReveal()
+            }
             // 금화 이행 표식과 환산 잔액을 같은 스냅샷에 기록한다.
             writeSave()
         case .missing:
@@ -253,7 +294,7 @@ final class GameStore {
 
     // MARK: 화면에서 부르는 동작
 
-    /** 회복 또는 일일 주문 갱신 시에만 보드를 다시 계산한다. */
+    /** 에너지 회복이나 주문·유료 구매 마감 시 공통 갱신을 적용한다. */
     func tick() {
         if needsSaveWarning {
             needsSaveWarning = false
@@ -268,19 +309,32 @@ final class GameStore {
             || (!energy.isFull && energy.lastRegenAt != game.energy.lastRegenAt)
         let seasonChanged = confirmedSeasonStartsAt != nil
             && game.startSeasonIfNeeded(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
-        if energyChanged || now >= game.station.nextReset {
+        let previousReset = game.station.nextReset
+        if energyChanged || now >= previousReset || game.station.isEnergyPurchaseResetDue(now: now) {
             game.regenerateEnergy(now: now)
             game.refreshDay(now: now)
-            save()
+            save(retryFailedWrite: game.station.nextReset != previousReset)
         } else if seasonChanged {
             save()
+        } else if retrySaveAfter != nil, canAttemptRecoverySave {
+            writeSave()
         }
     }
 
     /** `doubleTouch`가 false면(VoiceOver 기본 활성화 등) 선택만 하고 변환은 하지 않는다 */
-    func tap(_ position: BoardPosition, doubleTouch: Bool = true,
+    func tap(_ position: BoardPosition, revision: Int, doubleTouch: Bool = true,
              time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         let cell = game.board[position]
+        if revision != restoreRevision {
+            switch cell {
+            case .energyBox, .energyPiece, .processingMachine:
+                return
+            case .special(let source) where source.kind == .crate || source.kind == .capsule:
+                return
+            default:
+                break
+            }
+        }
         let isIngredient: Bool
         switch cell {
         case .item, .processed, .converted, .kitchen: isIngredient = true
@@ -311,6 +365,14 @@ final class GameStore {
         case .special:
             selected = position
             openSpecial(at: position)
+        case .processingMachine(let machine):
+            selected = position
+            let contact = processingContact(for: machine)
+            if let contact, processingJob(for: machine, at: gameplayTime).status(emptyCount: game.board.emptyCount).isReady {
+                claimPreparedProcessing(contact)
+            } else {
+                processingBubble = contact.flatMap { canStartProcessing($0) ? $0 : nil }
+            }
         case .generator, .ranch, .mill:
             selected = position
             produce(at: position)
@@ -330,6 +392,7 @@ final class GameStore {
 
     func beginBoardPickup(at position: BoardPosition) {
         doubleTouchInput.reset()
+        processingBubble = nil
         guard let id = pieceID(at: position) else { return }
         finishEntrance(for: id)
         effects.removeAll()
@@ -352,6 +415,16 @@ final class GameStore {
         let openedLock = game.board[to]
         let adjacentLocks = Board.neighbors(of: to).filter { game.board[$0] == .sealed }
         switch game.drag(from: from, to: to) {
+        case .stagedForProcessing:
+            removePiece(sourceID)
+            selected = to
+            if case .processingMachine(let machine) = game.board[to] {
+                updateProcessingContact(for: machine)
+            }
+            save(retryFailedWrite: true)
+            Haptics.drop()
+            return true
+
         case .merged(let cell, let position, let cleared):
             if case .locked = openedLock, game.guidesGate, !adjacentLocks.isEmpty {
                 showToast("합친 칸이 열렸어요. 새로 나타난 재료도 같은 재료와 합쳐서 꺼내세요.", duration: .seconds(2.4))
@@ -380,12 +453,20 @@ final class GameStore {
             lastMergeAt = mergedAt
             addEffect(.mergeContact(chain: chain), at: position)
             Haptics.merge(level: level, combo: combo)
-            if case .item(let item) = cell, !before.contains(item) { showDiscovery(item) }
+            if case .item(let item) = cell {
+                if !before.contains(item) { showDiscovery(item) }
+                save(retryFailedWrite: true)
+                return true
+            }
 
         case .moved:
             if let sourceID { pieces[sourceID]?.position = to }
             if selected == from { selected = to }
             Haptics.drop()
+            if case .item = input {
+                save(retryFailedWrite: true)
+                return true
+            }
 
         case .swapped:
             if let sourceID { pieces[sourceID]?.position = to }
@@ -395,6 +476,10 @@ final class GameStore {
             }
             if selected == from { selected = to }
             Haptics.drop()
+            if case .item = input, case .item = game.board[from] {
+                save(retryFailedWrite: true)
+                return true
+            }
 
         case .none:
             Haptics.bounceBack()
@@ -411,7 +496,7 @@ final class GameStore {
               let id = pieceID(at: position), pieces[id]?.cell == cell else { return nil }
         return ItemSaleQuote(
             position: position, pieceID: id, selectionRevision: selectionRevision, cell: cell, price: price,
-            neededForOrder: game.station.orders.contains { $0.requiredCells.contains(cell) }
+            neededForOrder: game.displayOrders.contains { $0.requiredCells.contains(cell) }
         )
     }
 
@@ -420,7 +505,7 @@ final class GameStore {
               game.sell(at: quote.position, expected: quote.cell) else { return false }
         removePiece(quote.pieceID)
         selected = nil
-        save()
+        save(retryFailedWrite: true)
         return true
     }
 
@@ -432,7 +517,7 @@ final class GameStore {
             if selected == position { selected = nil }
             storageBumpToken += 1
             Haptics.drop()
-            save()
+            save(retryFailedWrite: true)
         case .storageFull:
             Haptics.error()
             showToast("창고가 꽉 찼어요")
@@ -461,7 +546,7 @@ final class GameStore {
             }
             storageBumpToken += 1
             Haptics.drop()
-            save()
+            save(retryFailedWrite: true)
         case .boardFull:
             Haptics.error()
             showToast("보드가 꽉 찼어요")
@@ -472,57 +557,205 @@ final class GameStore {
 
     // MARK: 가공
 
+    struct ProcessingJobContact: Hashable {
+        fileprivate let machine: ProcessingMachine
+        fileprivate let restoreRevision: Int
+        fileprivate let jobRevision: Int
+    }
+
+    private var processingJobRevisions: [ProcessingMachine: Int] = [:]
+
+    struct ProcessingContact: Hashable {
+        let machine: ProcessingMachine
+        let position: BoardPosition
+        let outputID: String
+        fileprivate let job: ProcessingJobContact
+        fileprivate let selectionRevision: Int
+        fileprivate let pieceID: Int
+    }
+
+    private var chosenProcessingRecipes: [ProcessingMachine: String] = [:]
+    private(set) var processingBubble: ProcessingContact?
+
+    @discardableResult
+    func claimItemReward(expectedID: Int? = nil, revision: Int? = nil) -> ItemCardClaimResult {
+        guard revision == nil || revision == restoreRevision else { return .stale }
+        let result = game.claimItemReward(expectedID: expectedID, now: gameplayClock.now)
+        switch result {
+        case .placed(let position):
+            addPiece(at: position, entrance: .pop)
+            save(retryFailedWrite: true)
+            Haptics.drop()
+        case .boardFull:
+            showToast("보드에 빈 칸을 만들면 아이템을 받을 수 있어요.")
+        case .empty, .stale:
+            break
+        }
+        return result
+    }
+
+    func processingSelectedRecipe(for machine: ProcessingMachine) -> String? {
+        if let active = game.kitchenProcessingOutputID(for: machine)
+            ?? game.processingItem(for: machine)?.rawValue {
+            return active
+        }
+        let candidates = game.processingRecipeCandidates(for: machine)
+        if let chosen = chosenProcessingRecipes[machine], candidates.contains(chosen) { return chosen }
+        let prepared = game.preparedProcessingIngredients(for: machine)
+        let available = Dictionary(grouping: BoardLayout.allPositions.map { game.board[$0] } + prepared,
+                                   by: { $0 }).mapValues(\.count)
+        return candidates.first { game.canStartPreparedProcessing($0, on: machine) }
+            ?? candidates.first {
+                guard let ingredients = game.processingIngredients(for: $0) else { return false }
+                let counts = Dictionary(grouping: ingredients, by: { $0 }).mapValues(\.count)
+                return counts.allSatisfy { cell, count in
+                    available[cell, default: 0] >= count
+                }
+            }
+            ?? candidates.first
+    }
+
+    func processingContact(for machine: ProcessingMachine) -> ProcessingContact? {
+        guard let position = selected, game.processingMachinePosition(for: machine) == position,
+              let id = pieceID(at: position),
+              let outputID = processingSelectedRecipe(for: machine) else { return nil }
+        return ProcessingContact(machine: machine, position: position, outputID: outputID,
+                                 job: processingJobContact(for: machine),
+                                 selectionRevision: selectionRevision, pieceID: id)
+    }
+
+    func isCurrentProcessingContact(_ contact: ProcessingContact) -> Bool {
+        processingContact(for: contact.machine) == contact
+    }
+
+    func chooseProcessingRecipe(_ outputID: String, contact: ProcessingContact) {
+        guard isCurrentProcessingContact(contact),
+              game.processingRecipeCandidates(for: contact.machine).contains(outputID),
+              processingJob(for: contact.machine, at: gameplayTime) == .idle else { return }
+        chosenProcessingRecipes[contact.machine] = outputID
+        updateProcessingContact(for: contact.machine)
+    }
+
+    private func updateProcessingContact(for machine: ProcessingMachine) {
+        processingBubble = nil
+        processingJobRevisions[machine, default: 0] += 1
+    }
+
+    func hideProcessingBubble() { processingBubble = nil }
+
+    @discardableResult
+    func loadProcessingIngredient(_ cell: Cell, contact: ProcessingContact) -> Bool {
+        guard isCurrentProcessingContact(contact),
+              let ingredients = game.processingIngredients(for: contact.outputID),
+              ingredients.filter({ $0 == cell }).count >
+                game.preparedProcessingIngredients(for: contact.machine).filter({ $0 == cell }).count,
+              let source = BoardLayout.allPositions.first(where: { game.board[$0] == cell }) else { return false }
+        guard drag(from: source, to: contact.position) else { return false }
+        chosenProcessingRecipes[contact.machine] = contact.outputID
+        return true
+    }
+
+    @discardableResult
+    func returnProcessingIngredient(at index: Int, expected: Cell, contact: ProcessingContact) -> Bool {
+        guard isCurrentProcessingContact(contact) else { return false }
+        guard let position = game.board.nearestEmpty(to: contact.position) else {
+            showToast("보드에 빈 칸을 만들면 재료를 돌려받을 수 있어요.")
+            return false
+        }
+        guard game.returnProcessingIngredient(at: index, expected: expected, from: contact.machine) else { return false }
+        updateProcessingContact(for: contact.machine)
+        addPiece(at: position, entrance: .pop)
+        save(retryFailedWrite: true)
+        Haptics.drop()
+        return true
+    }
+
+    func canStartProcessing(_ contact: ProcessingContact) -> Bool {
+        isCurrentProcessingContact(contact)
+            && game.canStartPreparedProcessing(contact.outputID, on: contact.machine)
+    }
+
+    @discardableResult
+    func startPreparedProcessing(_ contact: ProcessingContact) -> Bool {
+        guard canStartProcessing(contact),
+              game.startPreparedProcessing(contact.outputID, on: contact.machine, now: gameplayClock.now) else { return false }
+        updateProcessingContact(for: contact.machine)
+        save(retryFailedWrite: true)
+        Haptics.drop()
+        return true
+    }
+
+    func claimPreparedProcessing(_ contact: ProcessingContact) {
+        guard isCurrentProcessingContact(contact) else { return }
+        let result: ProcessingClaimResult
+        if let item = ProcessedItem(rawValue: contact.outputID) {
+            result = claimProcessing(item, contact: contact.job)
+        } else {
+            result = claimKitchenProcessing(contact.outputID, contact: contact.job)
+        }
+        if case .boardFull = result {
+            showToast("보드에 빈 칸을 만들면 가공품을 받을 수 있어요.")
+        }
+    }
+
+    func cancelPreparedProcessing(_ contact: ProcessingContact) {
+        guard isCurrentProcessingContact(contact) else { return }
+        let cancelled: Bool
+        if let item = ProcessedItem(rawValue: contact.outputID) {
+            cancelled = cancelProcessing(item, contact: contact.job)
+        } else {
+            cancelled = cancelKitchenProcessing(contact.outputID, contact: contact.job)
+        }
+        if !cancelled, processingJob(for: contact.machine, at: gameplayTime).status(emptyCount: game.board.emptyCount).isReady == false {
+            showToast("재료를 돌려받을 보드나 창고 공간이 부족해요.")
+        }
+    }
+
+    func processingJobContact(for machine: ProcessingMachine) -> ProcessingJobContact {
+        ProcessingJobContact(machine: machine, restoreRevision: restoreRevision,
+                               jobRevision: processingJobRevisions[machine, default: 0])
+    }
+
     func processingPhase(for machine: ProcessingMachine, at timestamp: Date) -> Processing.Phase {
         var snapshot = game
         return snapshot.processingPhase(for: machine, now: timestamp)
     }
 
-    private func processingInputs(for item: ProcessedItem) -> [BoardPosition] {
-        var inputs: [BoardPosition] = []
-        for ingredient in item.ingredients {
-            guard let position = BoardLayout.allPositions.first(where: {
-                !inputs.contains($0) && game.board[$0] == .item(ingredient)
-            }) else { return [] }
-            inputs.append(position)
-        }
-        return inputs
-    }
-
     @discardableResult
     func startProcessing(_ item: ProcessedItem) -> Bool {
-        let inputs = processingInputs(for: item)
-        guard inputs.count == 2, game.startProcessing(inputs[0], inputs[1], now: gameplayClock.now) else { return false }
-        for position in inputs {
-            removePiece(pieceID(at: position))
-            if selected == position { selected = nil }
-        }
-        save()
-        Haptics.drop()
-        return true
+        guard let contact = processingContact(for: item.machine), contact.outputID == item.rawValue else { return false }
+        return startPreparedProcessing(contact)
     }
 
     @discardableResult
-    func cancelProcessing(_ item: ProcessedItem) -> Bool {
-        guard game.processingItem(for: item.machine) == item else { return false }
+    func cancelProcessing(_ item: ProcessedItem, contact: ProcessingJobContact) -> Bool {
+        guard let position = selected, game.processingMachinePosition(for: item.machine) == position,
+              contact == processingJobContact(for: item.machine),
+              game.processingItem(for: item.machine) == item else { return false }
         let emptyBefore = BoardLayout.allPositions.filter { game.board[$0] == .empty }
         let storedBefore = game.storage.count
         guard game.cancelProcessing(for: item.machine, now: gameplayClock.now) else { return false }
+        updateProcessingContact(for: item.machine)
         for position in emptyBefore where game.board[position] != .empty {
             addPiece(at: position, entrance: .pop)
         }
         if storedBefore != game.storage.count { storageBumpToken += 1 }
-        save()
+        save(retryFailedWrite: true)
         Haptics.drop()
         return true
     }
 
     @discardableResult
-    func claimProcessing(_ item: ProcessedItem) -> ProcessingClaimResult {
-        guard game.processingItem(for: item.machine) == item else { return .notReady }
+    func claimProcessing(_ item: ProcessedItem, contact: ProcessingJobContact) -> ProcessingClaimResult {
+        guard let position = selected, game.processingMachinePosition(for: item.machine) == position,
+              contact == processingJobContact(for: item.machine),
+              game.processingItem(for: item.machine) == item else { return .notReady }
+        let origin = game.processingMachinePosition(for: item.machine)
         let result = game.claimProcessing(for: item.machine, now: gameplayClock.now)
         if case .claimed(let position) = result {
-            addPiece(at: position, entrance: .pop)
-            save()
+            updateProcessingContact(for: item.machine)
+            addPiece(at: position, entrance: .pop, productionOrigin: origin)
+            save(retryFailedWrite: true)
             Haptics.drop()
         }
         return result
@@ -579,27 +812,20 @@ final class GameStore {
     @discardableResult
     func startKitchenProcessing(_ outputID: String) -> Bool {
         guard let machine = ProcessingMachine.kitchenMachine(for: outputID),
-              game.isKitchenProcessingUnlocked(outputID) else { return false }
-        let inputs = kitchenInputs(for: outputID)
-        guard !inputs.isEmpty,
-              game.startKitchenProcessing(outputID, at: inputs, on: machine, now: gameplayClock.now)
-        else { return false }
-        for position in inputs {
-            removePiece(pieceID(at: position))
-            if selected == position { selected = nil }
-        }
-        save()
-        Haptics.drop()
-        return true
+              let contact = processingContact(for: machine), contact.outputID == outputID else { return false }
+        return startPreparedProcessing(contact)
     }
 
     @discardableResult
-    func cancelKitchenProcessing(_ outputID: String) -> Bool {
+    func cancelKitchenProcessing(_ outputID: String, contact: ProcessingJobContact) -> Bool {
         guard let machine = ProcessingMachine.kitchenMachine(for: outputID),
+              let position = selected, game.processingMachinePosition(for: machine) == position,
+              contact == processingJobContact(for: machine),
               game.kitchenProcessingOutputID(for: machine) == outputID else { return false }
         let emptyBefore = BoardLayout.allPositions.filter { game.board[$0] == .empty }
         let storedBefore = game.storage.count
         guard game.cancelProcessing(for: machine, now: gameplayClock.now) else { return false }
+        updateProcessingContact(for: machine)
         for position in emptyBefore where game.board[position] != .empty {
             addPiece(at: position, entrance: .pop)
         }
@@ -610,25 +836,40 @@ final class GameStore {
     }
 
     @discardableResult
-    func claimKitchenProcessing(_ outputID: String) -> ProcessingClaimResult {
+    func claimKitchenProcessing(_ outputID: String, contact: ProcessingJobContact) -> ProcessingClaimResult {
         guard let machine = ProcessingMachine.kitchenMachine(for: outputID),
+              let position = selected, game.processingMachinePosition(for: machine) == position,
+              contact == processingJobContact(for: machine),
               game.kitchenProcessingOutputID(for: machine) == outputID else { return .notReady }
+        let origin = game.processingMachinePosition(for: machine)
         let result = game.claimProcessing(for: machine, now: gameplayClock.now)
         if case .claimed(let position) = result {
-            addPiece(at: position, entrance: .pop)
-            save()
+            updateProcessingContact(for: machine)
+            addPiece(at: position, entrance: .pop, productionOrigin: origin)
+            save(retryFailedWrite: true)
             Haptics.drop()
         }
         return result
     }
 
     @discardableResult
-    func deliver(_ order: SupplyOrder, displayedExpress: Bool) -> Delivery? {
+    func deliver(_ order: SupplyOrder) -> (delivery: Delivery, settledAt: Date)? {
         let energyBefore = game.energy.current
         let levelBefore = game.station.level
-        now = gameplayClock.now
-        guard game.station.orders.contains(order), order.isExpress(at: now) == displayedExpress,
-              let result = game.deliver(orderID: order.id, now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt) else { return nil }
+        let settledAt = gameplayClock.now
+        now = settledAt
+        // Expiry changes the reward at settlement, not the identity of the order.
+        guard game.station.orders.contains(order) else { return nil }
+        let previousReset = game.station.nextReset
+        guard let result = game.deliver(orderID: order.id, now: settledAt,
+                                        confirmedSeasonStartsAt: confirmedSeasonStartsAt) else {
+            // Core may roll over the daily order before rejecting the old card.
+            if game.station.nextReset != previousReset {
+                writeSave(retryFailedWrite: true)
+                refreshLocalAlerts(force: false)
+            }
+            return nil
+        }
         if let level = result.newLevel {
             let credits = result.credits - result.reward.credits - (result.completedOrderBatch?.bonusCredits ?? 0)
             let darkMatter = result.darkMatter - result.reward.darkMatter
@@ -638,7 +879,8 @@ final class GameStore {
                 energyFilled: energyBefore < 100 || pending?.energyFilled == true,
                 credits: credits + (pending?.credits ?? 0),
                 darkMatter: darkMatter + (pending?.darkMatter ?? 0),
-                capsules: level - levelBefore + (pending?.capsules ?? 0)
+                capsules: level - levelBefore + (pending?.capsules ?? 0),
+                orderSummaries: (pending?.orderSummaries ?? []) + [result.orderAccessibilitySummary]
             )
             // 카드가 날아가고 보상 숫자가 오른 다음에 띄운다
             levelUpTask?.cancel()
@@ -664,13 +906,13 @@ final class GameStore {
             if selected == position { selected = nil }
         }
         if result.leveledUp { energyBumpToken += 1 }
-        save()
+        save(retryFailedWrite: true)
         Haptics.drop()
-        return result
+        return (result, settledAt)
     }
 
-    func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date) -> Bool {
-        Self.canReplaceOrder(order, cost: cost, now: now, in: game)
+    func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date, revision: Int) -> Bool {
+        revision == restoreRevision && Self.canReplaceOrder(order, cost: cost, now: now, in: game)
     }
 
     private static func canReplaceOrder(_ order: SupplyOrder, cost: Int, now: Date, in game: MergeGame) -> Bool {
@@ -681,14 +923,15 @@ final class GameStore {
     }
 
     @discardableResult
-    func replaceOrder(_ order: SupplyOrder, cost: Int) -> Bool {
+    func replaceOrder(_ order: SupplyOrder, cost: Int, revision: Int) -> Bool {
+        guard revision == restoreRevision else { return false }
         let now = gameplayClock.now
         var current = game
         current.refreshDay(now: now)
         guard Self.canReplaceOrder(order, cost: cost, now: now, in: current),
               current.replaceOrder(id: order.id, now: now, maxCost: cost) else { return false }
         game = current
-        save()
+        save(retryFailedWrite: true)
         return true
     }
 
@@ -696,13 +939,16 @@ final class GameStore {
     func expandStorage(quotedCapacity: Int) -> Bool {
         guard game.expandStorage(quotedCapacity: quotedCapacity) else { return false }
         storageBumpToken += 1
-        save()
+        save(retryFailedWrite: true)
         return true
     }
 
     // MARK: 생성기 구매
 
-    func buyGenerator(quoted: GeneratorPurchaseQuote) -> Result<BoardPosition, GeneratorPurchaseFailure> {
+    func buyGenerator(
+        quoted: GeneratorPurchaseQuote, revision: Int
+    ) -> Result<BoardPosition, GeneratorPurchaseFailure> {
+        guard revision == restoreRevision else { return .failure(.quoteChanged) }
         let result = game.buyGenerator(quoted: quoted)
         if case .success(let position) = result {
             addPiece(at: position, entrance: .pop)
@@ -735,20 +981,21 @@ final class GameStore {
         guard game.equipCosmetic(id: id) else { return }
         Appearance.shared.update(game.station.wardrobe)
         Haptics.pickup()
-        save()
+        save(retryFailedWrite: true)
     }
 
     func selectProfilePortrait(_ portrait: ProfilePortrait) {
         guard game.selectProfilePortrait(portrait) else { return }
-        writeSave()
+        writeSave(retryFailedWrite: true)
     }
 
-    func claimAllCatalogRewards() -> CatalogRewardClaimResult {
+    func claimCatalogReward(_ offer: CatalogRewardOffer, revision: Int) -> CatalogIndividualClaimResult {
+        guard revision == restoreRevision else { return .unavailable }
         now = gameplayClock.now
-        let result = game.claimAllCatalogRewards(now: now)
-        if case .claimed = result {
-            energyBumpToken += 1
-            writeSave()
+        let result = game.claimCatalogReward(offer, now: now)
+        if case .claimed(let amount) = result {
+            if amount.energy > 0 { energyBumpToken += 1 }
+            writeSave(retryFailedWrite: true)
         }
         return result
     }
@@ -757,7 +1004,8 @@ final class GameStore {
 
     /** 무료 트랙 보상 받기. 캡슐은 저장할 때 빈칸에 놓인다 */
     @discardableResult
-    func claimSeasonReward(tier: Int, season: Int) -> SeasonReward? {
+    func claimSeasonReward(tier: Int, season: Int, revision: Int) -> SeasonReward? {
+        guard revision == restoreRevision else { return nil }
         now = gameplayClock.now
         let seasonChanged = game.startSeasonIfNeeded(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
         guard case .claimed(let reward) = game.claimSeasonReward(
@@ -768,7 +1016,7 @@ final class GameStore {
         }
         if case .energy = reward { energyBumpToken += 1 }
         Haptics.drop()
-        save()
+        save(retryFailedWrite: true)
         return reward
     }
 
@@ -777,14 +1025,28 @@ final class GameStore {
     func showAffinityNotice(_ notice: AffinityNotice) { affinityNotices.append(notice) }
     #endif
 
-    func dismissAffinityNotice() {
-        if !affinityNotices.isEmpty { affinityNotices.removeFirst() }
+    struct AffinityPresentation: Hashable {
+        let id: UUID
+        let revision: Int
+        let host: PlayLocation
+    }
+
+    func affinityPresentation(at host: PlayLocation) -> AffinityPresentation? {
+        guard playLocation == host, let notice = affinityNotice else { return nil }
+        return AffinityPresentation(id: notice.id, revision: restoreRevision, host: host)
+    }
+
+    func dismissAffinityNotice(_ presentation: AffinityPresentation) -> Bool {
+        guard affinityPresentation(at: presentation.host) == presentation else { return false }
+        affinityNotices.removeFirst()
+        return true
     }
 
     @discardableResult
     func build(_ building: Building) -> Bool {
         let residentsBefore = game.station.residents
         let storageCount = game.storage.count
+        let finishesFirstGate = game.guidesGate && building.id == 11
         guard game.build(building, now: gameplayClock.now) else {
             if game.board.emptyCount == 0 && game.buildings.contains(building) && building.isUnlocked,
                let cost = building.cost, game.station.credits >= cost {
@@ -809,14 +1071,47 @@ final class GameStore {
         for species in game.station.residents where !residentsBefore.contains(species) {
             affinityNotices.append(AffinityNotice(species: species, hearts: Affinity.maxHearts, movedIn: true))
         }
+        if finishesFirstGate {
+            firstGateFollowUp = .reply
+            firstGateRepairReset = game.station.nextReset
+        } else if !game.guidesGreenhouse {
+            firstGateFollowUp = nil
+            firstGateRepairReset = nil
+        }
         // 챕터 마지막 스토리 건물을 다 지으면 그 챕터 컷신
         let chapter = building.id / 10
         if building.id % 10 == 6, building.stage + 1 == building.maxStage, let scene = Cutscene.chapter(chapter) {
             pendingCutscene = scene
             pendingStoryScene = .chapter(chapter)
         }
-        save()
+        save(retryFailedWrite: true)
         return true
+    }
+
+    func takeResumedDockingOrder() -> DockingOrderReveal? {
+        defer { resumedDockingOrder = nil }
+        return resumedDockingOrder
+    }
+
+    func dockingOrderReveal() -> DockingOrderReveal? {
+        guard game.chapter == 1, gameplayTime < game.station.nextReset,
+              let order = game.station.displayOrders.first(where: { $0.item.chain == .hydrofarm }) else { return nil }
+        return DockingOrderReveal(id: order.id, revision: restoreRevision, reset: game.station.nextReset)
+    }
+
+    func acknowledgeFirstGateReply() -> Bool {
+        guard firstGateFollowUp == .reply else { return false }
+        firstGateFollowUp = .greenhouse
+        if writeSave() { return true }
+        firstGateFollowUp = .reply
+        return false
+    }
+
+    func finishFirstGateHandoff() {
+        guard firstGateFollowUp == .greenhouse else { return }
+        firstGateFollowUp = nil
+        firstGateRepairReset = nil
+        writeSave(retryFailedWrite: true)
     }
 
     func playPendingCutscene() {
@@ -860,7 +1155,7 @@ final class GameStore {
         sortToken += 1
         isSorting = true
         Haptics.sort()
-        save()
+        save(retryFailedWrite: !changed.isEmpty)
         let revision = restoreRevision
         let token = sortToken
         Task {
@@ -873,7 +1168,7 @@ final class GameStore {
     func cycleMultiplier() {
         game.cycleMultiplier()
         Haptics.pickup()
-        save()
+        save(retryFailedWrite: true)
     }
 
     // MARK: O1 에너지 충전
@@ -882,7 +1177,7 @@ final class GameStore {
     func resume() {
         now = gameplayClock.now
         game.resume(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
-        save()
+        save(deferWrite: !canAttemptRecoverySave)
         refreshLocalAlerts()
     }
 
@@ -895,21 +1190,24 @@ final class GameStore {
         )
     }
 
-    /// 사용자가 확인한 뒤에만 부른다. quotedCost는 확인창에서 보여 준 다이아 가격이다.
+    /// 사용자가 확인한 뒤에만 부른다. quote와 revision은 다이아 확인창을 열 때 기록한다.
     /// 지급 직전에 회복과 날짜 변경을 다시 반영하고, 실패하면 아무것도 차감하지 않는다.
-    func refillEnergy(_ source: EnergyRefillSource, quote: EnergyPurchaseQuote?) async -> Result<EnergyRefillResult, EnergyRefillBlock> {
+    func refillEnergy(_ source: EnergyRefillSource, quote: EnergyPurchaseQuote?, revision: Int) async -> Result<EnergyRefillResult, EnergyRefillBlock> {
+        guard source != .supply || revision == restoreRevision else { return .failure(.cancelled) }
         guard pendingEnergyRefill == nil else { return .failure(.inProgress) }
         now = gameplayClock.now
         if let block = energyRefillStatus(source).block { return .failure(block) }
         let result: Result<EnergyRefillResult, EnergyRefillBlock>
         switch source {
         case .darkMatter:
+            guard revision == restoreRevision else { return .failure(.cancelled) }
             guard let quote else { return .failure(.costChanged) }
             result = game.refillEnergy(.darkMatter, now: now, authorization: .darkMatterQuote(quote))
         case .supply:
             result = game.refillEnergy(.supply, now: now,
                                        authorization: .supply(verified: supplyEligibility.isEligible(now: now)))
         case .ad:
+            guard !cooldownAdPending else { return .failure(.inProgress) }
             let id = UUID()
             pendingEnergyRefill = .ad
             pendingRefillID = id
@@ -924,7 +1222,7 @@ final class GameStore {
         if case .success = result {
             energyBumpToken += 1
             Haptics.drop()
-            save()
+            save(retryFailedWrite: true)
         }
         return result
     }
@@ -944,7 +1242,7 @@ final class GameStore {
             addPiece(at: position, entrance: .pop)
             selected = position
             Haptics.drop()
-            save()
+            save(retryFailedWrite: true)
         }
         return result
     }
@@ -1013,17 +1311,21 @@ final class GameStore {
     // MARK: 별빛 렌즈
 
     @discardableResult
-    func startStarlightFusion(_ quote: StarlightFusionQuote, slot: Int) -> Bool {
-        guard game.startStarlightFusion(quote, slot: slot, now: gameplayClock.now) else { return false }
+    func startStarlightFusion(_ quote: StarlightFusionQuote, slot: Int, revision: Int) -> Bool {
+        guard revision == restoreRevision,
+              game.startStarlightFusion(quote, slot: slot, now: gameplayClock.now) else { return false }
         removePiece(pieceID(at: quote.first))
         removePiece(pieceID(at: quote.second))
         if selected == quote.first || selected == quote.second { selected = nil }
-        save()
+        save(retryFailedWrite: true)
         return true
     }
 
     @discardableResult
-    func claimStarlightFusion(slot: Int, lens: BoardPosition) -> StarlightClaimResult {
+    func claimStarlightFusion(slot: Int, lens: BoardPosition, expectedFusion: StarlightFusion,
+                              revision: Int) -> StarlightClaimResult {
+        guard revision == restoreRevision, game.starlightSlots.indices.contains(slot),
+              game.starlightSlots[slot] == expectedFusion else { return .unavailable }
         let discovered = game.discovered
         let result = game.claimStarlightFusion(slot: slot, lens: lens, now: gameplayClock.now)
         let item: Item
@@ -1042,25 +1344,68 @@ final class GameStore {
             return result
         }
         if !discovered.contains(item) { showDiscovery(item) }
-        save()
+        save(retryFailedWrite: true)
         return result
     }
 
     @discardableResult
-    func skipStarlightFusion(slot: Int, lens: BoardPosition, quotedCost: Int, at timestamp: Date) -> Bool {
-        guard game.starlightSlots.indices.contains(slot),
-              let cost = game.starlightSlots[slot]?.skipCost(at: timestamp),
+    func skipStarlightFusion(slot: Int, lens: BoardPosition, expectedFusion: StarlightFusion,
+                             quotedCost: Int, at timestamp: Date, revision: Int) -> Bool {
+        guard revision == restoreRevision, game.starlightSlots.indices.contains(slot),
+              game.starlightSlots[slot] == expectedFusion,
+              let cost = expectedFusion.skipCost(at: timestamp),
               cost == quotedCost else { return false }
         guard game.station.darkMatter >= cost else {
             showToast("다이아가 부족해요")
             return false
         }
         guard game.skipStarlightFusion(slot: slot, lens: lens, now: timestamp, maxCost: quotedCost) else { return false }
-        save()
+        save(retryFailedWrite: true)
         return true
     }
 
     // MARK: 내부
+
+    var cooldownAdAvailable: Bool { adRewards.isAvailable }
+
+    var cooldownAdRemaining: Int { game.station.cooldownAdSkipsRemaining }
+
+    func completeCooldownWithAd(at position: BoardPosition, revision: Int) async -> Bool {
+        guard revision == restoreRevision, cooldownPosition == position,
+              UIApplication.shared.applicationState == .active,
+              cooldownAdAvailable, !cooldownAdPending, pendingRefillID == nil,
+              !isSaveBlocked else { return false }
+        let requestedAt = gameplayClock.now
+        guard let target = cooldownSkipQuote(for: .overlay, at: requestedAt),
+              cooldownAdRemaining > 0 || requestedAt >= game.station.nextReset else { return false }
+
+        let id = UUID()
+        pendingCooldownAdID = id
+        let outcome = await adRewards.requestEnergyReward()
+        guard pendingCooldownAdID == id, revision == restoreRevision else { return false }
+        pendingCooldownAdID = nil
+
+        switch outcome {
+        case .cancelled:
+            return false
+        case .unavailable:
+            showToast("지금은 광고를 볼 수 없어요")
+            return false
+        case .rewarded:
+            break
+        }
+
+        now = gameplayClock.now
+        guard let current = cooldownSkipQuote(for: .overlay, at: now),
+              current.pieceID == target.pieceID, current.source == target.source,
+              game.claimSpecialCooldownAd(outcome, at: position, now: now) else {
+            showToast("광고로 대기를 건너뛰지 못했어요")
+            return false
+        }
+        pieces[current.pieceID]?.cell = game.board[position]
+        save(retryFailedWrite: true)
+        return true
+    }
 
     func cooldownSkipQuote(for route: CooldownSkipQuote.Route, at timestamp: Date) -> CooldownSkipQuote? {
         let position = route == .overlay ? cooldownPosition : selected
@@ -1097,19 +1442,22 @@ final class GameStore {
             return false
         }
         if let id = pieceID(at: position) { pieces[id]?.cell = game.board[position] }
-        save()
+        save(retryFailedWrite: true)
         return true
     }
 
     private func openSpecial(at position: BoardPosition) {
         let before = game.discovered
         let id = pieceID(at: position)
+        let retryFailedWrite: Bool
         switch game.openSpecial(at: position, now: gameplayClock.now) {
         case .produced(let item, let target):
+            retryFailedWrite = true
             addPiece(at: target, entrance: .fly(from: position))
             addEffect(.spawn(chain: item.chain), at: position)
             if !before.contains(item) { showDiscovery(item) }
         case .reward(let reward):
+            retryFailedWrite = true
             switch reward {
             case .credits(let amount): showToast("금화 +\(amount)")
             case .darkMatter(let amount): showToast("다이아 +\(amount)")
@@ -1137,7 +1485,7 @@ final class GameStore {
             selected = nil
         }
         Haptics.produce()
-        save()
+        save(retryFailedWrite: retryFailedWrite)
     }
 
     private func produce(at position: BoardPosition) {
@@ -1151,7 +1499,7 @@ final class GameStore {
             Haptics.produce()
             // 도감·발견 연출은 기존 Item만 대상이다. 신규 셀(채소·과일 등)은 건너뛴다.
             if case .item(let item) = cell, !before.contains(item) { showDiscovery(item) }
-            save()
+            save(retryFailedWrite: true)
         case .boardFull:
             if let generatorID { bump(&shakeTokens, generatorID) }
             Haptics.error()
@@ -1210,7 +1558,7 @@ final class GameStore {
         // 접지 효과는 기존 색을 쓰고, 효과음과 진동에는 결과 재료의 단계를 쓴다.
         case .converted(let ingredient): (.miner, convertedIngredientTiers[ingredient] ?? 1)
         case .kitchen(let item): (.miner, item.production?.level ?? 1)
-        case .empty, .scrap, .sealed, .locked, .processed, .energyBox, .energyPiece, .ranch, .mill: (.miner, 1)
+        case .empty, .scrap, .sealed, .locked, .processed, .energyBox, .energyPiece, .ranch, .mill, .processingMachine: (.miner, 1)
         }
     }
 
@@ -1324,7 +1672,7 @@ final class GameStore {
         }
     }
 
-    private func save() {
+    private func save(retryFailedWrite: Bool = false, deferWrite: Bool = false) {
         doubleTouchInput.reset()
         // 이동·소비 연출을 반영한 뒤, 같은 조작에서 코어가 지급한 생성기를 추가한다.
         for position in BoardLayout.allPositions {
@@ -1342,39 +1690,75 @@ final class GameStore {
             }
             addPiece(at: position, entrance: .none)
         }
+        // Core reserves this automatic path for the starlight lens.
         if !game.pendingSpecials.isEmpty {
             for position in game.placePendingSpecials(allowStarlightLens: true, now: gameplayClock.now) {
                 addPiece(at: position, entrance: .pop)
             }
         }
-        writeSave()
+        if !deferWrite { writeSave(retryFailedWrite: retryFailedWrite) }
         refreshLocalAlerts(force: false)
     }
 
     func presentRanchPlacementNotice() {
         guard hasRanchPlacementNotice, toast == nil else { return }
+        guard writeSave(markingRanchPlacementAnnounced: true) else { return }
         hasAnnouncedRanchPlacement = true
-        writeSave()
         showToast("별빛 목장을 보드에 놓았어요", duration: .seconds(3))
     }
 
     func setPlayLocation(_ location: PlayLocation) {
         guard playLocation != location else { return }
         playLocation = location
-        writeSave()
+        writeSave(retryFailedWrite: true)
     }
 
-    private func writeSave() {
-        guard !isSaveBlocked else { return }
+    func claimVillageArrival(chapter: Int) -> Bool {
+        guard (1...7).contains(chapter), chapter == game.chapter,
+              celebratedVillageArrivals.insert(chapter).inserted else { return false }
+        writeSave(retryFailedWrite: true)
+        return true
+    }
+
+    private var canAttemptRecoverySave: Bool {
+        guard let retrySaveAfter else { return true }
+        return saveRetryTask == nil && ContinuousClock.now >= retrySaveAfter
+    }
+
+    private func clearSaveRetry() {
+        saveRetryTask?.cancel()
+        saveRetryTask = nil
+        retrySaveAfter = nil
+    }
+
+    @discardableResult
+    private func writeSave(markingRanchPlacementAnnounced: Bool = false, retryFailedWrite: Bool = false) -> Bool {
+        guard !isSaveBlocked else { return false }
         do {
             try FileManager.default.createDirectory(at: saveURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene, playLocation: playLocation,
-                                    hasAnnouncedRanchPlacement: hasAnnouncedRanchPlacement)
-            try JSONEncoder().encode(stored).write(to: saveURL, options: .atomic)
+            let bytes = try encodeCurrentSave(markingRanchPlacementAnnounced: markingRanchPlacementAnnounced)
+            try bytes.write(to: saveURL, options: .atomic)
+            clearSaveRetry()
+            cloudSavedProgress = bytes
+            cloudSaveDidChange?(.written(bytes))
+            return true
         } catch {
+            // 정상 틱이나 앱 재개에서 최신 진행을 다시 기록할 시각.
+            retrySaveAfter = ContinuousClock.now.advanced(by: .seconds(1))
             // 경로가 섞일 수 있는 오류 문구 대신 분류만 남긴다
             let code = (error as NSError)
             print("저장 실패: \(code.domain) \(code.code)")
+            if retryFailedWrite {
+                // 보상은 이미 반영됐다. 스냅샷 쓰기만 한 번 더 시도한다.
+                saveRetryTask?.cancel()
+                saveRetryTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled else { return }
+                    self?.saveRetryTask = nil
+                    self?.writeSave()
+                }
+            }
+            return false
         }
     }
 
@@ -1384,9 +1768,10 @@ final class GameStore {
         guard Bundle.main.bundleIdentifier == "com.mergeorbit.app.sandbox" else { return false }
         let fresh = MergeGame.newGame(now: gameplayClock.now, guided: true,
                                       confirmedSeasonStartsAt: confirmedSeasonStartsAt)
-        let save = StoredGame(game: fresh, pendingStoryScene: .intro, playLocation: .board,
+        let save = StoredGame(game: fresh, pendingStoryScene: .intro, firstGateFollowUp: nil,
+                              firstGateRepairReset: nil, playLocation: .board, celebratedVillageArrivals: [],
                               hasAnnouncedRanchPlacement: false)
-        guard let data = try? JSONEncoder().encode(save), restoreSave(from: data) else { return false }
+        guard let data = try? JSONEncoder().encode(save), restoreSave(from: data, sandboxReset: true) else { return false }
         UserDefaults.standard.removeObject(forKey: Self.introSeenKey)
         return true
     }
@@ -1396,9 +1781,108 @@ final class GameStore {
 
     /// 서버에 올릴 현재 저장 바이트. 기기 저장 파일과 같은 JSON이다.
     func exportSaveData() -> Data? {
-        let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene, playLocation: playLocation,
-                                hasAnnouncedRanchPlacement: hasAnnouncedRanchPlacement)
-        return try? JSONEncoder().encode(stored)
+        guard !isSaveBlocked else { return nil }
+        return try? encodeCurrentSave()
+    }
+
+    private func encodeCurrentSave(markingRanchPlacementAnnounced: Bool = false) throws -> Data {
+        let stored = StoredGame(game: game, pendingStoryScene: pendingStoryScene,
+                                firstGateFollowUp: firstGateFollowUp, firstGateRepairReset: firstGateRepairReset,
+                                playLocation: playLocation,
+                                celebratedVillageArrivals: celebratedVillageArrivals,
+                                hasAnnouncedRanchPlacement: hasAnnouncedRanchPlacement || markingRanchPlacementAnnounced)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(stored)
+    }
+
+    private func writeRestoreBackup(in folder: URL, candidates: [URL]) throws -> (url: URL, identity: Data?) {
+        let snapshot: Data
+        if isSaveBlocked {
+            // 손상된 저장으로 시작했다면 임시 게임 대신 복구 가능한 원본 바이트를 남긴다.
+            let values = try saveURL.resourceValues(forKeys: [.isRegularFileKey])
+            guard values.isRegularFile == true else { throw CocoaError(.fileReadUnknown) }
+            snapshot = try Data(contentsOf: saveURL)
+        } else {
+            snapshot = try encodeCurrentSave()
+        }
+        let identity = Self.restoreBackupIdentity(snapshot)
+        if let identity, let existing = candidates.first(where: { file in
+            guard let data = try? Data(contentsOf: file) else { return false }
+            return Self.restoreBackupIdentity(data) == identity
+        }) {
+            return (existing, identity)
+        }
+        let milliseconds = Int64(Date().timeIntervalSince1970 * 1000)
+        let stamp = String(format: "%015lld", milliseconds)
+        let backup = folder.appending(path: "merge-game.backup-\(stamp)-\(UUID().uuidString).json")
+        try snapshot.write(to: backup, options: .atomic)
+        return (backup, identity)
+    }
+
+    private static func restoreBackupIdentity(_ data: Data) -> Data? {
+        guard (try? JSONDecoder().decode(StoredGame.self, from: data)) != nil,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+
+        // 저장 순서에 의미가 없는 Set 필드만 정렬한다. 주문과 보드 등은 원래 순서를 유지한다.
+        let setPaths: Set<[String]> = [
+            ["discovered"], ["celebratedVillageArrivals"],
+            ["catalogRewardClaims", "items"], ["catalogRewardClaims", "sections"],
+            ["catalogDiscoveryState", "productionDiscoveries"], ["catalogDiscoveryState", "productionClaims"],
+            ["catalogDiscoveryState", "seriesClaims"], ["catalogDiscoveryState", "inheritedSections"],
+            ["station", "wardrobeState", "owned"]
+        ]
+        func normalize(_ object: [String: Any], path: [String]) throws -> [String: Any] {
+            var normalized = object
+            for (key, value) in object {
+                let field = path + [key]
+                if let nested = value as? [String: Any] {
+                    normalized[key] = try normalize(nested, path: field)
+                } else if setPaths.contains(field), let items = value as? [Any] {
+                    let ordered = try items.map {
+                        try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys, .fragmentsAllowed])
+                    }.sorted { $0.lexicographicallyPrecedes($1) }
+                    normalized[key] = try ordered.map {
+                        try JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed)
+                    }
+                }
+            }
+            return normalized
+        }
+        return try? JSONSerialization.data(withJSONObject: normalize(object, path: []), options: .sortedKeys)
+    }
+
+    private func restoreBackups(in folder: URL) -> [URL] {
+        let manager = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey]
+        guard let files = try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) else {
+            return []
+        }
+        let currentName = /merge-game\.backup-([0-9]{15})-[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\.json/
+        // 짧은 ID의 구형 백업은 초기화 경로에서 별도로 보존한다.
+        return files.compactMap { file -> (url: URL, date: Date, created: Date)? in
+            let name = file.lastPathComponent
+            guard let values = try? file.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, values.isSymbolicLink == false else { return nil }
+            let created = values.creationDate ?? values.contentModificationDate ?? .distantPast
+            if let match = name.wholeMatch(of: currentName), let milliseconds = Int64(match.1) {
+                return (file, Date(timeIntervalSince1970: Double(milliseconds) / 1000), created)
+            }
+            return nil
+        }.sorted {
+            ($0.date, $0.created, $0.url.lastPathComponent) > ($1.date, $1.created, $1.url.lastPathComponent)
+        }.map(\.url)
+    }
+
+    private func pruneRestoreBackups(_ candidates: [URL], keeping backup: (url: URL, identity: Data?)) {
+        var retained = Set<Data>()
+        if let identity = backup.identity { retained.insert(identity) }
+        for file in candidates where file.lastPathComponent != backup.url.lastPathComponent {
+            guard let data = try? Data(contentsOf: file) else { continue }
+            if retained.count < 3, let identity = Self.restoreBackupIdentity(data),
+               retained.insert(identity).inserted { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// 크기와 형식이 맞아 이 앱이 읽을 수 있는 저장인지 확인한다.
@@ -1407,8 +1891,13 @@ final class GameStore {
         return (try? JSONDecoder().decode(StoredGame.self, from: data)) != nil
     }
 
-    /// 받은 저장으로 현재 게임을 바꾼다. 먼저 기기 저장을 백업하고, 새 저장이 기록된 뒤에만 화면 상태를 바꾼다.
+    /// 현재 진행을 백업하고, 받은 저장이 기록된 뒤에 화면 상태를 바꾼다.
     func restoreSave(from data: Data) -> Bool {
+        restoreSave(from: data, sandboxReset: false)
+    }
+
+    private func restoreSave(from data: Data, sandboxReset: Bool) -> Bool {
+        cloudSaveDidChange?(.replacing)
         guard Self.isRestorableSave(data),
               var saved = try? JSONDecoder().decode(StoredGame.self, from: data) else { return false }
         let restoredAt = gameplayClock.now
@@ -1419,22 +1908,24 @@ final class GameStore {
         let folder = saveURL.deletingLastPathComponent()
         do {
             try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            let hadSave = manager.fileExists(atPath: saveURL.path)
-            if hadSave {
-                let stamp = String(format: "%015d", Int(Date().timeIntervalSince1970 * 1000))
-                let backup = folder.appending(path: "merge-game.backup-\(stamp)-\(UUID().uuidString.prefix(8)).json")
-                try manager.copyItem(at: saveURL, to: backup)
-            }
-            try normalized.write(to: saveURL, options: .atomic)
-            if hadSave {
-                let old = ((try? manager.contentsOfDirectory(atPath: folder.path)) ?? [])
-                    .filter { $0.hasPrefix("merge-game.backup-") }.sorted()
-                for name in old.dropLast(3) { try? manager.removeItem(at: folder.appending(path: name)) }
+            if sandboxReset {
+                // 저장 재시도 중에도 화면의 최신 진행을 보존한다. 손상된 파일은 원본을 복사한다.
+                let snapshot = isSaveBlocked ? nil : try encodeCurrentSave()
+                try SaveReplacement.replace(normalized, at: saveURL, snapshot: snapshot)
+            } else {
+                let candidates = restoreBackups(in: folder)
+                let backup = try writeRestoreBackup(in: folder, candidates: candidates)
+                try normalized.write(to: saveURL, options: .atomic)
+                pruneRestoreBackups(candidates, keeping: backup)
             }
         } catch {
             return false
         }
+        clearSaveRetry()
         restoreRevision += 1
+        chosenProcessingRecipes.removeAll()
+        processingBubble = nil
+        resumedDockingOrder = nil
         toastTask?.cancel()
         bannerTask?.cancel()
         levelUpTask?.cancel()
@@ -1460,7 +1951,10 @@ final class GameStore {
         isEnergyPanelOpen = false
         game = saved.game
         hasAnnouncedRanchPlacement = saved.hasAnnouncedRanchPlacement
+        celebratedVillageArrivals = saved.celebratedVillageArrivals
         pendingStoryScene = saved.pendingStoryScene
+        firstGateFollowUp = saved.firstGateFollowUp
+        firstGateRepairReset = saved.firstGateRepairReset
         cutscene = pendingStoryScene?.cutscene
         playLocation = pendingStoryScene == .intro ? .board : saved.playLocation
         now = restoredAt
@@ -1469,6 +1963,8 @@ final class GameStore {
             addPiece(at: position, entrance: .none)
         }
         refreshLocalAlerts()
+        cloudSavedProgress = normalized
+        cloudSaveDidChange?(.replaced(normalized))
         return true
     }
 
@@ -1610,10 +2106,7 @@ final class LocalGameAlerts {
         let updated = game?.notificationCandidates(now: .now)
         guard force || updated != candidates else { return }
         candidates = updated
-        if let reservation = history.reservation, reservation.fireAt > .now,
-           !stillMatches(reservation) {
-            cancelPending()
-        }
+        // 권한을 확인한 뒤 최신 후보와 기존 OS 예약을 함께 대조한다.
         invalidate()
     }
 
@@ -1841,7 +2334,10 @@ final class LocalGameAlerts {
             guard history.reservation?.token == reservation.token else { return }
             var updated = history
             updated.reservation = nil
-            updated.schedulingFailed = updated.consent == NotificationConsent() ? nil : true
+            // 취소되거나 교체된 예약의 실패가 최신 계획을 막지 않게 한다.
+            if !cancellationPending, started == revision || stillMatches(reservation) {
+                updated.schedulingFailed = updated.consent == NotificationConsent() ? nil : true
+            }
             persist(updated)
         }
     }
@@ -1859,10 +2355,20 @@ private enum PendingStoryScene: Equatable {
     }
 }
 
+struct DockingOrderReveal: Equatable {
+    let id: Int
+    let revision: Int
+    let reset: Date
+}
+
+enum FirstGateFollowUp: String, Codable {
+    case reply, greenhouse
+}
+
 /// 진행도와 컷신 대기 상태를 같은 원자적 저장에 기록한다. 이전 저장의 게임 키는 그대로 둔다.
 private struct StoredGame: Codable {
     enum LoadResult {
-        case loaded(StoredGame)
+        case loaded(StoredGame, Data)
         case missing
         case unreadable
     }
@@ -1884,7 +2390,7 @@ private struct StoredGame: Codable {
             return .unreadable
         }
         do {
-            return .loaded(try JSONDecoder().decode(Self.self, from: data))
+            return .loaded(try JSONDecoder().decode(Self.self, from: data), data)
         } catch {
             return .unreadable
         }
@@ -1892,20 +2398,27 @@ private struct StoredGame: Codable {
 
     var game: MergeGame
     let pendingStoryScene: PendingStoryScene?
+    let firstGateFollowUp: FirstGateFollowUp?
+    let firstGateRepairReset: Date?
 
     let playLocation: GameStore.PlayLocation
+    let celebratedVillageArrivals: Set<Int>
     let hasAnnouncedRanchPlacement: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case pendingChapterOneScene, pendingChapterCutscene, playLocation
-        case hasAnnouncedRanchPlacement
+        case pendingChapterOneScene, pendingChapterCutscene, playLocation, celebratedVillageArrivals
+        case hasAnnouncedRanchPlacement, firstGateFollowUp, firstGateRepairReset
     }
 
-    init(game: MergeGame, pendingStoryScene: PendingStoryScene?, playLocation: GameStore.PlayLocation,
-         hasAnnouncedRanchPlacement: Bool) {
+    init(game: MergeGame, pendingStoryScene: PendingStoryScene?, firstGateFollowUp: FirstGateFollowUp?,
+         firstGateRepairReset: Date?, playLocation: GameStore.PlayLocation,
+         celebratedVillageArrivals: Set<Int>, hasAnnouncedRanchPlacement: Bool) {
         self.game = game
         self.pendingStoryScene = pendingStoryScene
+        self.firstGateFollowUp = firstGateFollowUp
+        self.firstGateRepairReset = firstGateRepairReset
         self.playLocation = playLocation
+        self.celebratedVillageArrivals = celebratedVillageArrivals
         self.hasAnnouncedRanchPlacement = hasAnnouncedRanchPlacement
     }
 
@@ -1913,7 +2426,13 @@ private struct StoredGame: Codable {
         game = try MergeGame(from: decoder)
         let values = try decoder.container(keyedBy: CodingKeys.self)
         playLocation = (try? values.decode(GameStore.PlayLocation.self, forKey: .playLocation)) ?? .board
+        let arrivals = (try? values.decode([Int].self, forKey: .celebratedVillageArrivals)) ?? []
+        celebratedVillageArrivals = Set(arrivals.filter { (1...7).contains($0) })
         hasAnnouncedRanchPlacement = (try? values.decode(Bool.self, forKey: .hasAnnouncedRanchPlacement)) ?? false
+        firstGateFollowUp = game.guidesGreenhouse
+            ? (try? values.decode(FirstGateFollowUp.self, forKey: .firstGateFollowUp)) : nil
+        firstGateRepairReset = firstGateFollowUp == nil
+            ? nil : (try? values.decode(Date.self, forKey: .firstGateRepairReset))
         // 1장 저장 키와 값은 그대로 읽는다.
         switch try values.decodeIfPresent(String.self, forKey: .pendingChapterOneScene) {
         case "intro": pendingStoryScene = .intro
@@ -1931,6 +2450,11 @@ private struct StoredGame: Codable {
         try game.encode(to: encoder)
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(playLocation, forKey: .playLocation)
+        try values.encodeIfPresent(firstGateFollowUp, forKey: .firstGateFollowUp)
+        try values.encodeIfPresent(firstGateRepairReset, forKey: .firstGateRepairReset)
+        if !celebratedVillageArrivals.isEmpty {
+            try values.encode(celebratedVillageArrivals.sorted(), forKey: .celebratedVillageArrivals)
+        }
         if hasAnnouncedRanchPlacement {
             try values.encode(true, forKey: .hasAnnouncedRanchPlacement)
         }

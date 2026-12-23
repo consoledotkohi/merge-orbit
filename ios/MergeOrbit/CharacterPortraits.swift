@@ -99,7 +99,7 @@ struct ProfilePortraitArt: View {
             .frame(width: artworkWidth, height: artworkHeight)
             .offset(x: (0.5 - crop.x) * artworkWidth, y: (0.5 - crop.y) * artworkHeight)
             .frame(width: side, height: side)
-            .background(Palette.card)
+            .background(Theme.Palette.card)
             .clipShape(Circle())
             .accessibilityHidden(true)
     }
@@ -199,9 +199,9 @@ struct BiboHint: View {
 
     private var line: some View {
         let size: CGFloat = dismiss == nil ? 28 : 40
-        return HStack(spacing: 6) {
+        return HStack(spacing: Theme.Spacing.compact) {
             BiboPortrait().frame(width: size, height: size)
-                .background(Color(red: 0.10, green: 0.11, blue: 0.27), in: Circle())
+                .background(Theme.Palette.panelShade, in: Circle())
                 .overlay(Circle().stroke(Color(red: 0.62, green: 0.89, blue: 0.82), lineWidth: 2))
             Text(text).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
         }
@@ -210,13 +210,13 @@ struct BiboHint: View {
     var body: some View {
         if let dismiss {
             Button(action: dismiss) {
-                HStack(spacing: 6) {
+                HStack(spacing: Theme.Spacing.compact) {
                     line
-                    ClayCloseGlyph(tint: Palette.cardEdge)
+                    ClayCloseGlyph(tint: Theme.Palette.cardEdge)
                 }
                 .padding(.leading, 3).padding(.trailing, 12).padding(.vertical, 3)
-                .foregroundStyle(Palette.ink)
-                .background(Palette.card, in: Capsule())
+                .foregroundStyle(Theme.Palette.ink)
+                .background(Theme.Palette.card, in: Capsule())
                 .overlay(Capsule().stroke(.white, lineWidth: 1.5))
             }
             .buttonStyle(ClayPressStyle(depth: 0))
@@ -236,9 +236,9 @@ struct GuestAffinity: View {
 
     var body: some View {
         let size: CGFloat = story == nil ? 44 : 96
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Spacing.medium) {
             GuestPortrait(name: name).frame(width: size, height: size).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 Text(GuestPortrait(name: name).displayName).font(.headline)
                 Text("호감도 \(stage)단계 · \(isResident ? "입주 완료" : "미입주")").font(.caption)
                 if let story { Text(story).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
