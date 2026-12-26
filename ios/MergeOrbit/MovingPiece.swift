@@ -4,7 +4,7 @@ import MergeOrbitCore
 /**
  보드 위 말 하나의 움직임.
  - 등장: 합치기는 두 재료가 모인 뒤 결과가 튀어 오르고, 생산은 생성기에서 포물선을 그리며 날아와 찌그러지며 착지
- - 상태: 들림(기울기), 합치기 대상(꿈틀), 선택(숨쉬기), 같은 아이템 힌트(반짝)
+ - 상태: 들림(기울기), 선택(숨쉬기), 같은 아이템 힌트(반짝)
  */
 struct MovingPiece: View {
     let piece: Piece
@@ -12,40 +12,49 @@ struct MovingPiece: View {
     let pulse: Int
     let shake: Int
     let lifted: Bool
+    var motionEnabled = true
     var tilt: Double = 0
-    var isMergeTarget = false
     var breathes = false
     var isHint = false
 
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var arrived = false
-    @State private var landToken = 0
+
 
     var body: some View {
+        let animates = motionEnabled && !reduced
         CellContent(cell: piece.cell)
-            .modifier(Flight(progress: arrived || reduced || lifted ? 1 : 0,
+            .modifier(Flight(progress: arrived || reduced || lifted || !motionEnabled ? 1 : 0,
                              entrance: piece.entrance, target: piece.position, pitch: pitch))
-            .pulse(pulse + landToken)
-            .rattle(shake)
-            .modifier(Wiggle(active: isMergeTarget && !reduced))
-            .modifier(Breathe(active: breathes && !lifted && !isMergeTarget && !reduced))
+            .keyframeAnimator(initialValue: CGFloat.zero, trigger: pulse) { art, lift in
+                art.offset(y: animates ? lift : 0)
+            } keyframes: { _ in
+                CubicKeyframe(-2, duration: 0.06)
+                CubicKeyframe(0, duration: 0.10)
+            }
+            .rattle(shake, strength: motionEnabled && !reduced ? 1 : 0)
+            .modifier(Breathe(active: breathes && !lifted && !reduced && motionEnabled))
             .modifier(HintGlow(active: isHint && !reduced, tint: Self.tint(of: piece.cell)))
             .rotationEffect(.degrees(lifted ? tilt : 0))
             .animation(.spring(duration: 0.25, bounce: 0.4), value: lifted ? tilt : 0)
-            .task {
-                guard !arrived, !reduced else { return }
+            .task(id: motionEnabled && !lifted && !reduced) {
+                guard !arrived else { return }
+                guard motionEnabled, !lifted, !reduced,
+                      piece.appearedAt.duration(to: ContinuousClock().now) < .milliseconds(160) else {
+                    arrived = true
+                    return
+                }
                 switch piece.entrance {
                 case .none:
                     arrived = true
                 case .merge:
-                    withAnimation(.linear(duration: 0.34)) { arrived = true }
+                    withAnimation(.linear(duration: 0.22)) { arrived = true }
                 case .pop:
                     withAnimation(.spring(duration: 0.42, bounce: 0.55)) { arrived = true }
                 case .fly:
                     withAnimation(.timingCurve(0.3, 0.0, 0.4, 1.0, duration: 0.34)) { arrived = true }
                     try? await Task.sleep(for: .milliseconds(330))
                     guard !Task.isCancelled else { return }
-                    landToken += 1
                     Haptics.land()
                 }
             }
@@ -85,21 +94,30 @@ private struct Flight: AnimatableModifier {
             content
                 .scaleEffect(max(0.05, 0.15 + 0.85 * progress))
                 .brightness(0.9 * Double(max(0, 1 - progress * 1.4)))
-        case .merge(let input, let offset):
+        case .merge(let input, let target, let offset):
             let p = min(1, max(0, progress))
-            let join = smooth(p / 0.32)
-            let reveal = smooth((p - 0.16) / 0.26)
-            let scale = 0.70 + 0.42 * smooth((p - 0.16) / 0.39) - 0.12 * smooth((p - 0.55) / 0.45)
+            let contact = smooth(p / 0.24)
+            let reveal = smooth((p - 0.14) / 0.22)
+            let settle = smooth((p - 0.24) / 0.76)
+            let bounce = sin(settle * .pi)
             content
-                .scaleEffect(scale)
+                .scaleEffect(0.92 + 0.08 * settle + 0.13 * bounce)
+                .offset(x: offset.width * (1 - settle), y: offset.height * (1 - settle) - 3 * bounce)
                 .opacity(Double(reveal))
                 .overlay {
                     if reveal < 1 {
                         ZStack {
-                            CellContent(cell: input).scaleEffect(1 - join * 0.26)
+                            Group {
+                                if let required = target.lockRequirement {
+                                    CellContent(cell: required).scaleEffect(0.82).saturation(0.55)
+                                } else {
+                                    CellContent(cell: target)
+                                }
+                            }
+                                .offset(x: offset.width * contact, y: offset.height * contact)
                             CellContent(cell: input)
-                                .scaleEffect(1.20 - join * 0.46)
-                                .offset(x: offset.width * (1 - join), y: offset.height * (1 - join))
+                                .scaleEffect(1.20 - 0.20 * contact)
+                                .offset(x: offset.width, y: offset.height)
                         }
                         .opacity(Double(1 - reveal))
                     }
@@ -119,22 +137,6 @@ private struct Flight: AnimatableModifier {
     }
 }
 
-/** 합치기 대상: 손가락이 올라오면 꿈틀꿈틀 */
-private struct Wiggle: ViewModifier {
-    let active: Bool
-
-    func body(content: Content) -> some View {
-        if active {
-            content.phaseAnimator([-1.0, 1.0]) { view, phase in
-                view.rotationEffect(.degrees(7 * phase))
-            } animation: { _ in .easeInOut(duration: 0.08) }
-        } else {
-            content
-        }
-    }
-}
-
-/** 선택된 말: 살짝 위아래로 숨쉬기 */
 private struct Breathe: ViewModifier {
     let active: Bool
 

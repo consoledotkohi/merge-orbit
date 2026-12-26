@@ -51,7 +51,8 @@ struct StarlightLensPopup: View {
 
     var body: some View {
         StarlightPanel(title: panelTitle, close: dismiss, showsClose: acceleration == nil,
-                       titleFocus: $titleFocused) { width in
+                       titleFocus: $titleFocused, fusionConfirmationID: startConfirmation?.id,
+                       usesAccelerationConsole: acceleration != nil) { width in
             if let acceleration {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let timestamp = store.gameplayTime
@@ -134,7 +135,7 @@ struct StarlightLensPopup: View {
     private var panelTitle: String {
         if acceleration != nil { return "융합을 가속할까요?" }
         if choosingSlot != nil { return "재료 선택" }
-        return startConfirmation == nil ? "별빛 렌즈" : "별빛 융합"
+        return startConfirmation == nil ? "별빛 렌즈" : "융합 확인"
     }
 
     private func dismiss() {
@@ -381,21 +382,35 @@ struct StarlightLensPopup: View {
     private func confirmation(_ current: ClayConfirmation<StartOffer>, width: CGFloat) -> some View {
         let offer = current.value
         let quote = offer.quote
-        let size = min(105, (width - 68) / 3)
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .top, spacing: Theme.Spacing.tight) {
-                materialWell(quote.inputs[0], empty: "", tone: .cream, size: size)
-                fusionSymbol("plus", height: size)
-                materialWell(quote.inputs[1], empty: "", tone: .cream, size: size)
-                fusionSymbol("arrow.right", height: size)
-                materialWell(quote.output, empty: "", tone: .gold, size: size, isResult: true)
+        let badgeWidth: CGFloat = 18
+        let cardGap: CGFloat = 4
+        let tileWidth = max(0, (width - badgeWidth * 2 - cardGap * 4) / 3)
+        let artSize = min(108, max(0, tileWidth - 8))
+        var confirmStyle = ConsoleModalPlate.actionStyle()
+        confirmStyle.height = 48
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: cardGap) {
+                confirmationItem(quote.inputs[0], width: tileWidth, artSize: artSize)
+                fusionSymbol("plus", width: badgeWidth, artSize: artSize)
+                confirmationItem(quote.inputs[1], width: tileWidth, artSize: artSize)
+                fusionSymbol("arrow.right", width: badgeWidth, artSize: artSize)
+                confirmationItem(quote.output, width: tileWidth, artSize: artSize, isResult: true)
             }
-            Text("\(Int(quote.duration / 60))분 · 시작하면 재료 2개가 소모돼요.")
-                .font(.footnote)
+            Text("\(Int(quote.duration / 60))분 · 시작하면 재료 \(quote.inputs.count)개가 소모돼요.")
+                .font(.footnote.weight(.semibold).monospacedDigit())
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let notice = finaleReadinessNotice(for: quote) {
+                Text(notice)
+                    .font(.footnote.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             ClayConfirmationActions(
                 id: current.id, spacing: 8,
-                cancelStyle: .init(tone: .grey, height: 52),
-                confirmStyle: .init(tone: .gold, height: 52),
+                cancelStyle: .init(tone: .grey, height: 48, surfaceTone: .locked,
+                                   labelFont: .subheadline.weight(.semibold), labelColor: ConsoleModalPlate.ink),
+                confirmStyle: confirmStyle,
                 isCurrent: { acceptsInput && startConfirmation?.id == current.id && isCurrent(offer) },
                 cancel: {
                     guard acceptsInput, startConfirmation?.id == current.id else { return }
@@ -412,17 +427,59 @@ struct StarlightLensPopup: View {
                     message = started ? nil : "재료나 슬롯이 달라졌어요. 다시 골라 주세요."
                 }
             ) {
-                StarlightActionLabel(title: "다시 선택")
+                Text("다시 선택")
             } confirmLabel: {
-                StarlightActionLabel(title: "융합 시작", icon: "sparkles")
+                Text("융합 시작")
             }
         }
     }
 
-    private func fusionSymbol(_ name: String, height: CGFloat) -> some View {
+    private func finaleReadinessNotice(for quote: StarlightFusionQuote) -> String? {
+        let game = store.game
+        guard let finale = game.displayOrders.first(where: \.isFinale) else { return nil }
+        let requirements = Dictionary(grouping: finale.items.filter { $0 != .lighthouseEmber }, by: { $0 })
+        var remainingBoard = game.board
+        remainingBoard[quote.first] = .empty
+        remainingBoard[quote.second] = .empty
+        let shortages = quote.inputs.compactMap { item -> String? in
+            guard let required = requirements[item]?.count,
+                  game.board.count(of: item) >= required,
+                  remainingBoard.count(of: item) < required else { return nil }
+            return item.name
+        }
+        guard !shortages.isEmpty else { return nil }
+        return "융합 후 피날레에 필요한 \(shortages.joined(separator: ", ")) 수량이 부족해요."
+    }
+
+    private func confirmationItem(_ item: Item, width: CGFloat, artSize: CGFloat,
+                                  isResult: Bool = false) -> some View {
+        VStack(spacing: 4) {
+            StarlightDisplayBay(asset: item.assetName, size: artSize, luminous: isResult, isResult: isResult)
+            Text(item.name)
+                .font(.system(size: 12, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2, reservesSpace: true)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(4)
+        .frame(width: width)
+        .foregroundStyle(isResult ? Color.white : ConsoleModalPlate.ink)
+        .background {
+            ClaySurface(radius: Theme.Radius.tile,
+                        tone: isResult ? .custom(top: ConsoleModalPlate.navy, bottom: ConsoleModalPlate.ink) : .locked,
+                        elevation: .low)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isResult ? "결과, \(item.name)" : "재료, \(item.name)")
+    }
+
+    private func fusionSymbol(_ name: String, width: CGFloat, artSize: CGFloat) -> some View {
         Image(systemName: name)
-            .font(.system(size: 11, weight: .bold))
-            .frame(width: 12, height: height)
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: width, height: width)
+            .background(ConsoleModalPlate.navy, in: Circle())
+            .frame(height: artSize + 8)
             .accessibilityHidden(true)
     }
 
@@ -439,15 +496,27 @@ struct StarlightLensPopup: View {
         return Acceleration(slot: slot, fusion: fusion, cost: cost, balance: game.station.darkMatter)
     }
 
+    private func accelerationMessage(for output: Item) -> String {
+        if hasSpaceForClaim {
+            return "\(output.name)을 바로 수령할 수 있어요."
+        }
+        return "융합은 바로 끝나요. 받으려면 판이나 창고에 한 칸을 비워 주세요."
+    }
+
     private func accelerationContent(_ current: ClayConfirmation<Acceleration>, at now: Date) -> some View {
         let offer = current.value
         let latest = accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: now)
-        return VStack(spacing: 9) {
-            Text("\(offer.fusion.output.name)을 바로 수령할 수 있어요.")
-                .font(.subheadline)
+        let message = accelerationMessage(for: offer.fusion.output)
+        return VStack(spacing: Theme.Spacing.regular) {
+            Text(message.replacingOccurrences(of: "한 칸", with: "한\u{00A0}칸"))
+                .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(message)
             ClayConfirmationActions(
                 id: current.id, spacing: 8,
+                cancelStyle: ConsoleModalPlate.actionStyle(cancel: true),
+                confirmStyle: ConsoleModalPlate.actionStyle(),
                 isCurrent: {
                     acceptsInput && acceleration?.id == current.id
                         && accelerationOffer(slot: offer.slot, fusion: offer.fusion, at: store.gameplayTime) == offer
@@ -458,10 +527,9 @@ struct StarlightLensPopup: View {
                 },
                 confirm: { accelerate(current) }
             ) {
-                Text("취소").font(.jua(.callout))
+                Text("취소")
             } confirmLabel: {
                 Text("다이아 \(offer.cost)개 사용")
-                    .font(.jua(.callout))
                     .monospacedDigit()
             }
         }
@@ -593,24 +661,49 @@ private struct StarlightPanel<Content: View>: View {
     var closeLabel = "닫기"
     var showsClose = true
     var titleFocus: AccessibilityFocusState<Bool>.Binding?
+    var fusionConfirmationID: UUID?
+    var usesAccelerationConsole = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ViewBuilder let content: (CGFloat) -> Content
 
+    private var usesConsole: Bool { fusionConfirmationID != nil || usesAccelerationConsole }
+
     var body: some View {
         GeometryReader { proxy in
-            let panelWidth = min(430, max(0, proxy.size.width - 28))
-            let contentWidth = max(0, panelWidth - 26)
+            let margin = usesConsole ? Theme.Inset.screen : Theme.Inset.popupBody
+            let maximumWidth: CGFloat = usesConsole ? 340 : 430
+            let panelWidth = min(maximumWidth, max(0, proxy.size.width - 2 * margin))
+            let contentWidth = max(0, panelWidth - 2 * Theme.Inset.popupBody)
             VStack(spacing: 0) {
-                heading
-                    .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum)
-                    .padding(.horizontal, showsClose ? Theme.Touch.minimum : 0)
-                    .overlay(alignment: .trailing) {
-                        if showsClose {
-                            CloseButton(label: closeLabel, action: close)
+                if let fusionConfirmationID {
+                    ConsoleModalTitle(title: title, emblem: "starlight-lens", closeLabel: closeLabel, close: close) { label in
+                        if let titleFocus {
+                            label.accessibilityFocused(titleFocus)
+                        } else {
+                            label
                         }
                     }
-                    .padding([.horizontal, .top], 13)
-                    .padding(.bottom, 10)
+                    .id(fusionConfirmationID)
+                    .padding(.horizontal, Theme.Inset.small)
+                    .padding(.top, Theme.Inset.popupBody)
+                    .padding(.bottom, 12)
+                } else if usesAccelerationConsole {
+                    accelerationHeading
+                        .padding(.horizontal, Theme.Inset.popupBody)
+                        .padding(.top, Theme.Inset.popupBody)
+                        .padding(.bottom, Theme.Spacing.regular)
+                } else {
+                    heading
+                        .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum)
+                        .padding(.horizontal, showsClose ? Theme.Touch.minimum : 0)
+                        .overlay(alignment: .trailing) {
+                            if showsClose {
+                                CloseButton(label: closeLabel, action: close)
+                            }
+                        }
+                        .padding([.horizontal, .top], Theme.Inset.popupBody)
+                        .padding(.bottom, 10)
+                }
                 ViewThatFits(in: .vertical) {
                     bodyContent(width: contentWidth)
                         .fixedSize(horizontal: false, vertical: true)
@@ -621,13 +714,17 @@ private struct StarlightPanel<Content: View>: View {
                 }
             }
             .frame(width: panelWidth)
-            .foregroundStyle(ToyPlanetSurface.ink)
+            .foregroundStyle(usesConsole ? ConsoleModalPlate.ink : ToyPlanetSurface.ink)
             .background {
-                ClayPopupSurface(radius: Theme.Radius.framedPopup)
-                RoundedRectangle(cornerRadius: Theme.Radius.framedPopup)
-                    .fill(.radialGradient(colors: [Color(red: 1, green: 0.91, blue: 0.65).opacity(0.6), .clear],
-                                          center: .topLeading, startRadius: 5, endRadius: 205))
-                    .accessibilityHidden(true)
+                if usesConsole {
+                    ConsoleModalPlate()
+                } else {
+                    ClayPopupSurface(radius: Theme.Radius.framedPopup)
+                    RoundedRectangle(cornerRadius: Theme.Radius.framedPopup)
+                        .fill(.radialGradient(colors: [Color(red: 1, green: 0.91, blue: 0.65).opacity(0.6), .clear],
+                                              center: .topLeading, startRadius: 5, endRadius: 205))
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.vertical, Theme.Inset.small)
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -644,19 +741,38 @@ private struct StarlightPanel<Content: View>: View {
         .accessibilityAction(.escape, close)
     }
 
-    @ViewBuilder
+    private var accelerationHeading: some View {
+        focusedHeading(Text(title).font(.title3.weight(.heavy)))
+            .foregroundStyle(MergeConsoleFrame.cream)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, Theme.Inset.small)
+            .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum)
+            .background {
+                let band = RoundedRectangle(cornerRadius: Theme.Radius.insetCard)
+                band.fill(.linearGradient(colors: [ConsoleModalPlate.navy, ConsoleModalPlate.ink],
+                                          startPoint: .top, endPoint: .bottom))
+                    .overlay { band.strokeBorder(ConsoleModalPlate.metal, lineWidth: 3) }
+                    .accessibilityHidden(true)
+            }
+    }
+
     private var heading: some View {
-        let title = ClayTitle(title: title, font: .jua(27))
+        focusedHeading(ClayTitle(title: title, font: .jua(27)))
+    }
+
+    @ViewBuilder
+    private func focusedHeading<Heading: View>(_ view: Heading) -> some View {
         if let titleFocus {
-            title.accessibilityAddTraits(.isHeader).accessibilityFocused(titleFocus)
+            view.accessibilityAddTraits(.isHeader).accessibilityFocused(titleFocus)
         } else {
-            title
+            view
         }
     }
 
     private func bodyContent(width: CGFloat) -> some View {
         VStack(spacing: 11) { content(width) }
-            .padding(.horizontal, 13)
+            .padding(.horizontal, Theme.Inset.popupBody)
             .padding(.bottom, Theme.Inset.panel)
     }
 }

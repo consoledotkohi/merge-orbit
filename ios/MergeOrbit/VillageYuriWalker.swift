@@ -6,9 +6,12 @@ struct VillageYuriWalker: View {
     let chapter: Int
     var portraitRoute: [CGPoint]? = nil
     var scalesWithMap = false
+    var motionVisible = true
     var performs = false
     var destination: CGPoint? = nil
     var approach: [CGPoint] = []
+    var revisitWalkArea: CGRect? = nil
+    var revisitFootlight: CGRect? = nil
     var dockingGuest: GuestSpecies? = nil
     var onDockingArrival: () -> Void = {}
 
@@ -22,11 +25,10 @@ struct VillageYuriWalker: View {
         if let road {
             let wardrobe = store.game.station.wardrobe
             let stop = destination.map {
-                VillageWalkStop(door: artPoint($0, height: artHeight),
-                                approach: approach.map { artPoint($0, height: artHeight) })
+                walkStop(at: $0, on: road, artHeight: artHeight)
             }
             VillageCompanions(road: road, artHeight: artHeight, scalesWithMap: scalesWithMap,
-                              performs: performs, stop: stop, dockingGuest: dockingGuest,
+                              motionVisible: motionVisible, performs: performs, stop: stop, dockingGuest: dockingGuest,
                               rig: .outfit(wardrobe.equipped(.outfit)?.id),
                               paint: .equipped(wardrobe.equipped(.paint)?.id),
                               onDockingArrival: onDockingArrival)
@@ -34,6 +36,17 @@ struct VillageYuriWalker: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+    }
+
+    private func walkStop(at destination: CGPoint, on road: YuriWalkRoute, artHeight: CGFloat) -> VillageWalkStop {
+        let stop = VillageWalkStop(door: artPoint(destination, height: artHeight),
+                                   approach: approach.map { artPoint($0, height: artHeight) })
+        guard let area = revisitWalkArea, !area.contains(destination) else { return stop }
+        let bounds = CGRect(x: area.minX * 390, y: area.minY * artHeight,
+                            width: area.width * 390, height: area.height * artHeight)
+        let meeting = artPoint(RestorationCamera.promenadeStop(for: nil), height: artHeight)
+        let footlight = revisitFootlight?.applying(CGAffineTransform(scaleX: 390, y: artHeight))
+        return stop.visibleApproach(from: meeting, on: road, in: bounds, avoiding: footlight)
     }
 
     private func artPoint(_ point: CGPoint, height: CGFloat) -> CGPoint {
@@ -247,14 +260,95 @@ private struct VillageCelebrationFrame: View {
 private struct VillageWalkStop: Equatable {
     let door: CGPoint
     let approach: [CGPoint]
+    var visibleRoute: VisibleRoute? = nil
+
+    struct VisibleRoute: Equatable {
+        let meeting: CGPoint
+        let points: [CGPoint]
+    }
 
     func position(for actor: VillageWalker, on road: YuriWalkRoute) -> YuriWalkPosition {
-        let ground = CGPoint(x: door.x + (actor == .yuri ? -20 : 20), y: door.y)
+        let lane: CGFloat = actor == .yuri ? -24 : 26
+        if let visibleRoute {
+            let start = Self(door: visibleRoute.meeting, approach: []).position(for: actor, on: road)
+            let prefix = start.spur?.points ?? [start.point(on: road)]
+            let points = visibleRoute.points.map { CGPoint(x: $0.x + lane, y: $0.y) }
+            // Retain the meeting spur as a common prefix so a redirect never jumps to the road center.
+            guard let spur = YuriWalkRoute(prefix + points) else { return start }
+            return .init(roadDistance: start.roadDistance, spur: spur, spurDistance: spur.length)
+        }
+        let ground = CGPoint(x: door.x + lane, y: door.y)
         let junction = road.nearestDistance(to: approach.first ?? ground)
         guard let spur = YuriWalkRoute([road.point(at: junction)] + approach + [ground]) else {
             return .init(roadDistance: junction)
         }
         return .init(roadDistance: junction, spur: spur, spurDistance: spur.length)
+    }
+
+    func visibleApproach(from meeting: CGPoint, on road: YuriWalkRoute, in bounds: CGRect,
+                         avoiding footlight: CGRect?) -> Self {
+        // Reserve room for both lanes, the taller silhouette and the ground shadows.
+        let sides: CGFloat = 39
+        let head: CGFloat = 45
+        let feet: CGFloat = 5
+        guard bounds.width > 2 * sides, bounds.height > head + feet else { return self }
+        let safe = CGRect(x: bounds.minX + sides, y: bounds.minY + head,
+                          width: bounds.width - 2 * sides, height: bounds.height - head - feet)
+
+        let start = road.nearestDistance(to: meeting)
+        let junction = road.nearestDistance(to: approach.first ?? door)
+        let path = [meeting] + road.points(from: start, to: junction) + approach + [door]
+        var reachable: [CGPoint] = []
+        var entered = false
+        for (a, b) in zip(path, path.dropFirst()) {
+            if let exit = safe.segmentExit(from: a, to: b) {
+                entered = true
+                reachable.append(a.mixed(with: b, fraction: exit))
+                if exit < 1 { break }
+            } else if entered {
+                break
+            } else {
+                reachable.append(b)
+            }
+        }
+        guard entered else { return self }
+        if let footlight, let route = YuriWalkRoute([meeting] + reachable) {
+            let shadowLimit = footlight.insetBy(dx: -10, dy: -4)
+            var distance = route.length
+            while distance > 0 {
+                let center = route.point(at: distance)
+                let left = CGPoint(x: center.x - 20, y: center.y)
+                let right = CGPoint(x: center.x + 20, y: center.y)
+                guard shadowLimit.contains(left) || shadowLimit.contains(right) else { break }
+                distance = max(0, distance - 1)
+            }
+            if distance < route.length {
+                reachable = Array(route.points(from: 0, to: distance).dropFirst())
+            }
+        }
+        var stop = self
+        stop.visibleRoute = VisibleRoute(meeting: meeting, points: reachable)
+        return stop
+    }
+}
+
+private extension CGRect {
+    func segmentExit(from a: CGPoint, to b: CGPoint) -> CGFloat? {
+        var lower: CGFloat = 0
+        var upper: CGFloat = 1
+        for (start, end, minimum, maximum) in [(a.x, b.x, minX, maxX), (a.y, b.y, minY, maxY)] {
+            let delta = end - start
+            if delta == 0 {
+                guard start >= minimum, start <= maximum else { return nil }
+            } else {
+                let first = (minimum - start) / delta
+                let last = (maximum - start) / delta
+                lower = max(lower, min(first, last))
+                upper = min(upper, max(first, last))
+                guard lower <= upper else { return nil }
+            }
+        }
+        return upper
     }
 }
 
@@ -262,6 +356,7 @@ private struct VillageCompanions: View {
     let road: YuriWalkRoute
     let artHeight: CGFloat
     let scalesWithMap: Bool
+    let motionVisible: Bool
     let performs: Bool
     let stop: VillageWalkStop?
     let dockingGuest: GuestSpecies?
@@ -273,93 +368,78 @@ private struct VillageCompanions: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @State private var startedAt: Date?
-    @State private var elapsed: TimeInterval = 0
+    @State private var motionClock = VillageMotionClock()
     @State private var yuri = YuriWalkPlan(actor: .yuri)
     @State private var bibo = YuriWalkPlan(actor: .bibo)
     @State private var initialized = false
-    @State private var performanceStart: TimeInterval = 0
-    @State private var nextIsTelescope = false
+    @State private var performance = VillagePerformance()
     @State private var guestArrivalStart: TimeInterval?
 
-    private var isWalking: Bool { scenePhase == .active && !reduceMotion }
+    private var isWalking: Bool { motionVisible && scenePhase == .active && !reduceMotion }
 
     var body: some View {
         Group {
-            if isWalking, let startedAt {
+            if isWalking, let startedAt = motionClock.startedAt {
                 TimelineView(.periodic(from: startedAt, by: 1.0 / 30)) { tick in
-                    frame(at: clock(tick.date))
+                    frame(at: motionClock.time(at: tick.date))
                 }
             } else {
-                frame(at: elapsed)
+                frame(at: motionClock.time(at: .now))
             }
         }
         .onChange(of: isWalking, initial: true) { _, active in
-            let now = Date.now
-            if active {
-                startedAt = now
-            } else {
-                elapsed = clock(now)
-                startedAt = nil
-            }
-        }
-        .onChange(of: performs && isWalking && dockingGuest == nil, initial: true) { wasActive, _ in
-            resetRoutine(at: clock(.now), wasActive: wasActive)
+            motionClock.setRunning(active, at: .now)
         }
         .onChange(of: dockingGuest, initial: true) { _, guest in
-            guestArrivalStart = guest == nil ? nil : clock(.now)
+            guestArrivalStart = guest == nil ? nil : motionClock.time(at: .now)
         }
-        .onChange(of: stop, initial: true) { _, stop in
-            let time = clock(.now)
-            resetRoutine(at: time, wasActive: performs && isWalking)
-            defer { initialized = true }
-            if !initialized, performs, let stop {
-                // The first frame starts in front of the destination. Later changes
-                // still use the full road and approach, including the docking event.
-                yuri = yuri.stationed(at: stop, on: road, time: time)
-                bibo = bibo.stationed(at: stop, on: road, time: time)
-                return
+        .onChange(of: PerformanceInput(stop: stop, enabled: performs && !reduceMotion && dockingGuest == nil),
+                  initial: true) { _, input in
+            let time = motionClock.time(at: .now)
+            if !initialized || input.stop != yuri.stop {
+                updatePlans(to: input.stop, at: time, stationImmediately: !initialized && (input.enabled || (scalesWithMap && dockingGuest == nil)))
             }
-            let nextYuri = yuri.redirect(to: stop, on: road, at: time)
-            let nextBibo = bibo.redirect(to: stop, on: road, at: time)
-            if let stop, stop != yuri.stop || stop != bibo.stop,
-               let yuriDuration = nextYuri.journey?.duration, let biboDuration = nextBibo.journey?.duration {
-                let arrival = max(yuriDuration, biboDuration)
-                yuri = nextYuri.timed(to: arrival)
-                bibo = nextBibo.timed(to: arrival + 0.18)
-            } else {
-                yuri = nextYuri
-                bibo = nextBibo
-            }
+            initialized = true
+            let settledAt = max(yuri.settledAt, bibo.settledAt)
+            performance.reschedule(at: time, settledAt: input.enabled && input.stop != nil ? settledAt : nil)
         }
     }
 
-    // Keep the next routine across interruptions, but give the player a fresh idle interval.
-    private func resetRoutine(at time: TimeInterval, wasActive: Bool) {
-        if wasActive, time - performanceStart >= 18 {
-            let started = 1 + Int((time - performanceStart - 18) / 32)
-            if !started.isMultiple(of: 2) { nextIsTelescope.toggle() }
-        }
-        performanceStart = time
+    private struct PerformanceInput: Equatable {
+        let stop: VillageWalkStop?
+        let enabled: Bool
     }
 
-    private func clock(_ date: Date) -> TimeInterval {
-        elapsed + (startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0)
+    private func updatePlans(to stop: VillageWalkStop?, at time: TimeInterval, stationImmediately: Bool) {
+        if stationImmediately, let stop {
+            yuri = yuri.stationed(at: stop, on: road, time: time)
+            bibo = bibo.stationed(at: stop, on: road, time: time)
+            return
+        }
+        let nextYuri = yuri.redirect(to: stop, on: road, at: time)
+        let nextBibo = bibo.redirect(to: stop, on: road, at: time)
+        if stop != nil, let yuriDuration = nextYuri.journey?.duration,
+           let biboDuration = nextBibo.journey?.duration {
+            let arrival = max(yuriDuration, biboDuration)
+            yuri = nextYuri.timed(to: arrival)
+            bibo = nextBibo.timed(to: arrival + 0.18)
+        } else {
+            yuri = nextYuri
+            bibo = nextBibo
+        }
     }
 
     private func frame(at time: TimeInterval) -> some View {
         let guestElapsed = time - (guestArrivalStart ?? time)
-        let guestHasArrived = dockingGuest != nil && stop != nil
+        let guestHasArrived = motionVisible && dockingGuest != nil && stop != nil
             && (reduceMotion || guestElapsed >= Self.dockingArrivalDuration)
         let snapToGate = reduceMotion && stop != nil
         let yuriTime = snapToGate ? yuri.begins + (yuri.journey?.duration ?? 0) : time
         let biboTime = snapToGate ? bibo.begins + (bibo.journey?.duration ?? 0) : time
-        let active = performs && isWalking && dockingGuest == nil
-        let idleTime = active ? max(0, time - performanceStart) : 0
-        let routineTime = active && nextIsTelescope ? idleTime + 32 : idleTime
+        let performsAtThisTime = performs && !reduceMotion && dockingGuest == nil
         return VillageWalkFrame(artHeight: artHeight, rig: rig, paint: paint, time: reduceMotion ? 0 : time,
-                                performanceTime: routineTime, scalesWithMap: scalesWithMap,
-                                yuri: yuri.restingSample(at: yuriTime, on: road, elapsed: idleTime),
+                                routine: performsAtThisTime ? performance.routine(at: time) : nil, scalesWithMap: scalesWithMap,
+                                yuri: yuri.sample(at: yuriTime, on: road),
                                 bibo: bibo.sample(at: biboTime, on: road))
             .overlay {
                 if let dockingGuest, let stop {
@@ -450,6 +530,12 @@ private struct YuriWalkRoute: Equatable, Sendable {
         return a.mixed(with: b, fraction: t)
     }
 
+    func points(from start: CGFloat, to end: CGFloat) -> [CGPoint] {
+        let range = min(start, end)..<max(start, end)
+        let interior = zip(points, distances).filter { range.contains($0.1) }.map { $0.0 }
+        return [point(at: start)] + (start <= end ? interior : Array(interior.reversed())) + [point(at: end)]
+    }
+
     func sharedDistance(with other: Self) -> CGFloat {
         let count = zip(points, other.points).prefix { $0 == $1 }.count
         return count > 1 ? distances[count - 1] : 0
@@ -504,11 +590,13 @@ private struct YuriWalkSample {
     let before: CGPoint
     let after: CGPoint
     let traveled: CGFloat
+    let remaining: CGFloat
     let stride: CGFloat
     let reach: CGFloat
     let weight: CGFloat
     let run: CGFloat
     let roadDirection: CGFloat
+    let keepsCuffOverlap: Bool
 
     var facing: CGFloat {
         let dx = after.x - before.x
@@ -518,7 +606,9 @@ private struct YuriWalkSample {
     }
 
     func contact(offset: CGFloat) -> CGPoint {
-        ground.mixed(with: offset < 0 ? before : after, fraction: min(1, abs(offset) / reach))
+        let available = min(reach, offset < 0 ? traveled : remaining)
+        guard available > 0 else { return ground }
+        return ground.mixed(with: offset < 0 ? before : after, fraction: min(1, abs(offset) / available))
     }
 }
 
@@ -527,6 +617,7 @@ private struct YuriWalkJourney {
     let end: YuriWalkPosition
     let speed: CGFloat
     var arrival: TimeInterval? = nil
+    var keepsCuffOverlap = false
 
     private var roadLength: CGFloat { abs(end.roadDistance - start.roadDistance) }
 
@@ -547,7 +638,8 @@ private struct YuriWalkJourney {
 
     func rushing(to target: TimeInterval? = nil) -> Self {
         var journey = self
-        journey.arrival = target ?? (1.05 + 2.10 * (1 - exp(-length / 170)))
+        let desired = target ?? (1.05 + 2.10 * (1 - exp(-length / 170)))
+        journey.arrival = max(desired, length / 48 + 0.38)
         return journey
     }
 
@@ -564,17 +656,19 @@ private struct YuriWalkJourney {
                          + steady + deceleration * (1 - deceleration / (2 * ramp)))
         }
         let position = position(at: traveled)
-        let weight = ramp > 0 ? min(1, min(t, duration - t) / ramp) : 0
+        let weight = length > 0 && ramp > 0 ? min(1, min(t, duration - t) / ramp) : 0
         let run = arrival == nil ? 0 : min(1, max(0, (peakSpeed - speed) / 42))
-        // Tempo follows distance. Limit how far the boots extend even on the longest dash.
-        let stride = arrival == nil ? speed * 0.55 + 1.5 : max(speed * 0.55 + 1.5, peakSpeed / 3.6)
-        let reach = min(stride / 4, 4.8)
-        let ahead = self.position(at: traveled + (weight > 0 ? reach : 0))
-        let behind = self.position(at: traveled - (weight > 0 ? reach : 0))
+        // One cycle advances two steps. During stance, offset decreases by
+        // exactly the distance traveled until the foot begins its swing.
+        let stride = min(19.2, max(speed * 0.55 + 1.5, peakSpeed / 2.5))
+        let reach = stride / 4
+        let ahead = self.position(at: traveled + reach)
+        let behind = self.position(at: traveled - reach)
         return .init(position: position, ground: position.point(on: road),
                      before: behind.point(on: road), after: ahead.point(on: road),
-                     traveled: traveled, stride: stride, reach: reach, weight: weight, run: run,
-                     roadDirection: ahead.roadDistance - behind.roadDistance)
+                     traveled: traveled, remaining: length - traveled, stride: stride, reach: reach, weight: weight, run: run,
+                     roadDirection: ahead.roadDistance - behind.roadDistance,
+                     keepsCuffOverlap: keepsCuffOverlap)
     }
 
     private func position(at traveled: CGFloat) -> YuriWalkPosition {
@@ -613,7 +707,8 @@ private struct YuriWalkPlan {
             : current.roadDirection > 0
         let end = stop?.position(for: actor, on: road)
             ?? YuriWalkPosition(roadDistance: towardEnd ? road.length : 0)
-        let movement = YuriWalkJourney(start: current.position, end: end, speed: actor.patrolSpeed)
+        let movement = YuriWalkJourney(start: current.position, end: end, speed: actor.patrolSpeed,
+                                       keepsCuffOverlap: stop?.visibleRoute != nil || self.stop?.visibleRoute != nil)
         return Self(actor: actor, journey: stop == nil ? movement : movement.rushing(), begins: time, stop: stop)
     }
 
@@ -623,20 +718,7 @@ private struct YuriWalkPlan {
         return plan
     }
 
-    func restingSample(at time: TimeInterval, on road: YuriWalkRoute, elapsed: TimeInterval) -> YuriWalkSample {
-        let rest = sample(at: time, on: road)
-        let beat = elapsed.truncatingRemainder(dividingBy: 32) - 7
-        guard beat >= 0, beat < 6, rest.weight == 0, stop != nil else { return rest }
-        // Two short strides on the forecourt, settle, then retrace them.
-        let ground = rest.ground
-        guard let walk = YuriWalkRoute([ground, CGPoint(x: ground.x - 11, y: ground.y + 2)]) else { return rest }
-        let start = YuriWalkPosition(roadDistance: 0)
-        let end = YuriWalkPosition(roadDistance: walk.length)
-        let returning = beat >= 3
-        let journey = YuriWalkJourney(start: returning ? end : start, end: returning ? start : end,
-                                      speed: actor.patrolSpeed)
-        return journey.sample(at: returning ? beat - 3 : beat, on: walk)
-    }
+    var settledAt: TimeInterval { begins + (journey?.duration ?? 0) }
 
     func sample(at time: TimeInterval, on road: YuriWalkRoute) -> YuriWalkSample {
         let local = max(0, time - begins)
@@ -661,21 +743,33 @@ private struct YuriWalkPose {
     let reach: CGFloat
     let weight: CGFloat
     let run: CGFloat
+    let remaining: CGFloat
+    let endingPhase: CGFloat
 
     init(_ sample: YuriWalkSample) {
         reach = sample.reach
-        phase = sample.traveled / sample.stride
+        remaining = sample.remaining
+        // End halfway through the nearer stance so the final foot can land
+        // under the body and hold there through the last deceleration.
+        let cycles = (sample.traveled + sample.remaining) / sample.stride
+        endingPhase = ((cycles - 0.25) * 2).rounded() / 2 + 0.25
+        phase = endingPhase - remaining / sample.stride
         weight = sample.weight
         run = sample.run
     }
 
     func foot(_ side: CGFloat) -> (offset: CGFloat, lift: CGFloat) {
-        let step = (phase + side).truncatingRemainder(dividingBy: 1)
-        let stance = 0.5 - 0.12 * run
+        let cycle = phase + side
+        let step = cycle - floor(cycle)
+        let stance: CGFloat = 0.5
         let swing = max(0, (step - stance) / (1 - stance))
         let easedSwing = swing * swing * (3 - 2 * swing)
         let reachPhase = stance / 2 - step + easedSwing
-        return (weight * reach * 4 * reachPhase, weight * sin(.pi * swing) * (1.45 + 2 * run))
+        let finalCycle = endingPhase + side
+        let finishesPlanted = finalCycle - floor(finalCycle) < stance
+        let settle = finishesPlanted ? min(1, max(0, 2 - remaining / reach)) : 0
+        let stepWeight = weight + (1 - weight) * settle * settle * (3 - 2 * settle)
+        return (stepWeight * reach * 4 * reachPhase, weight * sin(.pi * swing) * (1.45 + 2 * run))
     }
 }
 
@@ -738,7 +832,21 @@ private struct YuriWalkRig: Sendable {
     }
 
     func arm(_ side: CGFloat, overlap: CGFloat) -> Path {
-        var points = armEdge.map { CGPoint(x: $0.x + overlap, y: $0.y) }
+        armPath(armEdge.map { CGPoint(x: $0.x + overlap, y: $0.y) }, side: side)
+    }
+
+    func cuffHand(_ side: CGFloat) -> Path {
+        // The default portrait's glove ends above its pale trouser seam.
+        let edge = armEdge.dropLast().map { CGPoint(x: $0.x + 12, y: $0.y) }
+        let sourceScale = 460.0 / 300.0
+        let gloveTip = [(113.0, 233.0), (112.5, 237), (113, 241), (106, 243)].map {
+            CGPoint(x: $0.0 * sourceScale, y: $0.1 * sourceScale)
+        }
+        return armPath(edge + gloveTip, side: side)
+    }
+
+    private func armPath(_ edge: [CGPoint], side: CGFloat) -> Path {
+        var points = edge
         points.insert(CGPoint(x: 0, y: points[0].y), at: 0)
         points.append(CGPoint(x: 0, y: points[points.count - 1].y))
         return Path { path in
@@ -748,12 +856,86 @@ private struct YuriWalkRig: Sendable {
     }
 }
 
+private struct VillageMotionClock {
+    private(set) var startedAt: Date?
+    private(set) var elapsed: TimeInterval = 0
+
+    func time(at date: Date) -> TimeInterval {
+        elapsed + (startedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0)
+    }
+
+    mutating func setRunning(_ running: Bool, at date: Date) {
+        guard running != (startedAt != nil) else { return }
+        if running {
+            startedAt = date
+        } else {
+            elapsed = time(at: date)
+            startedAt = nil
+        }
+    }
+}
+
+private struct VillagePerformance {
+    private static let leadIn: TimeInterval = 4
+    private static let interval: TimeInterval = 18
+    private var firstBeat: TimeInterval?
+    private var nextIsTelescope = false
+
+    mutating func reschedule(at time: TimeInterval, settledAt: TimeInterval?) {
+        if let firstBeat, time >= firstBeat {
+            let started = 1 + Int((time - firstBeat) / Self.interval)
+            if !started.isMultiple(of: 2) { nextIsTelescope.toggle() }
+        }
+        firstBeat = settledAt.map { max($0, time) + Self.leadIn }
+    }
+
+    func routine(at time: TimeInterval) -> VillageRoutine? {
+        guard let firstBeat, time >= firstBeat - VillageRoutine.preparation else { return nil }
+        let elapsed = time - firstBeat
+        let slot = Int(max(0, elapsed + VillageRoutine.preparation) / Self.interval)
+        let seconds = elapsed - Double(slot) * Self.interval
+        guard seconds < VillageRoutine.end else { return nil }
+        return VillageRoutine(seconds: seconds, telescope: slot.isMultiple(of: 2) ? nextIsTelescope : !nextIsTelescope)
+    }
+}
+
+private struct VillageRoutine {
+    static let preparation: TimeInterval = 0.56
+    static let end: TimeInterval = 5.8
+
+    let seconds: CGFloat
+    let telescope: Bool
+
+    var dance: CGFloat {
+        guard !telescope else { return 0 }
+        return sin(2 * .pi * seconds) * (ease(0, 0.38) - ease(3.10, 0.56))
+    }
+
+    var readiness: CGFloat {
+        ease(-Self.preparation, 0.28) - ease(-0.26, 0.48)
+            + 0.55 * (ease(telescope ? 4.1 : 3.3, 0.43) - ease(telescope ? 4.7 : 3.95, 0.55))
+    }
+
+    var lift: CGFloat { telescope ? ease(0, 1.12) - ease(4.1, 1.14) : 0 }
+    var scan: CGFloat { telescope ? ease(1.3, 1.8) - 0.78 * ease(3.2, 1.28) : 0 }
+
+    var response: Self {
+        Self(seconds: telescope ? seconds - 0.35 : (seconds - 0.23) * 1.08,
+             telescope: telescope)
+    }
+
+    private func ease(_ start: CGFloat, _ duration: CGFloat) -> CGFloat {
+        let progress = min(1, max(0, (seconds - start) / duration))
+        return progress * progress * (3 - 2 * progress)
+    }
+}
+
 private struct VillageWalkFrame: View {
     let artHeight: CGFloat
     let rig: YuriWalkRig
     let paint: BiboWalkPaint
     let time: TimeInterval
-    let performanceTime: TimeInterval
+    let routine: VillageRoutine?
     let scalesWithMap: Bool
     let yuri: YuriWalkSample
     let bibo: YuriWalkSample
@@ -781,7 +963,7 @@ private struct VillageWalkFrame: View {
     private func height(at ground: CGPoint, in size: CGSize) -> CGFloat {
         if artHeight == 320 {
             let depth = min(1, max(0, (ground.y / artHeight - 0.35) / 0.55))
-            return 28 + 7 * depth
+            return scalesWithMap ? 47 + 7 * depth : 28 + 7 * depth
         }
         let depth = min(1, max(0, (ground.y / artHeight - 0.26) / 0.66))
         if !scalesWithMap {
@@ -799,19 +981,10 @@ private struct VillageWalkFrame: View {
         let proximity = min(1, max(0, (1.55 * clearance - hypot(dx, dy)) / (0.65 * clearance)))
         guard proximity > 0 else { return bibo.ground }
 
-        // Bibo yields beside the travel line. For a horizontal stretch, it floats
-        // forward in depth so Yuri's feet can keep following the painted trail.
-        let moving = bibo.weight > 0 ? bibo : yuri
-        let travelX = abs(moving.after.x - moving.before.x)
-        let travelY = abs(moving.after.y - moving.before.y)
-        let magnitude = hypot(travelX, travelY)
-        let sideX = magnitude > 0.001 ? travelY / magnitude : 1
-        let sideY = magnitude > 0.001 ? travelX / magnitude : 0
-        let along = dx * sideY - dy * sideX
-        let across = dx * sideX + dy * sideY
-        let needed = sqrt(max(0, clearance * clearance - along * along))
-        let push = min(clearance, max(0, needed - across)) * proximity * proximity * (3 - 2 * proximity)
-        return CGPoint(x: bibo.ground.x + sideX * push, y: bibo.ground.y + sideY * push)
+        // Shift smoothly in depth as their silhouettes converge. A fixed
+        // depth axis keeps the yield continuous at stops and route junctions.
+        let push = clearance * 0.68 * proximity * proximity * (3 - 2 * proximity)
+        return CGPoint(x: bibo.ground.x, y: bibo.ground.y + push)
     }
 
     private func drawShadow(at ground: CGPoint, height: CGFloat, widthRatio: CGFloat, in art: GraphicsContext) {
@@ -820,27 +993,6 @@ private struct VillageWalkFrame: View {
         let shadow = CGRect(x: ground.x - width / 2, y: ground.y - thickness / 2,
                             width: width, height: thickness)
         art.fill(Path(ellipseIn: shadow), with: .color(.black.opacity(0.15)))
-    }
-
-    // A rest lasts at least 18 seconds before a short routine. The scene clock
-    // pauses offscreen. Alternating slots prevent back-to-back repeats.
-    private struct Routine {
-        let seconds: CGFloat
-        var dance: CGFloat {
-            let t = seconds
-            return sin(2 * .pi * t) * min(1, max(0, min(t, 4 - t) * 3))
-        }
-        private func ease(_ start: CGFloat, _ duration: CGFloat) -> CGFloat {
-            let t = min(1, max(0, (seconds - start) / duration))
-            return t * t * (3 - 2 * t)
-        }
-        var lift: CGFloat { ease(32, 1.12) - ease(36.55, 1.14) }
-        var scan: CGFloat { ease(33.3, 1.8) - 0.78 * ease(35.2, 1.28) }
-    }
-
-    private func action(delay: Double = 0) -> Routine {
-        let elapsed = max(0, performanceTime - delay)
-        return Routine(seconds: CGFloat(elapsed.truncatingRemainder(dividingBy: 64)) - 18)
     }
 
     private func telescope(in context: GraphicsContext, lift: CGFloat, scan: CGFloat) {
@@ -895,9 +1047,9 @@ private struct VillageWalkFrame: View {
     }
 
     private func drawBibo(at ground: CGPoint, besideHeight: CGFloat, in art: GraphicsContext) {
-        let reply = action(delay: 0.27)
-        let bob = sin(time * 2.5) * 1.15 - abs(reply.dance) * 4 - reply.lift * 5
-        let scale = besideHeight * 0.68 / paint.content.height
+        let reply = routine?.response ?? VillageRoutine(seconds: -1, telescope: false)
+        let bob = sin(time * 2.9) * 1.15 - abs(reply.dance) * 4 - reply.lift * 5 + reply.readiness * 1.8
+        let scale = besideHeight * (artHeight == 320 && scalesWithMap ? 0.80 : 0.68) / paint.content.height
         var sprite = art
         sprite.translateBy(x: ground.x - reply.dance * 2, y: ground.y - besideHeight * 0.43 + bob)
         sprite.rotate(by: .degrees(Double(bibo.facing * bibo.weight * 5 + sin(time * 2.5) * 2 - reply.dance * 10 - reply.lift * (5 + 8 * reply.scan))))
@@ -931,44 +1083,59 @@ private struct VillageWalkFrame: View {
     }
 
     private func drawYuri(height: CGFloat, in art: GraphicsContext) {
-        let routine = action()
+        let routine = routine ?? VillageRoutine(seconds: -1, telescope: false)
         let dance = routine.dance
+        let handoff = min(1, routine.lift / 0.20)
+        let scopeOpacity = handoff * handoff * (3 - 2 * handoff)
         let pose = YuriWalkPose(yuri)
         let ground = yuri.ground
         let image = art.resolve(Image(rig.asset))
         let source = CGRect(x: 0, y: 0, width: 460, height: rig.imageHeight)
         let scale = height / (rig.sole - rig.top)
-        let direction: CGFloat = yuri.facing < 0 ? -1 : 1
-        // A front-facing art rig narrows into a three-quarter turn before mirroring.
+        // Keep the front-facing layers oriented consistently. Lean into
+        // the route and narrow the silhouette as the character turns.
         let width = 1 - 0.22 * abs(yuri.facing) * pose.weight
         var figure = art
         figure.translateBy(x: ground.x, y: ground.y)
-        figure.scaleBy(x: scale * width * direction, y: scale)
+        figure.scaleBy(x: scale * width, y: scale)
         figure.translateBy(x: -rig.center, y: -rig.sole)
 
         let sway = sin(2 * .pi * pose.phase) * pose.weight
+        let rise = (1 - cos(4 * .pi * pose.phase)) * (0.4 + 0.55 * pose.run) * pose.weight
         for side in [CGFloat(-1), 1] {
             let foot = pose.foot(side < 0 ? 0 : 0.5)
             let contact = yuri.contact(offset: foot.offset)
             let left = side < 0
             var boot = figure
             let free = max(0, -side * dance)
-            boot.translateBy(x: (contact.x - ground.x) / (scale * width * direction) + side * free * 9,
-                             y: (contact.y - ground.y - foot.lift) / scale - free * 11)
-            boot.clip(to: Path(CGRect(x: left ? 0 : rig.center, y: rig.cuff - 16,
-                                      width: left ? rig.center : 460 - rig.center,
-                                      height: rig.sole - rig.cuff + 18)))
+            let footY = (contact.y - ground.y - foot.lift) / scale - free * 11
+            // Extend the existing cuff overlap on the sloped route without moving the planted foot.
+            let extraOverlap = yuri.keepsCuffOverlap ? max(0, footY + rise / scale) : 0
+            boot.translateBy(x: (contact.x - ground.x) / (scale * width) + side * free * 9, y: footY)
+            let bootBounds = CGRect(x: left ? 0 : rig.center, y: rig.cuff - 16 - extraOverlap,
+                                    width: left ? rig.center : 460 - rig.center,
+                                    height: rig.sole - rig.cuff + 18 + extraOverlap)
+            if extraOverlap > 0 && rig.asset == "clay-yuri-default" {
+                boot.clip(to: Path(bootBounds).subtracting(rig.cuffHand(-side)))
+            } else {
+                boot.clip(to: Path(bootBounds))
+                if extraOverlap > 0 {
+                    var cuff = Path(bootBounds)
+                    cuff.addPath(rig.arm(-side, overlap: 12))
+                    boot.clip(to: cuff, style: FillStyle(eoFill: true))
+                }
+            }
             boot.draw(image, in: source)
         }
 
         // The upper body rises over the planted foot and shifts to it before toe-off.
-        let rise = (1 - cos(4 * .pi * pose.phase)) * (0.4 + 0.55 * pose.run) * pose.weight
-        let lean = abs(yuri.facing) * pose.run * pose.weight
-        figure.translateBy(x: (sway * 0.33 + lean * 1.7) / scale + dance * 7, y: -rise / scale - dance * dance * 5)
+        let lean = yuri.facing * (0.28 + 0.72 * pose.run) * pose.weight
+        figure.translateBy(x: (sway * 0.33 + lean * 1.7) / scale + dance * 7, y: -rise / scale - dance * dance * 5 + routine.readiness * 9)
         for side in [CGFloat(-1), 1] {
-            if side > 0 && routine.lift > 0 { continue }
+            if side > 0 && scopeOpacity == 1 { continue }
             let shoulderX = rig.center + (rig.shoulder.x - rig.center) * side
             var arm = figure
+            if side > 0 { arm.opacity *= 1 - scopeOpacity }
             arm.translateBy(x: shoulderX, y: rig.shoulder.y)
             arm.rotate(by: .degrees(Double(-sway * side * (13 + 13 * pose.run) - side * abs(dance) * (42 + 27 * dance * side))))
             arm.translateBy(x: -shoulderX, y: -rig.shoulder.y)
@@ -997,8 +1164,10 @@ private struct VillageWalkFrame: View {
         head.translateBy(x: -rig.center, y: -collar)
         head.clip(to: Path(CGRect(x: 0, y: 0, width: 460, height: collar + 2)))
         head.draw(image, in: source)
-        if routine.lift > 0 {
-            telescope(in: accessories, lift: routine.lift, scan: routine.scan)
+        if scopeOpacity > 0 {
+            var scope = accessories
+            scope.opacity *= scopeOpacity
+            telescope(in: scope, lift: routine.lift, scan: routine.scan)
         }
     }
 }

@@ -23,7 +23,8 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public private(set) var kitchenOutputID: String?
     fileprivate var processingStarted: Bool?
     public let isDaily: Bool
-    public let freeReplacementAt: Date
+    /// 이전 저장과 작업장 짝 판별용 발급 시각. 주문 변경 권한으로 쓰지 않는다.
+    let freeReplacementAt: Date
     public let expressUntil: Date?
     private let preferencesUnlocked: Bool?
     /** 체인과 무관하게 찾아온 손님 (챕터 7의 올드 루멘, 노바). 이전 저장에는 없다 */
@@ -33,6 +34,13 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     private(set) var libraryStory: Bool?
     fileprivate var workshopPair: Bool?
     public var isFinale: Bool { finale == true }
+
+    var countsTowardFreeGeneratorPartner: Bool {
+        // 앞당겨 등장하는 손님은 일반 주문의 표시만 바꾼다.
+        let ordinaryGuest = visitor == nil || visitor?.chapter == 2 || visitor?.chapter == 3
+        return !isFinale && !isDaily && expressUntil == nil && ordinaryGuest
+            && libraryStory != true && workshopPair != true
+    }
 
     init(id: Int, item: Item, additionalItems: [Item] = [], isDaily: Bool,
          freeReplacementAt: Date, expressUntil: Date? = nil, preferencesUnlocked: Bool = false,
@@ -289,12 +297,7 @@ public struct SupplyOrder: Codable, Equatable, Identifiable, Sendable {
     public var credits: Int { reward(at: .now).credits }
     public var experience: Int { reward(at: .now).experience }
     public var darkMatter: Int { isDaily ? 1 : 0 }
-    public static let paidReplacementCost = 50
-    /// 무료 교체는 언제나 가능하고 발급 후 짧은 대기만 있다. 시계를 되돌려 대기가 길어지면 바로 무료다.
-    public func replacementCost(at now: Date) -> Int {
-        let waiting = now < freeReplacementAt && now >= freeReplacementAt.addingTimeInterval(-StationProgress.freeWait)
-        return waiting ? Self.paidReplacementCost : 0
-    }
+
 }
 
 public struct OrderBatchProgress: Equatable, Sendable {
@@ -379,7 +382,6 @@ public struct StationProgress: Codable, Equatable, Sendable {
         guard projects.completed(Building.controlRoom) else { return 0 }
         return projects.completed(Building.lightningRail) ? 4 : 3
     }
-    public static let freeWait: TimeInterval = 60
     public static let expressWindow: TimeInterval = 15 * 60
 
     private struct Batch: Codable, Equatable, Sendable {
@@ -389,15 +391,18 @@ public struct StationProgress: Codable, Equatable, Sendable {
         var earnedCredits = 0
     }
 
+    // 첫 두 납품의 18금화와 첫 묶음의 총 생산량·지급량을 유지한다.
     private static let openingRequirements: [[Item]] = [
         [Item(chain: .miner, level: 2)],
         [Item(chain: .miner, level: 3)],
-        [Item(chain: .hydrofarm, level: 2), Item(chain: .miner, level: 2)],
+        [Item(chain: .hydrofarm, level: 1), Item(chain: .miner, level: 1)],
         [Item(chain: .hydrofarm, level: 4)],
-        [Item(chain: .miner, level: 3), Item(chain: .hydrofarm, level: 3)]
+        [Item(chain: .miner, level: 4), Item(chain: .hydrofarm, level: 2)]
     ]
 
     private var recentOrdinaryItems: [ItemChain: [Item]]?
+    private var recentEarlyPair: [Item]?
+    private var deliveredEarlyTail: [Cell]?
     private var issuedChapterOneProcessedOrder: Bool?
     private var issuedWorkshopPair: Bool?
     private var issuedLibraryStory: Bool?
@@ -487,6 +492,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
         if profilePortrait == .yuri { profilePortraitID = nil }
         displaySlots = try values.decodeIfPresent([Int].self, forKey: .displaySlots)
         recentOrdinaryItems = try values.decodeIfPresent([ItemChain: [Item]].self, forKey: .recentOrdinaryItems)
+        recentEarlyPair = try values.decodeIfPresent([Item].self, forKey: .recentEarlyPair)
+        deliveredEarlyTail = try values.decodeIfPresent([Cell].self, forKey: .deliveredEarlyTail)
         issuedChapterOneProcessedOrder = try values.decodeIfPresent(Bool.self, forKey: .issuedChapterOneProcessedOrder)
         issuedWorkshopPair = try values.decodeIfPresent(Bool.self, forKey: .issuedWorkshopPair)
         issuedLibraryStory = try values.decodeIfPresent(Bool.self, forKey: .issuedLibraryStory)
@@ -570,13 +577,13 @@ public struct StationProgress: Codable, Equatable, Sendable {
 
     private mutating func issue(slot: Int, replacing index: Int? = nil, board: Board,
                                 chapter: Int, now: Date, isDaily: Bool = false,
-                                freeWithFullStorage: Bool = false, easierTail: Bool = false,
+                                freeWithFullStorage: Bool = false,
                                 adaptive: Bool = false, opening: Bool = false,
-                                workshopItems: [Item]? = nil) {
+                                workshopItems: [Item]? = nil, earlyItems: [Item]? = nil) {
         let orderLevels = orderLevels(chapter: chapter)
         let lowest = orderLevels.lowerBound
         let isStuck = board.isStuck
-        let easy = easierTail || slot == 0 || (chapter >= 3 && (slot == 3 || slot == 5))
+        let easy = slot == 0 || (chapter >= 3 && (slot == 3 || slot == 5))
         let easyLevel = chapter >= 7 && !isStuck ? 5 : lowest
         let levels = easy ? easyLevel...easyLevel : (lowest + 1)...orderLevels.upperBound
         let active = board.generatorChains
@@ -594,7 +601,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             options = ready
         } else if !available.isEmpty {
             options = available
-        } else if !easierTail && !fallback.isEmpty {
+        } else if !fallback.isEmpty {
             let closestLevel = fallback[0].level
             options = easy ? fallback.filter { $0.level == closestLevel } : fallback
         } else {
@@ -612,49 +619,23 @@ public struct StationProgress: Codable, Equatable, Sendable {
             requested = workshopItems
         } else if opening {
             requested = Self.openingRequirements[slot]
-        } else if adaptive && ordinary {
-            // The introductory batches have extra short slots. Later batches keep
-            // the chapter's longer requirements alongside the two adaptive slots.
-            let adaptiveSlots = chapter == 1 && orderBatch.number <= 3 ? 4 : 2
-            if slot < adaptiveSlots {
-                requested = adaptiveRequirements(slot: slot, board: board, chapter: chapter,
-                                                 chains: Array(producers.prefix(3)), easy: easy,
-                                                 levels: min(easyLevel, lowest)...orderLevels.upperBound) ?? requested
-            }
+        } else if ordinary && adaptive && chapter == 1 {
+            requested = earlyItems ?? earlyRequirements(slot: slot, board: board, chains: chains) ?? requested
+        } else if ordinary && adaptive && slot < 2 {
+            requested = adaptiveRequirements(slot: slot, board: board, chapter: chapter,
+                                             chains: Array(producers.prefix(3)), easy: easy,
+                                             levels: min(easyLevel, lowest)...orderLevels.upperBound) ?? requested
         }
-        if ordinary && (chapter == 1 && adaptive || (2...6).contains(chapter)) {
+        if ordinary && (2...6).contains(chapter) {
             let committed = orders.indices.filter { $0 != index }.flatMap { orders[$0].items }
-            if chapter == 1 && adaptive {
-                if slot == 3 {
-                    let openingChains = chains.filter { $0.unlockChapter == 1 }
-                    requested = introductoryPair(chains: openingChains, board: board, committed: committed,
-                                                 previous: requested) ?? requested
-                } else if slot == 4 && committed.contains(requested[0]),
-                          let distinct = (available + fallback).first(where: { !committed.contains($0) }) {
-                    requested = [distinct]
-                }
-                if slot == 4, orderBatch.number <= 3, requested[0].level == 4,
-                   projects.buildings(chapter: chapter).contains(where: { $0.id == Building.dockingGate && $0.stage > 0 }) {
-                    // 첫 수리 이후에는 같은 가치의 두 중간품으로 마지막 합치기를 줄인다.
-                    let component = Item(chain: requested[0].chain, level: 3)
-                    let pair = [component, component]
-                    let inventory = OrderCandidateInventory(board: board, committed: committed)
-                    let singleCost = inventory.cost(of: requested)
-                    let pairCost = inventory.cost(of: pair)
-                    if pairCost.production <= singleCost.production, pairCost.merges < singleCost.merges {
-                        requested = pair
-                    }
-                }
-            } else {
-                // 슬롯 4는 일일·급행·스토리·대량 주문과 쉬운 슬롯을 건드리지 않는다.
-                let unlocked = chains.filter { $0.unlockChapter <= chapter }
-                let featured = index == nil && slot == 4 && unlocked.count >= 2
-                if featured || (chapter <= 3 && requested.count == 2) {
-                    requested = ordinaryPair(board: board, committed: committed,
-                                             chains: unlocked.isEmpty ? producers : unlocked,
-                                             chapter: chapter, easy: easy, featured: featured,
-                                             replacing: index) ?? requested
-                }
+            // 슬롯 4는 일일·급행·스토리·대량 주문과 쉬운 슬롯을 건드리지 않는다.
+            let unlocked = chains.filter { $0.unlockChapter <= chapter }
+            let featured = index == nil && slot == 4 && unlocked.count >= 2
+            if featured || (chapter <= 3 && requested.count == 2) {
+                requested = ordinaryPair(board: board, committed: committed,
+                                         chains: unlocked.isEmpty ? producers : unlocked,
+                                         chapter: chapter, easy: easy, featured: featured,
+                                         replacing: index) ?? requested
             }
         }
         var production: KitchenBoardItem?
@@ -675,7 +656,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         } else if ordinary && chapter == 1 && adaptive && chains.contains(.hydrofarm),
                   let fruit = farmOrder(slot: slot, board: board) {
             production = fruit
-        } else if ordinary && !opening,
+        } else if ordinary && !opening && !(chapter == 1 && adaptive),
                   let stock = stockedProduction(on: board, replacing: index, levels: levels, changingRequest: true) {
             // 보유품은 추가 생산이 필요 없다. 단계가 맞는 재고를 우선하고,
             // 기존 요청도 즉시 납품할 수 없을 때는 범위 밖 보유품까지 사용한다.
@@ -688,26 +669,27 @@ public struct StationProgress: Codable, Equatable, Sendable {
            }) {
             requested[requested.count - 1] = piece
         }
-        if adaptive && ordinary && production == nil {
+        if (opening || adaptive) && ordinary && production == nil {
             var history = recentOrdinaryItems ?? [:]
+            let memory = chapter == 1 ? 4 : 2
             for item in requested {
-                history[item.chain] = Array(((history[item.chain] ?? []) + [item]).suffix(2))
+                history[item.chain] = Array(((history[item.chain] ?? []) + [item]).suffix(memory))
             }
             recentOrdinaryItems = history
+            if chapter == 1 && requested.count == 2 { recentEarlyPair = requested }
         }
         nextID += 1
-        let freeAt = now.addingTimeInterval(Self.freeWait)
         let expressUntil = express ? now.addingTimeInterval(Self.expressWindow) : nil
         let preferences = projects.completed(Building.caravanCamp)
         var order: SupplyOrder
         if let production {
             // 제분소 반죽·생면은 7장 방문자 순번과 무관하게 기존 짝수·홀수 손님(무리무리·꾸물)이 맡는다.
-            order = SupplyOrder(id: nextID, productionItem: production, isDaily: isDaily, freeReplacementAt: freeAt,
+            order = SupplyOrder(id: nextID, productionItem: production, isDaily: isDaily, freeReplacementAt: now,
                                 expressUntil: expressUntil, preferencesUnlocked: preferences,
                                 visitor: SupplyOrder.isMillProduction(production) ? nil : visitor)
         } else {
             order = SupplyOrder(id: nextID, item: requested[0], additionalItems: Array(requested.dropFirst()),
-                                isDaily: isDaily, freeReplacementAt: freeAt, expressUntil: expressUntil,
+                                isDaily: isDaily, freeReplacementAt: now, expressUntil: expressUntil,
                                 preferencesUnlocked: preferences, visitor: visitor)
         }
         if workshopItems != nil { order.workshopPair = true }
@@ -721,24 +703,79 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
     }
 
-    private func introductoryPair(chains: [ItemChain], board: Board, committed: [Item],
-                                  previous: [Item]) -> [Item]? {
-        guard chains.count == 2 else { return nil }
+    private func earlyRequirements(slot: Int, board: Board, chains: [ItemChain]) -> [Item]? {
+        let producers = chains.filter { $0 == .miner || $0 == .hydrofarm }
+        let committed = orders.flatMap(\.items)
         let inventory = OrderCandidateInventory(board: board, committed: committed)
-        let budget = inventory.cost(of: previous).production
-        let pairs = [(2, 2), (2, 3), (3, 2)]
-        let rotation = orderBatch.number - 2
-        let ordered = (0..<pairs.count).map { pairs[($0 + rotation) % pairs.count] }
-        return ordered.map { first, second in
-            [Item(chain: chains[0], level: first), Item(chain: chains[1], level: second)]
-        }.min { lhs, rhs in
-            func rank(_ items: [Item]) -> (Int, Int, Int) {
-                let cost = inventory.cost(of: items).production
-                let reservedStock = items.filter { committed.contains($0) && board.count(of: $0) > 0 }.count
-                return (max(0, cost - budget), reservedStock, cost == 0 ? 0 : 1)
+        let lower = slot == 0 ? 1 : slot == 4 ? 3 : 2
+        let singles = producers.flatMap { chain in (lower...4).map { [Item(chain: chain, level: $0)] } }
+        let pairs = producers.flatMap { chain in
+            producers.filter { $0 != chain }.flatMap { partner in
+                [(1, 1), (1, 2), (2, 1), (2, 2), (1, 3), (3, 1)].map { first, second in
+                    [Item(chain: chain, level: first), Item(chain: partner, level: second)]
+                }
             }
-            return rank(lhs) < rank(rhs)
         }
+        let candidates = slot == 3 ? pairs + singles : singles
+        let budget = [3, 5, 2, 6, 8][slot]
+        let target = [2, 4, 2, 5, 8][slot]
+        let mergeBudget = [1, 3, 1, 3, 7][slot]
+        let previousChain = orders.last?.item.chain
+        let ranked = candidates.compactMap { items -> (items: [Item], rank: (Int, Int, Int, Int, Int, Int), effort: (Int, Int, Int))? in
+            let cost = inventory.cost(of: items)
+            let vegetable = inventory.cost(of: items.filter { $0.chain == .hydrofarm })
+            // 묶음 2부터 농장은 두 계열을 절반씩 생산한다. 채소 추가 생산만 그 비용을 반영한다.
+            let taps = cost.production + vegetable.production
+            let value = SupplyOrder.value(of: items)
+            guard taps <= budget, cost.merges <= mergeBudget else { return nil }
+
+            let overlap = items.filter { committed.contains($0) }.count
+            let recent = items.reduce(0) { score, item in
+                let history = recentOrdinaryItems?[item.chain] ?? []
+                return score + (history.lastIndex(of: item).map { $0 + 1 } ?? 0)
+            }
+            let role: Int
+            switch slot {
+            case 0: role = taps == 0 && cost.merges == 0 ? 0 : 1
+            case 1: role = cost.consecutiveMerges >= 2 ? 0 : (value >= 4 ? 1 : 2)
+            case 3: role = items.count == 2 ? 0 : 1
+            default: role = 0
+            }
+            let previous = slot == 0 ? (deliveredEarlyTail ?? []) : (orders.last?.requiredCells ?? [])
+            let repeatsPrevious = items.contains { previous.contains(.item($0)) }
+            let repeatPair = items.count == 2 && recentEarlyPair.map { Set($0) == Set(items) } == true
+            let weakPair = slot == 3 && items.count == 2 && value < 3
+            let readyValue = slot == 0 && role == 0 ? -value : 0
+            let gap = abs(target - value)
+            let work = slot == 4 || slot == 1 ? gap : (weakPair ? 1 : 0)
+            return (items, (repeatsPrevious ? 1 : 0, role, overlap, work, repeatPair ? 1 : 0, readyValue),
+                    (recent + (items[0].chain == previousChain ? 1 : 0), gap, taps + cost.merges))
+        }
+        return ranked.min {
+            $0.rank == $1.rank ? $0.effort < $1.effort : $0.rank < $1.rank
+        }?.items
+    }
+
+    /// 수리 직후에는 익숙한 두 계열로 짧은 단품과 한 계열의 두 단계를 함께 주문한다.
+    /// 두 경로의 기본 생산량과 지급 XP는 같고 남은 재고에 맞는 쪽을 고른다.
+    private func earlyRepairBatch(board: Board) -> [[Item]]? {
+        guard orderBatch.number == 2, projects.completed(Building.dockingGate),
+              board.generatorChains.contains(.miner), board.generatorChains.contains(.hydrofarm) else { return nil }
+        let inventory = OrderCandidateInventory(board: board, committed: [])
+        let routes = [ItemChain.miner, .hydrofarm].map { lead in
+            let partner: ItemChain = lead == .miner ? .hydrofarm : .miner
+            func item(_ chain: ItemChain, _ level: Int) -> Item { Item(chain: chain, level: level) }
+            return [[item(lead, 1)], [item(lead, 3)], [],
+                    [item(lead, 2), item(partner, 2)], [item(partner, 1), item(partner, 3)]]
+        }
+        func rank(_ route: [[Item]]) -> (Int, Int, Int) {
+            let requirements = route.flatMap { $0 }
+            let cost = inventory.cost(of: requirements)
+            let vegetables = inventory.cost(of: requirements.filter { $0.chain == .hydrofarm })
+            let repeatsTail = route[0].contains { deliveredEarlyTail?.contains(.item($0)) == true }
+            return (repeatsTail ? 1 : 0, cost.production + vegetables.production, cost.merges)
+        }
+        return routes.min { rank($0) < rank($1) }
     }
 
     private func ordinaryPair(board: Board, committed: [Item], chains: [ItemChain],
@@ -793,41 +830,20 @@ public struct StationProgress: Codable, Equatable, Sendable {
                 let first = Item(chain: chain, level: level)
                 let items = [first] + requirements(first: first, slot: slot, board: board, chapter: chapter,
                                                    chains: chains, express: false, easy: easy)
-                let value = SupplyOrder.value(of: items)
-                return (items: items, value: value, cost: inventory.cost(of: items))
+                return (items: items, cost: inventory.cost(of: items))
             }
         }
-        let affordable = ranked.filter { option in
-            guard option.cost.production <= 4 else { return false }
-            // Extra low-tier stock still earns a short order. On an empty board,
-            // keep production-only low-tier work on the chain introduced first.
-            let first = option.items[0]
-            let usesStock = option.cost.production < option.value
-            return chapter != 1 || slot < 2 || usesStock
-                || first.level > levels.lowerBound || first.chain == orders.first?.items.first?.chain
-        }
+        let affordable = ranked.filter { $0.cost.production <= 4 }
         let ready = affordable.filter { $0.cost.merges == 0 && $0.cost.production == 0 }
         let shortRoutes = affordable.filter { $0.cost.merges == 1 }
         let cascadeRoutes = affordable.filter { $0.cost.consecutiveMerges >= 2 }
-        let preferred = slot == 0 ? (ready.isEmpty ? shortRoutes : ready)
-            : slot == 1 ? cascadeRoutes : affordable
-        if slot == 1 && preferred.isEmpty && chapter == 1,
-           affordable.allSatisfy({ $0.cost.production > 0 }), let first = orders.first?.items.first,
-           first.level == 2, chains.contains(first.chain) {
-            // With no carry-over route, keep the first two goals on a shared chain.
-            return [Item(chain: first.chain, level: 3)]
-        }
+        let preferred = slot == 0 ? (ready.isEmpty ? shortRoutes : ready) : cascadeRoutes
         let pool = preferred.isEmpty ? affordable : preferred
         let distinct = pool.filter { option in option.items.allSatisfy { !committed.contains($0) } }
         let fresh = distinct.filter { option in
             option.items.allSatisfy { !(recentOrdinaryItems?[$0.chain]?.contains($0) ?? false) }
         }
         let choices = fresh.isEmpty ? (distinct.isEmpty ? pool : distinct) : fresh
-        if chapter == 1 {
-            return choices.min {
-                $0.cost.hasBetterYield(value: $0.value, than: $1.cost, value: $1.value)
-            }?.items
-        }
         return choices.min {
             ($0.cost.production, $0.cost.merges, -$0.items[0].level)
                 < ($1.cost.production, $1.cost.merges, -$1.items[0].level)
@@ -874,7 +890,16 @@ public struct StationProgress: Codable, Equatable, Sendable {
             !orders.contains { $0.requiredCells.contains(.kitchen(fruit)) }
         }
         let stocked = choices.filter { board.count(of: $0) > 0 }
-        if slot == 0 { return stocked.count == 2 ? stocked.first : nil }
+        if slot == 0 {
+            guard stocked.count == 2 else { return nil }
+            return stocked.first { deliveredEarlyTail?.contains(.kitchen($0)) != true }
+        }
+        // 복숭아 차례에는 남은 딸기 두 개를 합칠 수 있으면 그 경로를 쓴다.
+        if let preferred = choices.first, preferred.id == "fruit-2",
+           let strawberry = KitchenBoardItem(id: "fruit-1") {
+            let reserved = orders.filter { $0.requiredCells.contains(.kitchen(strawberry)) }.count
+            if board.count(of: strawberry) - reserved >= 2 { return preferred }
+        }
         return stocked.first ?? choices.first
     }
 
@@ -951,6 +976,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         case 4...5: 7
         default: 8
         }
+        let earlyBatch = chapter == 1 && adaptive ? earlyRepairBatch(board: board) : nil
         var workshopChain: ItemChain?
         // 이전 저장의 남은 카드에 빈 슬롯을 채울 때는 이 기회를 소비하지 않는다.
         if orders.isEmpty, chapter >= 5, projects.completed(Building.workshop), issuedWorkshopPair != true {
@@ -982,7 +1008,8 @@ public struct StationProgress: Codable, Equatable, Sendable {
             }
             issue(slot: slot, board: board, chapter: chapter, now: now,
                   isDaily: slot == 2 && dailyCompleted < dailyLimit,
-                  adaptive: adaptive, opening: opening, workshopItems: workshopItems)
+                  adaptive: adaptive, opening: opening, workshopItems: workshopItems,
+                  earlyItems: slot == 2 ? nil : earlyBatch?[slot])
         }
     }
 
@@ -1011,7 +1038,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
         nextID += 1
         displaySlots?.append(orders.count)
         orders.append(SupplyOrder(id: nextID, item: relic, additionalItems: [companion],
-                                  isDaily: false, freeReplacementAt: now.addingTimeInterval(Self.freeWait),
+                                  isDaily: false, freeReplacementAt: now,
                                   preferencesUnlocked: projects.completed(Building.caravanCamp),
                                   visitor: .owlprof, libraryStory: true))
         batch?.slots.append(slot)
@@ -1192,11 +1219,11 @@ public struct StationProgress: Codable, Equatable, Sendable {
         return regular.first { slots[$0] == 2 } ?? regular.first { slots[$0] > 2 } ?? regular.first
     }
 
-    private mutating func updateDailyOrder(board: Board, chapter: Int, now: Date, newDay: Bool = false) {
+    private mutating func updateDailyOrder(board: Board, chapter: Int, now: Date, resetAt: Date? = nil) {
         guard let index = dailyOrderIndex else { return }
         let eligible = dailyCompleted < dailyLimit
         // 마지막 카드와 이전 저장에서 보호하던 주문은 갱신 시에도 요청을 유지한다.
-        if newDay && eligible && orders.count > 2 && orders[index].keepsLegacyDailyRequest != true {
+        if resetAt != nil, eligible && orders.count > 2 && orders[index].keepsLegacyDailyRequest != true {
             issue(slot: batch?.slots[index] ?? index, replacing: index, board: board,
                   chapter: chapter, now: now, isDaily: true)
         } else if orders[index].isDaily != eligible {
@@ -1205,18 +1232,21 @@ public struct StationProgress: Codable, Equatable, Sendable {
     }
 
     mutating func refreshOrders(board: Board, chapter: Int, now: Date, kitchen: KitchenOrderContext? = nil) {
-        let newDay = resetDailyCountersIfNeeded(now: now)
+        let scheduledReset = nextReset
+        let resetAt = resetDailyCountersIfNeeded(now: now) ? scheduledReset : nil
         prepareOrderBatch(board: board, chapter: chapter, now: now, kitchen: kitchen)
-        updateDailyOrder(board: board, chapter: chapter, now: now, newDay: newDay)
+        updateDailyOrder(board: board, chapter: chapter, now: now, resetAt: resetAt)
         issueFinaleIfNeeded(board: board, chapter: chapter, now: now)
-        rescueLoneFinaleIfStuck(board: board, chapter: chapter, now: now)
+        rescueLoneFinaleIfStuck(board: board, chapter: chapter, now: now, dayAlreadyRefreshed: true)
     }
 
-    /// Keep a replaceable route for clearing a stuck board if only the finale remains.
-    mutating func rescueLoneFinaleIfStuck(board: Board, chapter: Int, now: Date) {
+    /// Keep a delivery route for clearing a stuck board if only the finale remains.
+    mutating func rescueLoneFinaleIfStuck(board: Board, chapter: Int, now: Date, dayAlreadyRefreshed: Bool = false) {
         if orders.count == 1, let finale = orders.first, finale.isFinale,
            board.isStuck, !finale.isReady(on: board) {
+            if !dayAlreadyRefreshed { resetDailyCountersIfNeeded(now: now) }
             issue(slot: 0, board: board, chapter: chapter, now: now, freeWithFullStorage: true)
+            updateDailyOrder(board: board, chapter: chapter, now: now)
         }
     }
 
@@ -1372,42 +1402,6 @@ public struct StationProgress: Codable, Equatable, Sendable {
         }
     }
 
-    func replacementCost(id: Int, board: Board, now: Date, processingInUse: Bool) -> Int? {
-        guard let order = orders.first(where: { $0.id == id }), !order.isFinale else { return nil }
-        // 음료 주문도 기존 가공 주문처럼 마지막 한 건·미시작·동일 작업 없음·완제품 없음일 때만 무료 교체한다.
-        if let drink = order.kitchenOutputID, let cell = order.kitchenCell {
-            guard orders.count == 1, order.processingStarted != true, !processingInUse,
-                  !BoardLayout.allPositions.contains(where: { board[$0] == cell }),
-                  KitchenInputs.supportedOutputIDs.contains(drink) else { return nil }
-            return 0
-        }
-        guard let output = order.processedItem else { return order.replacementCost(at: now) }
-        guard orders.count == 1, order.processingStarted != true, !processingInUse,
-              board.count(of: output) == 0 else { return nil }
-        return 0
-    }
-
-    mutating func replace(
-        id: Int, board: Board, storageFull: Bool, chapter: Int, now: Date, maxCost: Int, processingInUse: Bool = false
-    ) -> Bool {
-        guard let slot = orders.firstIndex(where: { $0.id == id }),
-              let price = replacementCost(id: id, board: board, now: now, processingInUse: processingInUse),
-              price <= maxCost, spendCredits(price) else { return false }
-        // 후반 묶음에서 쉬운 주문이 모두 끝났으면 남은 카드도 무료 교체로 낮출 수 있다.
-        let easyLevel = chapter >= 7 ? 5 : orderLevels(chapter: chapter).lowerBound
-        let easyValue = 1 << easyLevel // 쉬운 주문 두 품목의 1단계 생산량
-        let easierTail = price == 0 && chapter >= 6 && orders.count <= 2 && !board.isStuck
-            && orders.indices.allSatisfy {
-                !orders[$0].isReady(on: board) && ($0 == slot || orders[$0].value > easyValue)
-            }
-        issue(slot: batch?.slots[slot] ?? slot, replacing: slot, board: board,
-              chapter: chapter, now: now, isDaily: orders[slot].isDaily,
-              freeWithFullStorage: price == 0 && storageFull,
-              easierTail: easierTail || orders[slot].processedItem != nil
-                  || orders[slot].kitchenOutputID != nil)
-        return true
-    }
-
     mutating func fulfill(id: Int, board: inout Board, chapter: Int, now: Date, kitchen: KitchenOrderContext? = nil) -> Delivery? {
         guard let slot = orders.firstIndex(where: { $0.id == id }) else { return nil }
         let order = orders[slot]
@@ -1455,6 +1449,7 @@ public struct StationProgress: Codable, Equatable, Sendable {
             earnedCredits += bonus
             batch = nil
             displaySlots = nil
+            if chapter == 1 { deliveredEarlyTail = order.requiredCells }
             prepareOrderBatch(board: board, chapter: chapter, now: now, kitchen: kitchen)
         }
         updateDailyOrder(board: board, chapter: chapter, now: now)
@@ -1471,7 +1466,9 @@ extension StationProgress {
     mutating func credit(_ reward: CapsuleReward) {
         switch reward {
         case .credits(let amount): grantCredits(amount)
-        case .darkMatter(let amount): darkMatter += amount
+        case .darkMatter(let amount):
+            let (balance, overflow) = darkMatter.addingReportingOverflow(amount)
+            darkMatter = overflow ? .max : balance
         case .energy: break // 에너지는 MergeGame이 관리한다.
         }
     }

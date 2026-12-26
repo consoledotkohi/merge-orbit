@@ -2,11 +2,11 @@ import Foundation
 
 /** O1 에너지 충전 수단. 잔여 횟수는 수단마다 따로 세고 기기 현지 05:00에 갱신한다 */
 public enum EnergyRefillSource: String, CaseIterable, Codable, Sendable {
-    /** 다이아로 +100, 에너지 0~99 */
+    /** 다이아로 +100 */
     case darkMatter
-    /** 선택 광고 보상 +20, 하루 2회, 에너지 0~979 */
+    /** 선택 광고 보상 +20, 하루 2회 */
     case ad
-    /** 정기 보급 +100, 하루 1회, 에너지 0~899 */
+    /** 정기 보급 +100, 하루 1회 */
     case supply
 
     public var amount: Int {
@@ -29,18 +29,11 @@ public enum EnergyRefillSource: String, CaseIterable, Codable, Sendable {
     /** 첫 구매 가격. 현재 가격은 게임에서 견적을 조회한다. */
     public var darkMatterCost: Int { self == .darkMatter ? 10 : 0 }
 
-    /** 지급 직전 에너지가 이 범위 안일 때만 충전한다 */
-    public var allowedEnergy: ClosedRange<Int> {
-        switch self {
-        case .darkMatter: 0...(Energy.maximum - 1)
-        case .ad, .supply: 0...(Energy.capacity - amount)
-        }
-    }
 }
 
 /** 충전할 수 없는 이유. 어떤 경우에도 재화와 횟수는 줄지 않는다 */
 public enum EnergyRefillBlock: Error, Equatable, Sendable {
-    /** 허용 범위를 넘는 에너지 (다이아 100 이상, 광고 980 이상, 보급 900 이상) */
+    /// 저장 정수 범위 초과
     case energyTooHigh
     /** 오늘 횟수 소진 */
     case limitReached

@@ -15,42 +15,151 @@ private enum DeliveryTiming {
     }
 }
 
+struct DeliveryPayout {
+    let credits: Int
+    let matter: Int
+    let profileProgress: StationHUD.ProfileProgress
+}
+
+enum PayoutIcon: Hashable {
+    case credits, experience, matter
+}
+
+struct DeliveryPayoutOrigin {
+    let card: CGRect
+    let localPayout: CGRect
+    let iconCenters: [PayoutIcon: CGPoint]
+
+    func center(for icon: PayoutIcon, column: Int, columns: Int) -> CGPoint {
+        if let center = iconCenters[icon], localPayout.contains(center) {
+            return CGPoint(x: card.minX + center.x, y: card.minY + center.y)
+        }
+
+        let inset = Theme.Inset.chip
+        let spacing = Theme.Spacing.tight
+        let width = (localPayout.width - 2 * inset - CGFloat(columns - 1) * spacing) / CGFloat(columns)
+        return CGPoint(x: card.minX + localPayout.minX + inset + CGFloat(column) * (width + spacing) + 7,
+                       y: card.minY + localPayout.midY)
+    }
+}
+
+private struct PayoutIconCenters: PreferenceKey {
+    static let defaultValue: [PayoutIcon: CGPoint] = [:]
+
+    static func reduce(value: inout [PayoutIcon: CGPoint], nextValue: () -> [PayoutIcon: CGPoint]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+private struct OrderPayoutGroupBounds: PreferenceKey {
+    static let defaultValue: [Anchor<CGRect>] = []
+
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
+        value.append(contentsOf: nextValue())
+    }
+
+    static func clearsLeadingEdge(_ x: CGFloat) -> Bool {
+        // Ignore geometry conversion noise, without treating a clipped raster pixel as visible.
+        x >= -0.001
+    }
+
+    static func isFullyVisible(_ frame: CGRect, in viewportWidth: CGFloat) -> Bool {
+        clearsLeadingEdge(frame.minX) && frame.maxX <= viewportWidth + 0.5
+    }
+}
+
+private struct OrderPayoutMeasurement<Content: View>: View {
+    @ViewBuilder let content: ([PayoutIcon: CGPoint], Namespace.ID) -> Content
+    @Namespace private var cardSpace
+    @State private var centers: [PayoutIcon: CGPoint] = [:]
+
+    var body: some View {
+        content(centers, cardSpace)
+            .coordinateSpace(name: cardSpace)
+            .onPreferenceChange(PayoutIconCenters.self) { centers = $0 }
+    }
+}
+
 enum DeliveryPresentation {
-    case started(Delivery, targets: [Cell: CGPoint], guest: CGPoint, creditIncrease: Int, at: ContinuousClock.Instant)
+    case started(Delivery, items: [BoardPosition: Cell], targets: [Cell: CGPoint], payout: DeliveryPayoutOrigin, previous: DeliveryPayout, at: ContinuousClock.Instant)
     case coinStarted(at: ContinuousClock.Instant)
     case finished(Delivery)
     case cancelled(complete: Bool)
 }
 
 struct OrderCounterLayout {
-    static let spacing: CGFloat = 4
-    static let touch: CGFloat = 44
-    static let headroom: CGFloat = 12
+    static let spacing: CGFloat = 7
+    static let touch = Theme.Touch.minimum
+    static let headroom = Theme.Spacing.regular
     static let payout: CGFloat = 27
+    static let minimumPanelHeight: CGFloat = 55
+    static let minimumTicketWidth: CGFloat = 128
+    static let preferredTicketWidth: CGFloat = 150
 
     let width: CGFloat
     let panelHeight: CGFloat
-    var height: CGFloat { panelHeight + Self.headroom }
-    var ticketWidth: CGFloat {
-        let available = width >= panelHeight + Self.spacing + 146 ? width - panelHeight - Self.spacing : width
-        return min(150, available)
+    let ticketWidth: CGFloat
+    var referenceTicketWidth: CGFloat? = nil
+    // 44pt guest + 1pt separator + two 44pt recipes + a compact 2pt trailing rail.
+    static let twoRecipeTicketWidth: CGFloat = 135
+
+    static func ticket(proposed: CGFloat, viewport: CGFloat, leading: CGFloat,
+                       shortcutSide: CGFloat = touch, requirementCounts: [Int] = []) -> CGFloat {
+        let available = max(touch, viewport - leading)
+        if requirementCounts == [1, 1], leading == 0 {
+            // Allow two genuine single-item orders to share the rail. Keep room
+            // for the guest, divider, recipe, both payout values and checkmark.
+            let half = floor((available - spacing) / 2)
+            if half >= 2 * touch + 9 { return min(half, proposed) }
+        }
+        let rail: CGFloat = shortcutSide <= touch ? 2 : 4
+        let required = max(twoRecipeTicketWidth, shortcutSide + 2 * touch + 1 + rail)
+        let preview = requirementCounts.count > 1 && leading == 0 ? touch + spacing + 3 : 0
+        return min(available, max(min(proposed, available - preview), required))
     }
-    var itemWidth: CGFloat { min(88, max(44, ticketWidth - 58)) }
-    var itemX: CGFloat { ticketWidth - itemWidth / 2 }
-    var itemY: CGFloat { (Self.headroom + height - Self.payout) / 2 - max(0, 61 - panelHeight) / 2 }
+
+    var height: CGFloat { panelHeight + Self.headroom }
+    var trailingInset: CGFloat { ticketWidth < Self.twoRecipeTicketWidth + 2 ? 2 : 4 }
+    var guestWidth: CGFloat { guestWidth(for: ticketWidth) }
+    var guestArtworkWidth: CGFloat { guestWidth - 4 }
+
+    private func guestWidth(for ticket: CGFloat) -> CGFloat {
+        let inset: CGFloat = ticket < Self.twoRecipeTicketWidth + 2 ? 2 : 4
+        let pane = ticket < Self.twoRecipeTicketWidth ? 52 : 2 * Self.touch
+        return max(Self.touch, min(panelHeight, ticket - inset - 1 - pane))
+    }
+    var paneLeft: CGFloat { guestWidth + 1 }
+    var paneWidth: CGFloat { max(Self.touch, ticketWidth - paneLeft - trailingInset) }
+    var payoutFrame: CGRect {
+        let bandHeight = min(21, max(15, panelHeight * 0.28))
+        return CGRect(x: paneLeft, y: height - bandHeight,
+                      width: paneWidth, height: bandHeight)
+    }
+    var itemWidth: CGFloat { min(88, paneWidth) }
+    var itemX: CGFloat { payoutFrame.midX }
+    var itemY: CGFloat { payoutFrame.minY - max(22, (panelHeight - payoutFrame.height) / 2) }
+    var upperSurfaceHeight: CGFloat { min(30, max(22, 2 * (itemY - Self.headroom - 6))) }
+    var requirementPlateHeight: CGFloat { min(35, max(22, payoutFrame.minY - Self.headroom - 10)) }
+    var requirementArtOffset: CGFloat { 0 }
+
 }
 
 struct OrderStrip: View {
     let store: GameStore
     let panelHeight: CGFloat
+    let shortcutSide: CGFloat
+    let ticketWidth: CGFloat
     @Binding var orderToReveal: Int?
     let promotionSuspended: Bool
+    let deliveryVisible: Bool
+    let covered: Bool
     let onModalVisibility: (Bool) -> Void
     let isStationInputCurrent: () -> Bool
     let focusOrderHeading: () -> Void
     let presentDelivery: (DeliveryPresentation) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var replacement: ReplacementPresentation?
+    @Environment(\.locale) private var locale
+    @State private var detailPresentation: DetailPresentation?
     @State private var recipePresentation: RecipePresentation?
     @State private var recipeOrigin: RecipeRequest?
     @State private var modalOrigin: ModalOrigin?
@@ -58,11 +167,13 @@ struct OrderStrip: View {
     @AccessibilityFocusState private var focusedRequirement: RecipeRequest?
     @AccessibilityFocusState private var focusedGuest: Int?
     @AccessibilityFocusState private var focusedPendingReward: Bool
+    @State private var rewardFocusReturn: RewardFocusReturn?
     /** 화면에 그리는 카드 순서. 떠나는 카드는 스냅샷을 들고 빈자리를 지킨다. */
     @State private var slots: [Slot]
     @State private var displayedBatch: Int
     @State private var canonicalIDs: [Int]
     @State private var guestResponding = false
+    @State private var itemsArrived = false
     @State private var deliveryTask: Task<Void, Never>?
     @State private var pendingPromotion: Set<Int> = []
     @State private var promotedIDs: Set<Int> = []
@@ -76,13 +187,19 @@ struct OrderStrip: View {
 
     private static let promotionAnimation = Animation.timingCurve(0.36, 0, 0.22, 1, duration: 0.57)
 
-    init(store: GameStore, panelHeight: CGFloat, orderToReveal: Binding<Int?>,
-         promotionSuspended: Bool, isStationInputCurrent: @escaping () -> Bool = { true },
+    init(store: GameStore, panelHeight: CGFloat, shortcutSide: CGFloat, ticketWidth: CGFloat,
+         orderToReveal: Binding<Int?>,
+         promotionSuspended: Bool, deliveryVisible: Bool = true, covered: Bool = false,
+         isStationInputCurrent: @escaping () -> Bool = { true },
          onModalVisibility: @escaping (Bool) -> Void = { _ in },
          focusOrderHeading: @escaping () -> Void, presentDelivery: @escaping (DeliveryPresentation) -> Void) {
         self.store = store
         self.panelHeight = panelHeight
+        self.shortcutSide = shortcutSide
+        self.ticketWidth = ticketWidth
         self.promotionSuspended = promotionSuspended
+        self.deliveryVisible = deliveryVisible
+        self.covered = covered
         self.onModalVisibility = onModalVisibility
         self.isStationInputCurrent = isStationInputCurrent
         self.focusOrderHeading = focusOrderHeading
@@ -104,22 +221,9 @@ struct OrderStrip: View {
         let settledAt: Date
     }
 
-    private struct ReplacementPresentation: Identifiable {
+    private struct DetailPresentation: Identifiable {
         let id = UUID()
         let order: SupplyOrder
-        let revision: Int
-    }
-
-    private struct ReplacementQuote: Hashable {
-        let presentationID: UUID
-        let order: SupplyOrder
-        let cost: Int
-
-        func hash(into hasher: inout Hasher) {
-            hasher.combine(presentationID)
-            hasher.combine(order.id)
-            hasher.combine(cost)
-        }
     }
 
     private struct RecipeRequest: Hashable {
@@ -134,6 +238,13 @@ struct OrderStrip: View {
         let contentMinX: CGFloat
         let leadingWidth: CGFloat
         let requirement: RecipeRequest?
+    }
+
+    private struct RewardFocusReturn {
+        let id = UUID()
+        let revision: Int
+        let batch: Int
+        let source: AnyObject?
     }
 
     private struct RecipePresentation: Identifiable {
@@ -172,6 +283,43 @@ struct OrderStrip: View {
         return groups
     }
 
+    private func finaleShortages(afterDelivering order: SupplyOrder) -> [Requirement] {
+        guard !order.isFinale, let finale = orders.first(where: \.isFinale) else { return [] }
+        let board = store.game.board
+        guard let positions = order.positions(on: board) else { return [] }
+        return requirements(finale).compactMap { group in
+            guard case .item(let item) = group.cell, item != .lighthouseEmber else { return nil }
+            let consumed = positions.count { board[$0] == group.cell }
+            guard consumed > 0 else { return nil }
+            let owned = board.count(of: item)
+            guard owned >= group.quantity, owned - consumed < group.quantity else { return nil }
+            return group
+        }
+    }
+
+    private func finaleShortageNotice(_ names: [String]) -> String {
+        "건네면 피날레에 부족 · \(names.joined(separator: ", "))"
+    }
+
+    private func finaleWarehouseCount(_ group: Requirement, for order: SupplyOrder,
+                                      shortages: [Requirement] = []) -> Int? {
+        guard case .item(let item) = group.cell, item != .lighthouseEmber else { return nil }
+        let relevant = order.isFinale
+            ? ownedCount(group) < group.quantity
+            : shortages.contains { $0.cell == group.cell }
+        guard relevant else { return nil }
+        let count = store.game.storage.count { $0 == item }
+        return count > 0 ? count : nil
+    }
+
+    private func finaleWarehouseNotice(_ count: Int) -> String {
+        "창고 보유 \(count)개 · 화물 창고에서 판으로 꺼내세요"
+    }
+
+    private func finaleWarehouseStatus(_ group: Requirement, count: Int) -> String {
+        "판 보유 \(ownedCount(group))개, 필요 \(group.quantity)개, \(finaleWarehouseNotice(count))"
+    }
+
     private func ownedCount(_ group: Requirement) -> Int {
         switch group.cell {
         case .item(let item): store.game.board.count(of: item)
@@ -182,13 +330,40 @@ struct OrderStrip: View {
         }
     }
 
+    private struct FinaleEmberStock {
+        let required: Int
+        let onBoard: Int
+        let inStorage: Int
+        let hasBoardSpace: Bool
+
+        var nextStep: String? {
+            guard onBoard < required else { return nil }
+            return hasBoardSpace
+                ? "창고에서 불씨를 꺼내세요."
+                : "판에 빈칸을 만든 뒤 창고에서 불씨를 꺼내세요."
+        }
+
+        var status: String {
+            "필요 \(required)개, 판 보유 \(onBoard)개, 창고 보유 \(inStorage)개"
+                + (nextStep.map { ". \($0)" } ?? ", 준비 완료")
+        }
+    }
+
+    private func finaleEmberStock(_ group: Requirement, in order: SupplyOrder, onBoard: Int) -> FinaleEmberStock? {
+        guard order.isFinale, group.cell == .item(.lighthouseEmber) else { return nil }
+        let count = store.game.storage.count { $0 == .lighthouseEmber }
+        guard count > 0 else { return nil }
+        return FinaleEmberStock(required: group.quantity, onBoard: onBoard, inStorage: count,
+                               hasBoardSpace: store.game.board.emptyCount > 0)
+    }
+
     private func isUndiscovered(_ group: Requirement) -> Bool {
         guard case .item(let item) = group.cell else { return false }
         return !store.game.discovered.contains(item)
     }
 
     private var leadingRewardWidth: CGFloat {
-        store.game.pendingItemRewards.isEmpty ? 0 : panelHeight + OrderCounterLayout.spacing
+        store.game.pendingItemRewards.isEmpty ? 0 : shortcutSide + OrderCounterLayout.spacing
     }
 
     private var deliveryInProgress: Bool { deliveryTask != nil }
@@ -197,57 +372,47 @@ struct OrderStrip: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let layout = OrderCounterLayout(width: proxy.size.width, panelHeight: panelHeight)
+            let width = proxy.size.width
+            let fixed = slots.count <= 1 && (slots.isEmpty || width - leadingRewardWidth >= OrderCounterLayout.touch)
+            let requirementCounts = slots.compactMap { slot in
+                (slot.leaving?.order ?? orders.first { $0.id == slot.id }).map { requirements($0).count }
+            }
+            let card = OrderCounterLayout.ticket(proposed: ticketWidth, viewport: width, leading: leadingRewardWidth,
+                                                 shortcutSide: shortcutSide, requirementCounts: requirementCounts)
+            let reference = OrderCounterLayout.ticket(proposed: ticketWidth, viewport: width,
+                                                      leading: shortcutSide + OrderCounterLayout.spacing,
+                                                      shortcutSide: shortcutSide)
+            let layout = OrderCounterLayout(width: width, panelHeight: panelHeight, ticketWidth: card,
+                                            referenceTicketWidth: reference)
             let revealTarget = scrollInProgress || cardInputLocked || returnOrigin != nil ? nil : orderToReveal
             ScrollViewReader { scrollProxy in
-                observeScroll(ScrollView(.horizontal) {
-                    HStack(spacing: OrderCounterLayout.spacing) {
-                        if let entry = store.game.pendingItemRewards.first {
-                            pendingReward(entry)
-                                .id("pending-item-reward")
+                Group {
+                    if fixed {
+                        counterRow(layout: layout, revealTarget: revealTarget, scrollProxy: nil)
+                    } else {
+                        observeScroll(ScrollView(.horizontal) {
+                            counterRow(layout: layout, revealTarget: revealTarget, scrollProxy: scrollProxy)
                         }
-                        ForEach(slots) { slot in
-                            if let order = slot.leaving?.order ?? orders.first(where: { $0.id == slot.id }) {
-                                cell(order, settledAt: slot.leaving?.settledAt, layout: layout)
-                                    .modifier(OrderPromotionLift(progress: promotionPhase,
-                                                                 lifted: promotedIDs.contains(slot.id) && !reduced))
-                                    .zIndex(promotedIDs.contains(slot.id) ? 1 : 0)
-                                    .onGeometryChange(for: CGRect?.self) { geometry in
-                                        guard slot.leaving == nil, slot.id == revealTarget else { return nil }
-                                        return geometry.frame(in: .named("orderViewport"))
-                                    } action: { frame in
-                                        guard let frame, frame.width > 0, orderToReveal == slot.id else { return }
-                                        orderToReveal = nil
-                                        if frame.minX < -0.5 || frame.maxX > layout.width + 0.5 {
-                                            revealInProgress = true
-                                            withAnimation(reduced ? nil : .easeInOut(duration: 0.22), completionCriteria: .removed) {
-                                                scrollProxy.scrollTo(slot.id, anchor: .leading)
-                                            } completion: {
-                                                revealInProgress = false
-                                            }
-                                        }
-                                    }
-                                    .id(slot.id)
-                            }
-                        }
+                        .scrollDisabled(deliveryInProgress || promotionInProgress)
+                        .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                        .scrollIndicators(.hidden)
+                        .scrollBounceBehavior(.basedOnSize)
+                        .scrollClipDisabled())
                     }
-                    .scrollTargetLayout()
-                    .frame(minWidth: layout.width, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { geometry in
-                        geometry.frame(in: .named("orderViewport")).minX
-                    } action: { contentMinX = $0 }
                 }
-                .scrollDisabled(deliveryInProgress || promotionInProgress)
-                .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-                .scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollClipDisabled()
+                .frame(width: width, height: height, alignment: .leading)
                 .clipShape(HorizontalClip())
                 .coordinateSpace(name: "orderViewport")
-                .id(displayedBatch))
+                .id(displayedBatch)
+                .onChange(of: fixed) { _, isFixed in
+                    if isFixed {
+                        scrollInProgress = false
+                        contentMinX = 0
+                    }
+                }
                 .task(id: returnOrigin) {
                     guard let origin = returnOrigin else { return }
-                    await restoreModalOrigin(origin, layout: layout, scrollProxy: scrollProxy)
+                    await restoreModalOrigin(origin, layout: layout, scrollProxy: fixed ? nil : scrollProxy)
                 }
             }
         }
@@ -271,11 +436,32 @@ struct OrderStrip: View {
         }
         .onAppear { settleImmediately() }
         .onDisappear { settleImmediately() }
+        .onChange(of: deliveryVisible) { _, visible in
+            if !visible { rewardFocusReturn = nil }
+            // The batch banner also changes visibility after the receipt has finished.
+            if !visible && deliveryInProgress && slots.contains(where: { $0.leaving != nil }) {
+                settleImmediately(complete: true)
+            }
+        }
+        .onChange(of: promotionSuspended) { _, suspended in
+            if suspended { rewardFocusReturn = nil }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.elementFocusedNotification)) { _ in
+            cancelMovedRewardFocus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            rewardFocusReturn = nil
+            if deliveryInProgress { settleImmediately(complete: true) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
+            rewardFocusReturn = nil
+            if deliveryInProgress { settleImmediately(complete: true) }
+        }
         .onChange(of: reduced) { _, isReduced in
             if isReduced && deliveryInProgress { settleImmediately(complete: true) }
         }
-        .sheet(item: $replacement, onDismiss: endOrderModal) {
-            replacementSheet($0)
+        .sheet(item: $detailPresentation, onDismiss: endOrderModal) {
+            detailSheet($0)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .fullScreenCover(item: $recipePresentation, onDismiss: endOrderModal) { presentation in
@@ -284,8 +470,10 @@ struct OrderStrip: View {
                 store: store,
                 close: { recipePresentation = nil },
                 choices: presentation.groups.map { group in
-                    OrderRecipePopup.Choice(cell: group.cell, detail: requirementStatus(group))
-                }
+                    OrderRecipePopup.Choice(cell: group.cell, required: group.quantity,
+                                            undiscovered: isUndiscovered(group))
+                },
+                fromOrder: true
             )
             .presentationBackground(.clear)
             .interactiveDismissDisabled()
@@ -325,11 +513,15 @@ struct OrderStrip: View {
         pendingPromotion.removeAll()
         let ids = Set(promoted.map(\.id))
         let destination = promoted + slots.filter { !ids.contains($0.id) }
-        guard destination != slots else { return }
+        guard destination != slots else {
+            finishRewardFocusReturn()
+            return
+        }
         if reduced {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) { slots = destination }
+            finishRewardFocusReturn()
             return
         }
 
@@ -341,50 +533,108 @@ struct OrderStrip: View {
         } completion: {
             promotedIDs.removeAll()
             promotionInProgress = false
+            finishRewardFocusReturn()
         }
     }
 
-    private func replacementSheet(_ presentation: ReplacementPresentation) -> some View {
+    private func detailSheet(_ presentation: DetailPresentation) -> some View {
         let currentOrder = orders.first { $0.id == presentation.order.id }
         let order = currentOrder ?? presentation.order
         let now = store.now
         let station = store.game.station
         let reward = station.reward(for: order, at: now)
-        let replacementCost = currentOrder.flatMap { store.game.orderReplacementCost(id: $0.id, now: now) }
-        let left = max(0, Int(ceil(order.freeReplacementAt.timeIntervalSince(now))))
         let name = GuestPortrait(name: order.guestName).displayName
+        let shortages = currentOrder.map { finaleShortages(afterDelivering: $0) } ?? []
 
-        return OrderPopup(title: Text(name), close: { replacement = nil }) {
+        return OrderPopup(usesConsole: true, title: Text("주문 상세"), close: { detailPresentation = nil }) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(orderStatus(order, ready: order.isReady(on: store.game.board)))
+                VStack(spacing: 2) {
+                    OrderGuestArtwork(guestID: order.guestID, orderID: order.id, width: 70, height: 74,
+                                      centeredInPanel: false, responding: false)
+                        .accessibilityHidden(true)
+                    Text(name).font(.headline.weight(.heavy))
+                    Text(orderStatus(order, ready: order.isReady(on: store.game.board), separator: " · "))
+                        .font(.footnote.bold())
+                }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
+                .background(Moonlight.feature, in: RoundedRectangle(cornerRadius: 17))
+                if !shortages.isEmpty {
+                    Label(finaleShortageNotice(shortages.map { $0.cell.orderName }), systemImage: "exclamationmark.triangle.fill")
+                }
                 if station.affinityUnlocked {
                     GuestAffinity(name: order.guestName,
                                   stage: station.affinity.hearts(order.guest),
                                   isResident: station.isResident(order.guest))
                 }
-                ForEach(requirements(order).filter { OrderRecipePopup.opensRecipe($0.cell, store: store) }) { group in
+                ForEach(requirements(order)) { group in
                     let owned = ownedCount(group)
                     let discovery = !isUndiscovered(group) ? "" : " · 미발견"
-                    let itemName = Text(group.cell.orderName).font(.jua(.body))
-                    let quantity = group.quantity == 1 ? "" : " ×\(group.quantity)"
-                    Text("\(itemName)\(quantity) · 보유 \(owned)개\(discovery)")
-                }
-                Text("금화 \(reward.credits) · 경험치 \(reward.experience)")
-                if reward.darkMatter > 0 {
-                    Text("다이아 \(reward.darkMatter)개")
-                }
-                if let replacementCost {
-                    if replacementCost > 0 {
-                        Text("무료 교체까지 \(left / 60):\(String(format: "%02d", left % 60))")
+                    let itemName = Text(group.cell.recipeName).bold()
+                    if let ember = finaleEmberStock(group, in: order, onBoard: owned) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            itemName
+                            let locations = "판 보유 \(ember.onBoard)개 · 창고 보유 \(ember.inStorage)개"
+                            let needed = "필요 \(ember.required)개"
+                            ViewThatFits(in: .horizontal) {
+                                Text("\(locations) · \(needed)").fixedSize(horizontal: true, vertical: false)
+                                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                                    Text(locations)
+                                    Text(needed)
+                                }
+                            }
                             .monospacedDigit()
-                            .accessibilityLabel("무료 교체까지 \(left)초")
-                        if !store.game.board.isStuck {
-                            Text("보유 금화 \(station.credits)")
-                            replacementButton(presentation, order: order, cost: replacementCost)
+                            if let next = ember.nextStep {
+                                Text(next)
+                            }
                         }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(group.cell.recipeName)
+                        .accessibilityValue(ember.status)
+                    } else if currentOrder != nil,
+                              let count = finaleWarehouseCount(group, for: order, shortages: shortages) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            itemName
+                            Text("판 보유 \(owned)개 / 필요 \(group.quantity)개\(discovery)")
+                            Text(finaleWarehouseNotice(count))
+                        }
+                        .monospacedDigit()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(group.cell.recipeName)
+                        .accessibilityValue(finaleWarehouseStatus(group, count: count)
+                            + (isUndiscovered(group) ? ", 미발견" : ""))
                     } else {
-                        replacementButton(presentation, order: order, cost: replacementCost)
+                        HStack(spacing: 12) {
+                            OrderProductArt(cell: group.cell)
+                                .frame(width: 44, height: 44)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                itemName
+                                Text("\(owned) / \(group.quantity)\(discovery)").font(.subheadline.bold())
+                            }
+                        }
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Moonlight.violet.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(group.cell.recipeName)
+                        .accessibilityValue("판 보유 \(owned)개, 필요 \(group.quantity)개\(discovery)")
                     }
+                }
+                HStack(spacing: 5) {
+                    Text("주문 보상")
+                    CurrencyIcon(currency: .credits, size: 22)
+                    Text(reward.credits.formatted())
+                    if reward.experience > 0 { Text("· 경험치 \(reward.experience)") }
+                    if reward.darkMatter > 0 { Text("· 다이아 \(reward.darkMatter)") }
+                }
+                .font(.headline.bold()).monospacedDigit()
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(Color(red: 1, green: 0.93, blue: 0.77), in: RoundedRectangle(cornerRadius: 16))
+                .accessibilityElement(children: .combine)
+                BoundedClayAction(actionID: order.id, style: ClayActionStyle(tone: .gold, height: 54),
+                                  isCurrent: { detailPresentation?.order.id == order.id }, shieldsRepeat: true,
+                                  action: { detailPresentation = nil }) {
+                    Text("확인")
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -395,44 +645,63 @@ struct OrderStrip: View {
         .presentationDetents([.large])
     }
 
-    private func replacementButton(_ presentation: ReplacementPresentation, order: SupplyOrder, cost: Int) -> some View {
-        let quote = ReplacementQuote(presentationID: presentation.id, order: order, cost: cost)
-        let paid = cost > 0
-        let fill = paid ? ToyPlanetPanels.panelGold : ToyPlanetPanels.panelMint
-        let style = ClayActionStyle(tone: paid ? .currencyPrice : .action, height: 56,
-                                    surfaceTone: .custom(top: fill, bottom: fill))
-        return BoundedClayAction(actionID: quote, style: style, isCurrent: {
-            replacement?.id == quote.presentationID
-                && store.canReplaceOrder(quote.order, cost: quote.cost, now: store.gameplayTime,
-                                         revision: presentation.revision)
-        }) {
-            if replacement?.id == quote.presentationID,
-               store.replaceOrder(quote.order, cost: quote.cost, revision: presentation.revision) {
-                replacement = nil
+    private func counterRow(layout: OrderCounterLayout, revealTarget: Int?, scrollProxy: ScrollViewProxy?) -> some View {
+        HStack(spacing: OrderCounterLayout.spacing) {
+            if let entry = store.game.pendingItemRewards.first {
+                pendingReward(entry)
+                    .stationDecoration(covered)
+                    .id("pending-item-reward")
             }
-        } label: {
-            Text(paid ? "금화 \(cost)개로 바로 교체" : "무료 교체")
-                .font(paid ? .body.bold() : .jua(.body))
+            ForEach(slots) { slot in
+                if let order = slot.leaving?.order ?? orders.first(where: { $0.id == slot.id }) {
+                    cell(order, settledAt: slot.leaving?.settledAt, layout: layout)
+                        .stationDecoration(covered)
+                        .modifier(OrderPromotionLift(progress: promotionPhase,
+                                                     lifted: promotedIDs.contains(slot.id) && !reduced))
+                        .zIndex(promotedIDs.contains(slot.id) ? 1 : 0)
+                        .onGeometryChange(for: CGRect?.self) { geometry in
+                            guard slot.leaving == nil, slot.id == revealTarget else { return nil }
+                            return geometry.frame(in: .named("orderViewport"))
+                        } action: { frame in
+                            guard let frame, frame.width > 0, orderToReveal == slot.id else { return }
+                            orderToReveal = nil
+                            if let scrollProxy, frame.minX < -0.5 || frame.maxX > layout.width + 0.5 {
+                                revealInProgress = true
+                                withAnimation(reduced ? nil : .easeInOut(duration: 0.22), completionCriteria: .removed) {
+                                    scrollProxy.scrollTo(slot.id, anchor: .leading)
+                                } completion: {
+                                    revealInProgress = false
+                                }
+                            }
+                        }
+                        .id(slot.id)
+                }
+            }
         }
-        .disabled(cost > store.game.station.credits)
+        .scrollTargetLayout()
+        .frame(minWidth: layout.width, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.frame(in: .named("orderViewport")).minX
+        } action: { contentMinX = scrollProxy == nil ? 0 : $0 }
     }
 
-    private func orderStatus(_ order: SupplyOrder, ready: Bool) -> String {
+    private func orderStatus(_ order: SupplyOrder, ready: Bool, separator: String = ", ") -> String {
         var status = [order.isFinale ? "피날레 주문" : order.isDaily ? "일일 주문" : "주문"]
         if order.isExpress(at: store.now), let until = order.expressUntil {
             let seconds = Int(ceil(until.timeIntervalSince(store.now)))
             status.append("급행 \(seconds / 60)분 \(seconds % 60)초 남음")
         }
         status.append(ready ? "건네기 가능" : "품목 준비 중")
-        return status.joined(separator: ", ")
+        return status.joined(separator: separator)
     }
 
     private func pendingReward(_ entry: PendingItemReward) -> some View {
         let revision = store.restoreRevision
         let count = store.game.pendingItemRewards.count
-        let side = panelHeight * 0.76
+        let side = shortcutSide * 0.76
         let label: String
         switch entry.reward {
+        case .item(let item): label = item.name
         case .special(let item): label = item.name
         case .processingMachine(let machine): label = machine.displayName
         }
@@ -441,14 +710,18 @@ struct OrderStrip: View {
                 && store.game.pendingItemRewards.first?.id == entry.id
         }, requiresSingleContact: true) {
             guard canActivateCard else { return }
+            let wasFocused = focusedPendingReward
+            let previousReadiness = wasFocused ? readiness : [:]
+            let source = wasFocused ? voiceOverElement() : nil
             let received = store.claimItemReward(expectedID: entry.id, revision: revision)
-            if case .placed = received, focusedPendingReward, store.game.pendingItemRewards.isEmpty {
-                if let order = orders.first { focusedGuest = order.id }
-                else { focusOrderHeading() }
+            if case .placed = received, wasFocused, focusedPendingReward, store.game.pendingItemRewards.isEmpty {
+                restoreRewardFocus(from: source, previousReadiness: previousReadiness, revision: revision)
             }
         } label: {
             Group {
                 switch entry.reward {
+                case .item(let item):
+                    ItemArt(name: item.assetName).frame(width: side, height: side)
                 case .special(let item):
                     if let art = OrderArtwork.pending(item.assetName) {
                         art.image(width: side, height: side)
@@ -463,16 +736,16 @@ struct OrderStrip: View {
                     ProcessingMachineArt(machine: machine).frame(width: side, height: side)
                 }
             }
-            .frame(width: panelHeight, height: panelHeight)
-            .background { ClaySurface(radius: 16, tone: .cream) }
+            .frame(width: shortcutSide, height: panelHeight)
+            .background { MoonlightKey() }
             .overlay(alignment: .topTrailing) {
                 Text(count, format: .number)
-                    .font(.jua(14))
+                    .font(.system(size: 11, weight: .bold).monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 4)
                     .frame(minWidth: 21, minHeight: 21)
                     .background(Color(red: 0.77, green: 0.18, blue: 0.26), in: Capsule())
-                    .offset(x: 1, y: -5)
+                    .padding(3)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -484,6 +757,59 @@ struct OrderStrip: View {
         .padding(.top, OrderCounterLayout.headroom)
     }
 
+    private func restoreRewardFocus(from source: AnyObject?, previousReadiness: [Int: Bool], revision: Int) {
+        guard let first = visibleLeadingOrderID else {
+            focusOrderHeading()
+            return
+        }
+        let ready = readiness
+        let promotionLeader = slots.first {
+            ready[$0.id] == true && (previousReadiness[$0.id] == false || pendingPromotion.contains($0.id))
+        }
+        if let promotionLeader, promotionLeader.id != first {
+            guard !promotionBlocked, deliveryVisible else { return }
+            rewardFocusReturn = RewardFocusReturn(revision: revision, batch: displayedBatch, source: source)
+        } else {
+            focusedGuest = first
+        }
+    }
+
+    private var visibleLeadingOrderID: Int? {
+        let active = Set(orders.map(\.id))
+        return slots.first { $0.leaving == nil && active.contains($0.id) }?.id ?? orders.first?.id
+    }
+
+    private func voiceOverElement() -> AnyObject? {
+        UIAccessibility.focusedElement(using: .notificationVoiceOver) as AnyObject?
+    }
+
+    private func cancelMovedRewardFocus() {
+        if let request = rewardFocusReturn, rewardFocusMoved(from: request) {
+            rewardFocusReturn = nil
+        }
+    }
+
+    private func rewardFocusMoved(from request: RewardFocusReturn) -> Bool {
+        if let current = voiceOverElement() { return current !== request.source }
+        return false
+    }
+
+    private func finishRewardFocusReturn() {
+        guard let request = rewardFocusReturn else { return }
+        Task { @MainActor in
+            // The leading card becomes accessible after the promotion transaction settles.
+            await Task.yield()
+            guard !Task.isCancelled, rewardFocusReturn?.id == request.id else { return }
+            rewardFocusReturn = nil
+            guard request.revision == store.restoreRevision,
+                  request.batch == displayedBatch, request.batch == store.game.station.orderBatch.number,
+                  deliveryVisible, !promotionBlocked, canActivateCard, store.game.pendingItemRewards.isEmpty,
+                  focusedGuest == nil, focusedRequirement == nil, !rewardFocusMoved(from: request),
+                  let first = visibleLeadingOrderID else { return }
+            focusedGuest = first
+        }
+    }
+
     private func cell(_ order: SupplyOrder, settledAt: Date?, layout: OrderCounterLayout) -> some View {
         let departing = settledAt != nil
         let groups = requirements(order)
@@ -492,13 +818,15 @@ struct OrderStrip: View {
         let revision = store.restoreRevision
         let row = RequirementRow(layout: layout, count: groups.count)
         return GeometryReader { proxy in
-            card(order, groups: groups, ready: ready, departing: departing,
-                 badgeTime: badgeTime, layout: layout, row: row) {
-                guard revision == store.restoreRevision else { return }
-                deliver(order, groups: groups, row: row,
-                        layout: layout, frame: proxy.frame(in: .named("station")))
+            OrderPayoutMeasurement { centers, cardSpace in
+                card(order, groups: groups, ready: ready, departing: departing,
+                     badgeTime: badgeTime, layout: layout, row: row, cardSpace: cardSpace) {
+                    guard revision == store.restoreRevision else { return }
+                    deliver(order, groups: groups, row: row, layout: layout,
+                            frame: proxy.frame(in: .named("station")), iconCenters: centers)
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .frame(width: layout.ticketWidth, height: height)
         .transition(reduced ? .opacity : .asymmetric(
@@ -509,28 +837,33 @@ struct OrderStrip: View {
     }
 
     private func deliver(_ order: SupplyOrder, groups: [Requirement], row: RequirementRow,
-                         layout: OrderCounterLayout, frame: CGRect) {
+                         layout: OrderCounterLayout, frame: CGRect, iconCenters: [PayoutIcon: CGPoint]) {
         guard canActivateCard, order.isReady(on: store.game.board),
               let index = slots.firstIndex(where: { $0.id == order.id && $0.leaving == nil }) else { return }
-        let previousCredits = store.game.station.credits
+        let boardBefore = store.game.board
+        let station = store.game.station
+        let previous = DeliveryPayout(credits: station.credits, matter: station.darkMatter,
+                                      profileProgress: .init(station: station))
+        let hadOrderFocus = focusedGuest == order.id || focusedRequirement?.orderID == order.id
         guard let (result, settledAt) = store.deliver(order) else { return }
+        let survivor = hadOrderFocus && orders.count == 1 ? orders.first?.id : nil
 
-        if reduced {
+        if reduced || !deliveryVisible {
             presentDelivery(.finished(result))
             flushArrivals()
-            deliveryTask = Task { await unlockAfterReflow() }
+            deliveryTask = Task { await unlockAfterReflow(focus: survivor, replacing: order.id) }
             return
         }
 
         let targets = Dictionary(uniqueKeysWithValues: groups.enumerated().map { index, group in
             (group.cell, row.artworkCenter(index: index, in: frame))
         })
-        let guest = CGPoint(x: frame.minX + 31, y: frame.minY + layout.itemY)
+        let payout = DeliveryPayoutOrigin(card: frame, localPayout: layout.payoutFrame, iconCenters: iconCenters)
+        let items = Dictionary(uniqueKeysWithValues: result.positions.map { ($0, boardBefore[$0]) })
         let clock = ContinuousClock()
         let start = clock.now
         slots[index].leaving = Departure(order: result.order, settledAt: settledAt)
-        let creditIncrease = store.game.station.credits - previousCredits
-        presentDelivery(.started(result, targets: targets, guest: guest, creditIncrease: creditIncrease, at: start))
+        presentDelivery(.started(result, items: items, targets: targets, payout: payout, previous: previous, at: start))
         let revision = store.restoreRevision
         deliveryTask = Task {
             do {
@@ -538,7 +871,10 @@ struct OrderStrip: View {
                 try Task.checkCancellation()
                 guard revision == store.restoreRevision else { return }
                 Haptics.land()
-                withAnimation(.easeOut(duration: 0.075)) { guestResponding = true }
+                withAnimation(.easeOut(duration: 0.075)) {
+                    itemsArrived = true
+                    guestResponding = true
+                }
                 try await Task.sleep(for: .milliseconds(DeliveryTiming.guestMilliseconds / 2))
                 guard revision == store.restoreRevision else { return }
                 withAnimation(.easeInOut(duration: 0.075)) { guestResponding = false }
@@ -552,7 +888,8 @@ struct OrderStrip: View {
                 guard revision == store.restoreRevision else { return }
                 presentDelivery(.finished(result))
                 flushArrivals(afterDelivery: true)
-                await unlockAfterReflow()
+                itemsArrived = false
+                await unlockAfterReflow(focus: survivor, replacing: order.id)
             } catch {
                 return
             }
@@ -560,12 +897,18 @@ struct OrderStrip: View {
     }
 
     // A rapid second tap at the same position must not deliver the next card.
-    private func unlockAfterReflow() async {
+    private func unlockAfterReflow(focus orderID: Int?, replacing oldID: Int) async {
         let revision = store.restoreRevision
         try? await Task.sleep(for: .milliseconds(DeliveryTiming.settleMilliseconds))
         guard !Task.isCancelled, revision == store.restoreRevision else { return }
         deliveryTask = nil
         flushArrivals()
+        if let orderID, orders.count == 1, orders.first?.id == orderID,
+           deliveryVisible, !promotionSuspended, canActivateCard, !focusedPendingReward,
+           focusedGuest == nil || focusedGuest == oldID,
+           focusedRequirement == nil || focusedRequirement?.orderID == oldID {
+            focusedGuest = orderID
+        }
     }
 
     private func flushArrivals(afterDelivery: Bool = false) {
@@ -607,6 +950,7 @@ struct OrderStrip: View {
     }
 
     private func settleImmediately(complete: Bool = false) {
+        rewardFocusReturn = nil
         if let deliveryTask {
             deliveryTask.cancel()
             presentDelivery(.cancelled(complete: complete))
@@ -616,6 +960,7 @@ struct OrderStrip: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             guestResponding = false
+            itemsArrived = false
             let batch = store.game.station.orderBatch.number
             let ids = orders.map(\.id)
             slots = reconciledSlots(batch: batch, ids: ids)
@@ -627,6 +972,7 @@ struct OrderStrip: View {
 
     private func beginOrderModal(orderID: Int, requirement: RecipeRequest? = nil) {
         guard let index = slots.firstIndex(where: { $0.id == orderID && $0.leaving == nil }) else { return }
+        rewardFocusReturn = nil
         modalOrigin = ModalOrigin(orderID: orderID, revision: store.restoreRevision, slotIndex: index,
                                   contentMinX: contentMinX, leadingWidth: leadingRewardWidth, requirement: requirement)
         focusedGuest = nil
@@ -648,7 +994,7 @@ struct OrderStrip: View {
     }
 
     private func restoreModalOrigin(_ origin: ModalOrigin, layout: OrderCounterLayout,
-                                    scrollProxy: ScrollViewProxy) async {
+                                    scrollProxy: ScrollViewProxy?) async {
         defer { if returnOrigin == origin { returnOrigin = nil } }
         await Task.yield()
         guard !Task.isCancelled, canRestoreModalOrigin(origin) else { return }
@@ -671,7 +1017,7 @@ struct OrderStrip: View {
         let maxOffset = max(0, leadingRewardWidth + CGFloat(currentIDs.count - 1) * stride + layout.ticketWidth - layout.width)
         let offset = min(0, max(-maxOffset, shiftedOffset))
         let alignmentWidth = layout.width - layout.ticketWidth
-        if alignmentWidth > 0, offset < 0 || contentMinX != 0 {
+        if let scrollProxy, alignmentWidth > 0, offset < 0 || contentMinX != 0 {
             // Align the card and viewport at the same proportional anchor.
             let x = (offset + leadingRewardWidth + CGFloat(index) * stride) / alignmentWidth
             var transaction = Transaction(animation: nil)
@@ -702,11 +1048,15 @@ struct OrderStrip: View {
         focusedGuest = target
     }
 
+    private func opensOrderRecipe(_ cell: Cell) -> Bool {
+        OrderRecipePopup.opensRecipe(cell, store: store, fromOrder: true)
+    }
+
     private func openRecipe(_ request: RecipeRequest, origin: RecipeRequest, groups: [Requirement] = []) {
         guard canActivateCard else { return }
-        let available = groups.filter { OrderRecipePopup.opensRecipe($0.cell, store: store) }
+        let available = groups.filter { opensOrderRecipe($0.cell) }
         guard let root = request.cell ?? available.first?.cell,
-              OrderRecipePopup.opensRecipe(root, store: store),
+              opensOrderRecipe(root),
               let order = orders.first(where: { $0.id == request.orderID }),
               order.requiredCells.contains(root) else { return }
         beginOrderModal(orderID: request.orderID, requirement: origin)
@@ -715,10 +1065,16 @@ struct OrderStrip: View {
         recipePresentation = RecipePresentation(id: request, root: root, groups: available)
     }
 
-    private func requirementStatus(_ group: Requirement, departing: Bool = false) -> String {
+    private func requirementStatus(_ group: Requirement, order: SupplyOrder, departing: Bool = false) -> String {
         let owned = departing ? group.quantity : ownedCount(group)
+        if !departing, let ember = finaleEmberStock(group, in: order, onBoard: owned) {
+            return ember.status
+        }
         let availability = owned >= group.quantity ? ", 준비 완료" : ""
         let discovery = !isUndiscovered(group) ? "" : ", 미발견"
+        if !departing, let count = finaleWarehouseCount(group, for: order) {
+            return finaleWarehouseStatus(group, count: count) + discovery
+        }
         return "필요 \(group.quantity)개, 보유 \(owned)개" + availability + discovery
     }
 
@@ -726,83 +1082,83 @@ struct OrderStrip: View {
         let layout: OrderCounterLayout
         let count: Int
 
-        var direct: Bool { count == 1 || (count == 2 && layout.itemWidth >= 88) }
+        var direct: Bool { count == 1 || (count == 2 && layout.itemWidth >= 2 * OrderCounterLayout.touch) }
+        var readySlotWidth: CGFloat { min(OrderCounterLayout.touch, layout.itemWidth / CGFloat(max(1, count))) }
+        var pickerSlotWidth: CGFloat { min(26, layout.itemWidth / CGFloat(max(1, count))) }
 
         func artworkCenter(index: Int, in frame: CGRect) -> CGPoint {
             let offset = CGFloat(index) - CGFloat(count - 1) / 2
-            let spacing: CGFloat = direct ? OrderCounterLayout.touch : min(26, layout.itemWidth / CGFloat(max(1, count)))
-            return CGPoint(x: frame.minX + layout.itemX + offset * spacing, y: frame.minY + layout.itemY - 5)
+            return CGPoint(x: frame.minX + layout.itemX + offset * readySlotWidth, y: frame.minY + layout.itemY - 5)
         }
     }
 
-    private func requirementArtwork(_ group: Requirement, departing: Bool) -> some View {
+    private func requirementArtwork(_ group: Requirement, departing: Bool, highlightHeight: CGFloat) -> some View {
         let asset = OrderArtwork.requirement(group.cell)
-        return Group {
+        let owned = departing ? group.quantity : ownedCount(group)
+        let fulfilled = owned >= group.quantity
+        let artSize = min(32, max(25, highlightHeight))
+        return VStack(spacing: 0) {
             if let asset {
-                asset.image(width: 38, height: asset.name == "sprout-smoothie" ? 40 : 27)
-                    .offset(y: asset.name == "sprout-smoothie" ? -3.4 : 0)
+                asset.image(width: artSize, height: artSize - 2)
             } else {
                 OrderProductArt(cell: group.cell)
-                    .frame(width: 30, height: 30)
+                    .frame(width: artSize, height: artSize - 2)
             }
+            Text("\(owned)/\(group.quantity)")
+                .font(.system(size: 13, weight: .heavy, design: .rounded).monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .foregroundStyle(fulfilled ? Color(red: 0.05, green: 0.35, blue: 0.28) : Moonlight.ink)
         }
-        .frame(width: 38, height: 40)
-        .opacity(departing || ownedCount(group) < group.quantity ? 0.60 : 1)
-        .overlay(alignment: .bottomTrailing) {
-            if group.quantity > 1 {
-                Text("×\(group.quantity)")
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
-                    .foregroundStyle(ToyPlanetSurface.cream)
-                    .padding(2)
-                    .background(ToyPlanetSurface.ink, in: RoundedRectangle(cornerRadius: 4))
-            }
-        }
+        .frame(width: 40, height: 44)
+        .background(fulfilled ? Color.white.opacity(0.75) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityHidden(true)
     }
 
-    private func requirementButton(_ group: Requirement, orderID: Int, departing: Bool) -> some View {
-        let request = RecipeRequest(orderID: orderID, cell: group.cell)
-        let canOpen = OrderRecipePopup.opensRecipe(group.cell, store: store)
+    private func requirementButton(_ group: Requirement, order: SupplyOrder, departing: Bool, layout: OrderCounterLayout) -> some View {
+        let request = RecipeRequest(orderID: order.id, cell: group.cell)
+        let canOpen = opensOrderRecipe(group.cell)
         return Button {
             openRecipe(request, origin: request)
         } label: {
-            requirementArtwork(group, departing: departing)
+            requirementArtwork(group, departing: departing, highlightHeight: layout.requirementPlateHeight)
+                .offset(y: layout.requirementArtOffset)
                 .frame(width: OrderCounterLayout.touch, height: OrderCounterLayout.touch)
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(group.cell.orderName)
-        .accessibilityValue(requirementStatus(group, departing: departing))
+        .accessibilityValue(requirementStatus(group, order: order, departing: departing))
         .accessibilityHint(canOpen ? "만드는 방법 보기" : "")
         .disabled(!canOpen)
         .accessibilityFocused($focusedRequirement, equals: request)
     }
 
-    private func recipePickerButton(_ groups: [Requirement], orderID: Int, row: RequirementRow,
+    private func recipePickerButton(_ groups: [Requirement], order: SupplyOrder, row: RequirementRow,
                                     departing: Bool) -> some View {
-        let picker = RecipeRequest(orderID: orderID, cell: nil)
-        let available = groups.filter { OrderRecipePopup.opensRecipe($0.cell, store: store) }
+        let picker = RecipeRequest(orderID: order.id, cell: nil)
+        let available = groups.filter { opensOrderRecipe($0.cell) }
         return Button {
             openRecipe(picker, origin: picker, groups: groups)
         } label: {
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 ForEach(groups) { group in
-                    requirementArtwork(group, departing: departing)
-                        .scaleEffect(0.76)
-                        .frame(width: min(26, row.layout.itemWidth / CGFloat(max(1, groups.count))))
+                    requirementArtwork(group, departing: departing, highlightHeight: row.layout.requirementPlateHeight)
+                        .scaleEffect(row.pickerSlotWidth / 38)
+                        .frame(width: row.pickerSlotWidth)
                 }
             }
+            .offset(y: row.layout.requirementArtOffset)
             .frame(width: row.layout.itemWidth, height: OrderCounterLayout.touch)
             .contentShape(Rectangle())
         }
         .accessibilityLabel("주문 품목 제작법")
-        .accessibilityValue(groups.map { "\($0.cell.orderName), \(requirementStatus($0, departing: departing))" }
+        .accessibilityValue(groups.map { "\($0.cell.orderName), \(requirementStatus($0, order: order, departing: departing))" }
             .joined(separator: ". "))
         .accessibilityHint(available.isEmpty ? "" : "품목 선택")
         .disabled(available.isEmpty)
         .accessibilityActions {
             ForEach(available) { group in
                 Button("\(group.cell.orderName) 제작법") {
-                    let request = RecipeRequest(orderID: orderID, cell: group.cell)
+                    let request = RecipeRequest(orderID: order.id, cell: group.cell)
                     openRecipe(request, origin: picker, groups: groups)
                 }
             }
@@ -810,8 +1166,39 @@ struct OrderStrip: View {
         .accessibilityFocused($focusedRequirement, equals: picker)
     }
 
+    private func orderControlName(_ order: SupplyOrder, ready: Bool) -> String {
+        if ready {
+            return order.isFinale ? "\(order.guestName)에게 피날레 주문 건네기" : "\(order.guestName)에게 건네기"
+        }
+        return "\(order.guestName) 주문 상세"
+    }
+
+    private func orderControlValue(_ order: SupplyOrder, ready: Bool, finaleShortages: [Requirement]) -> String {
+        var value = orderStatus(order, ready: ready)
+        if store.game.station.affinityUnlocked {
+            value += ", 호감도 \(store.game.station.affinity.hearts(order.guest))단계"
+        }
+        let groups = requirements(order)
+        if !finaleShortages.isEmpty {
+            let items = finaleShortages.map { shortage in
+                let name = shortage.cell.orderName
+                guard let group = groups.first(where: { $0.cell == shortage.cell }),
+                      let count = finaleWarehouseCount(group, for: order, shortages: finaleShortages) else { return name }
+                return "\(name), \(finaleWarehouseStatus(group, count: count))"
+            }
+            value += ", " + finaleShortageNotice(items)
+        } else if order.isFinale {
+            for group in groups {
+                if let count = finaleWarehouseCount(group, for: order) {
+                    value += ", \(group.cell.orderName), \(finaleWarehouseStatus(group, count: count))"
+                }
+            }
+        }
+        return value
+    }
+
     private func orderControl(_ order: SupplyOrder, ready: Bool, width: CGFloat, height: CGFloat,
-                              deliver: @escaping () -> Void) -> some View {
+                              finaleShortages: [Requirement] = [], deliver: @escaping () -> Void) -> some View {
         let activation = OrderGuestActivation(order: order, ready: ready, enabled: !cardInputLocked)
         let isCurrent = {
             canActivateCard && orders.first(where: { $0.id == order.id }) == order
@@ -827,7 +1214,7 @@ struct OrderStrip: View {
             .frame(width: width, height: height)
             .accessibilityRepresentation {
                 Button(action: tap) { Color.clear.frame(width: width, height: height) }
-                    .accessibilityLabel(ready ? "\(order.guestName)에게 건네기" : "\(order.guestName) 주문 상세")
+                    .accessibilityLabel(orderControlName(order, ready: ready))
                     .accessibilityAction(named: Text("주문 상세"), details)
                     .accessibilityActions {
                         if ready {
@@ -840,8 +1227,7 @@ struct OrderStrip: View {
                         }
                     }
                     .accessibilityIdentifier(ready ? "deliver-\(order.id)" : "guest-\(order.id)")
-                    .accessibilityValue(orderStatus(order, ready: ready)
-                        + (store.game.station.affinityUnlocked ? ", 호감도 \(store.game.station.affinity.hearts(order.guest))단계" : ""))
+                    .accessibilityValue(orderControlValue(order, ready: ready, finaleShortages: finaleShortages))
                     .accessibilityFocused($focusedGuest, equals: order.id)
                     .disabled(!activation.enabled)
             }
@@ -851,86 +1237,159 @@ struct OrderStrip: View {
         guard canActivateCard, orders.contains(where: { $0.id == order.id }) else { return }
         beginOrderModal(orderID: order.id)
         guard modalInProgress else { return }
-        replacement = ReplacementPresentation(order: order, revision: store.restoreRevision)
+        detailPresentation = DetailPresentation(order: order)
     }
 
     private func card(_ order: SupplyOrder, groups: [Requirement], ready: Bool, departing: Bool,
-                      badgeTime: Date, layout: OrderCounterLayout, row: RequirementRow,
+                      badgeTime: Date, layout: OrderCounterLayout, row: RequirementRow, cardSpace: Namespace.ID,
                       deliver: @escaping () -> Void) -> some View {
         let claimable = ready && !departing
+        let shortages = claimable ? finaleShortages(afterDelivering: order) : []
+        let centersCompactGuest = shortcutSide == OrderCounterLayout.touch
+            && layout.referenceTicketWidth == OrderCounterLayout.twoRecipeTicketWidth
         let reward = store.game.station.reward(for: order, at: badgeTime)
-        let panel = RoundedRectangle(cornerRadius: 16)
-        let peach = Color(red: 0.97, green: 0.87, blue: 0.77)
-        let rose = Color(red: 0.97, green: 0.85, blue: 0.89)
-        let finishWidth = max(OrderCounterLayout.touch, layout.ticketWidth - 70)
+        let controlShape = RoundedRectangle(cornerRadius: 9)
         return ZStack(alignment: .topLeading) {
-            panel.fill(order.id.isMultiple(of: 2) ? Color(red: 1, green: 0.94, blue: 0.96)
-                       : Color(red: 1, green: 0.96, blue: 0.89))
-                .overlay { panel.strokeBorder(.white.opacity(0.72), lineWidth: 1) }
+            RoundedRectangle(cornerRadius: 15)
+                .fill(.linearGradient(colors: [Color(red: 1, green: 0.88, blue: 0.84),
+                                              Color(red: 0.93, green: 0.89, blue: 1)],
+                                      startPoint: .leading, endPoint: .trailing))
                 .frame(height: layout.panelHeight)
-                .shadow(color: .black.opacity(0.12), radius: 2, y: 2)
+                .overlay {
+                    if order.isDaily {
+                        RoundedRectangle(cornerRadius: 15)
+                            .inset(by: 2.5)
+                            .strokeBorder(Theme.Palette.gold, lineWidth: 1.5)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .offset(y: OrderCounterLayout.headroom)
                 .accessibilityHidden(true)
             OrderGuestArtwork(guestID: order.guestID, orderID: order.id,
-                              height: layout.height - OrderCounterLayout.payout - 6.5,
+                              width: layout.guestArtworkWidth + (centersCompactGuest ? 4 : 0),
+                              height: layout.height - 6,
+                              centeredInPanel: centersCompactGuest,
                               responding: departing && guestResponding)
-                .frame(width: 59, height: layout.height - OrderCounterLayout.payout - 6.5, alignment: .bottomLeading)
-                .offset(x: 2, y: 4)
+                .offset(x: centersCompactGuest ? 4 : 3, y: 1)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-            if !ready {
-                orderControl(order, ready: false, width: 54, height: max(44, layout.panelHeight - 27), deliver: deliver)
-                    .offset(y: OrderCounterLayout.headroom)
-            }
             if ready {
-                HStack(spacing: 0) {
-                    ForEach(groups) { group in
-                        requirementArtwork(group, departing: departing)
-                            .frame(width: min(44, layout.itemWidth / CGFloat(max(1, groups.count))))
+                if !departing || !itemsArrived {
+                    let checkHeight = min(27, layout.panelHeight * 0.36)
+                    HStack(spacing: 2) {
+                        ForEach(groups) { group in
+                            OrderProductArt(cell: group.cell)
+                                .frame(width: min(43, row.readySlotWidth), height: checkHeight + 4)
+                                .scaleEffect(layout.panelHeight >= 70 ? 1.27 : 1, anchor: .bottom)
+                        }
+                    }
+                    .position(x: layout.itemX, y: layout.payoutFrame.minY - checkHeight * 1.56)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    OrderCushion()
+                        .frame(width: layout.payoutFrame.width - 6, height: checkHeight)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .position(x: layout.itemX, y: layout.payoutFrame.minY - checkHeight / 2 - 2)
+                }
+                if claimable {
+                    orderControl(order, ready: true, width: layout.paneWidth, height: layout.panelHeight,
+                                 finaleShortages: shortages, deliver: deliver)
+                        .position(x: layout.itemX, y: layout.height - layout.panelHeight / 2)
+                    if !shortages.isEmpty {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(ConsoleModalPlate.ink)
+                            .frame(width: 18, height: 18)
+                            .background(Theme.Palette.gold, in: Circle())
+                            .position(x: layout.payoutFrame.minX + 14, y: layout.itemY)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 }
-                .frame(width: layout.itemWidth, height: 44)
-                .offset(y: -5)
-                .mask(alignment: .top) { Rectangle().frame(height: 32) }
-                .position(x: layout.itemX, y: layout.itemY)
-                .allowsHitTesting(false)
             } else {
+                orderControl(order, ready: false, width: layout.guestWidth, height: layout.panelHeight,
+                             deliver: deliver)
+                    .offset(y: OrderCounterLayout.headroom)
+                controlShape.fill(.white.opacity(0.50))
+                    .overlay { controlShape.strokeBorder(.white.opacity(0.76), lineWidth: 1) }
+                    .frame(width: layout.payoutFrame.width, height: max(44, layout.panelHeight - layout.payoutFrame.height))
+                    .position(x: layout.itemX, y: layout.itemY + layout.requirementArtOffset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 Group {
                     if row.direct {
                         HStack(spacing: 0) {
                             ForEach(groups) { group in
-                                requirementButton(group, orderID: order.id, departing: departing)
+                                requirementButton(group, order: order, departing: departing, layout: layout)
                             }
                         }
                     } else {
-                        recipePickerButton(groups, orderID: order.id, row: row, departing: departing)
+                        recipePickerButton(groups, order: order, row: row, departing: departing)
                     }
                 }
                 .position(x: layout.itemX, y: layout.itemY)
             }
-            if claimable {
-                OrderCushion()
-                    .frame(width: finishWidth - 6, height: 30)
-                    .frame(width: finishWidth, height: 44, alignment: .bottom)
-                    .padding(.bottom, 3)
+            payoutValues(reward, width: layout.payoutFrame.width, cardSpace: cardSpace)
+                .frame(width: layout.payoutFrame.width, height: layout.payoutFrame.height)
+                .overlayPreferenceValue(OrderPayoutGroupBounds.self) { groups in
+                    GeometryReader { geometry in
+                        let band = geometry.frame(in: .named("orderViewport"))
+                        Path { path in
+                            for group in groups {
+                                let frame = geometry[group]
+                                let leading = band.minX + frame.minX
+                                if !OrderPayoutGroupBounds.clearsLeadingEdge(leading) && band.minX + frame.maxX > 0 {
+                                    path.addRect(frame)
+                                }
+                            }
+                        }
+                        .fill(.black)
+                        .blendMode(.destinationOut)
+                    }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                    .position(x: layout.ticketWidth - 2 - finishWidth / 2, y: layout.height - 50.5)
-                orderControl(order, ready: true, width: finishWidth, height: 44, deliver: deliver)
-                    .position(x: layout.ticketWidth - 2 - finishWidth / 2, y: layout.height - 49)
-            }
-            HStack(spacing: 10) {
-                payout("toy-planet-hud-coin", "금화", reward.credits)
-                payout("toy-planet-hud-star", "경험치", reward.experience)
-                if reward.darkMatter > 0 {
-                    payout("toy-planet-hud-darkmatter", "다이아", reward.darkMatter)
                 }
+                .compositingGroup()
+                .backgroundPreferenceValue(OrderPayoutGroupBounds.self) { groups in
+                    GeometryReader { geometry in
+                        let band = geometry.frame(in: .named("orderViewport"))
+                        // Keep the original background except for an empty leading fragment.
+                        if OrderPayoutGroupBounds.clearsLeadingEdge(band.minX) || groups.contains(where: {
+                            let frame = geometry[$0].offsetBy(dx: band.minX, dy: 0)
+                            return OrderPayoutGroupBounds.isFullyVisible(frame, in: layout.width)
+                        }) {
+                            UnevenRoundedRectangle(bottomTrailingRadius: 14)
+                                .fill(Color(red: 1, green: 0.91, blue: 0.69))
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .position(x: layout.payoutFrame.midX, y: layout.payoutFrame.midY)
+                .accessibilityElement(children: .combine)
+        }
+        .overlay(alignment: .topLeading) {
+            if order.isFinale {
+                Text("피날레")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(ConsoleModalPlate.ink, in: Capsule())
+                    .padding(.leading, layout.payoutFrame.minX + 3)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            .frame(width: layout.ticketWidth - 2, height: OrderCounterLayout.payout)
-            .background(order.id.isMultiple(of: 2) ? rose : peach)
-            .clipShape(.rect(bottomLeadingRadius: 16, bottomTrailingRadius: 16))
-            .position(x: layout.ticketWidth / 2, y: layout.height - OrderCounterLayout.payout / 2)
-            .accessibilityElement(children: .combine)
+        }
+        .overlay(alignment: .topTrailing) {
+            if order.isExpress(at: badgeTime), let deadline = order.expressUntil {
+                expressTimer(deadline: deadline, at: badgeTime)
+                    .padding(.trailing, 4)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .disabled(deliveryInProgress || promotionInProgress || (modalInProgress && recipeOrigin == nil))
@@ -938,12 +1397,118 @@ struct OrderStrip: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func payout(_ asset: String, _ label: String, _ amount: Int) -> some View {
-        HStack(spacing: 3) {
-            Image(decorative: asset).resizable().scaledToFit().frame(width: 17, height: 17)
-            Text(amount, format: .number).font(.jua(13)).monospacedDigit()
+    private func expressTimer(deadline: Date, at time: Date) -> some View {
+        let remaining = deadline.timeIntervalSince(time)
+        let fraction = CGFloat(min(1, max(0, remaining / StationProgress.expressWindow)))
+        return Image(decorative: "clay-timer")
+            .resizable()
+            .scaledToFit()
+            .frame(width: 16, height: 16)
+            .overlay {
+                Circle().trim(from: 0, to: fraction)
+                    .stroke(ToyPlanetSurface.ink, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+    }
+
+    private func payoutValues(_ reward: OrderReward, width: CGFloat, cardSpace: Namespace.ID) -> some View {
+        var values: [(asset: String, label: String, amount: Int, icon: PayoutIcon)] = [
+            ("toy-planet-hud-coin", "금화", reward.credits, .credits),
+            ("toy-planet-hud-star", "경험치", reward.experience, .experience)
+        ]
+        let hasMatter = reward.darkMatter > 0
+        if hasMatter {
+            values.append(("toy-planet-hud-darkmatter", "다이아", reward.darkMatter, .matter))
         }
-        .foregroundStyle(ToyPlanetSurface.ink)
+        let baseSize: CGFloat = 12
+        let targetSize: CGFloat = 9
+        let referenceFont = UIFont.monospacedDigitSystemFont(ofSize: baseSize, weight: .bold)
+        func textWidths(_ strings: [String], font: UIFont) -> [CGFloat] {
+            strings.map { ($0 as NSString).size(withAttributes: [.font: font]).width }
+        }
+        func availableTextWidth(iconSide: CGFloat, iconGap: CGFloat, spacing: CGFloat, inset: CGFloat) -> CGFloat {
+            // Leave one point for rounding when the labels are laid out.
+            max(1, width - 2 * inset - CGFloat(values.count - 1) * spacing
+                - CGFloat(values.count) * (iconSide + iconGap) - 1)
+        }
+
+        let full = values.map { $0.amount.formatted(.number.locale(locale)) }
+        let fullWidth = textWidths(full, font: referenceFont).reduce(0, +)
+        let roomyWidth = availableTextWidth(iconSide: 14, iconGap: Theme.Spacing.hairline,
+                                            spacing: Theme.Spacing.tight, inset: Theme.Inset.chip)
+        let roomyDaily = hasMatter && fullWidth <= roomyWidth
+        let compactDaily = (hasMatter && !roomyDaily) || width < 68
+        let inset = compactDaily ? 1.5 : Theme.Inset.chip
+        let iconGap = compactDaily ? 0.5 : Theme.Spacing.hairline
+        let regularIconSide: CGFloat = compactDaily ? 10 : 14
+        // Share the spare width between the group gaps and the two outer margins.
+        let roomySpacing = Theme.Spacing.tight + (roomyWidth - fullWidth) / CGFloat(values.count)
+        let regularSpacing: CGFloat = roomyDaily ? roomySpacing : (compactDaily ? 3 : Theme.Spacing.tight)
+        let regularWidth = availableTextWidth(iconSide: regularIconSide, iconGap: iconGap,
+                                              spacing: regularSpacing, inset: inset)
+        let dense = (hasMatter || width < 68) && fullWidth * targetSize / baseSize > regularWidth
+        let iconSide: CGFloat = dense ? 9 : regularIconSide
+        let spacing: CGFloat = dense ? 2.75 : regularSpacing
+        let textWidth = availableTextWidth(iconSide: iconSide, iconGap: iconGap, spacing: spacing, inset: inset)
+
+        // Keep digit height in the dense tier by using a narrower form of the same monospaced digits.
+        let widthFactor: CGFloat = dense ? 0.8 : 1
+        let limit = dense ? textWidth / widthFactor * baseSize / targetSize : textWidth
+        let exact = dense && fullWidth > limit
+            ? values.map { $0.amount.formatted(.number.grouping(.never).locale(locale)) }
+            : full
+        let exactWidth = textWidths(exact, font: referenceFont).reduce(0, +)
+        let compact = zip(values, exact).map { value, text in
+            dense && value.amount < 10_000 ? text : HUDBalanceFormat.narrowDisplay(value.amount)
+        }
+        let compactWidth = textWidths(compact, font: referenceFont).reduce(0, +)
+        let useCompact = exactWidth > limit && compactWidth < exactWidth
+        let texts = useCompact ? compact : exact
+        let measured = useCompact ? compactWidth : exactWidth
+        let fittedSize = min(dense ? targetSize : baseSize, baseSize * textWidth / max(1, measured * widthFactor))
+        let targetFont = UIFont.monospacedDigitSystemFont(ofSize: targetSize, weight: .bold)
+        let targetWidth = dense ? textWidths(texts, font: targetFont).reduce(0, +) : 0
+        // Prefer the 9pt baseline if the amounts can stay legible at the available width.
+        let pointSize = dense && targetWidth * 0.68 <= textWidth ? targetSize : fittedSize
+        let font = UIFont.monospacedDigitSystemFont(ofSize: pointSize, weight: .bold)
+        let labelWidths = textWidths(texts, font: font)
+        let horizontalScale = dense ? min(1, textWidth / labelWidths.reduce(0, +)) : 1
+
+        return HStack(alignment: .firstTextBaseline, spacing: spacing) {
+            ForEach(values.indices, id: \.self) { index in
+                let value = values[index]
+                payout(value.asset, value.label, value.amount, text: texts[index], pointSize: pointSize,
+                       labelWidth: dense ? labelWidths[index] * horizontalScale : nil,
+                       horizontalScale: horizontalScale, icon: value.icon, iconSide: iconSide, iconGap: iconGap,
+                       cardSpace: cardSpace)
+            }
+        }
+        .padding(.horizontal, inset)
+    }
+
+    private func payout(_ asset: String, _ label: String, _ amount: Int, text: String, pointSize: CGFloat,
+                        labelWidth: CGFloat?, horizontalScale: CGFloat, icon: PayoutIcon,
+                        iconSide: CGFloat, iconGap: CGFloat, cardSpace: Namespace.ID) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: iconGap) {
+            Image(decorative: asset).resizable().scaledToFit().frame(width: iconSide, height: iconSide)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + iconSide * (4 / 14) }
+                .background {
+                    GeometryReader { proxy in
+                        let frame = proxy.frame(in: .named(cardSpace))
+                        Color.clear.preference(key: PayoutIconCenters.self,
+                                               value: [icon: CGPoint(x: frame.midX, y: frame.midY)])
+                    }
+                }
+            Text(text)
+                .font(.system(size: pointSize, weight: .bold).monospacedDigit())
+                .lineLimit(1)
+                .fixedSize()
+                .scaleEffect(x: horizontalScale, anchor: .leading)
+                .frame(width: labelWidth, alignment: .leading)
+        }
+        .anchorPreference(key: OrderPayoutGroupBounds.self, value: .bounds) { [$0] }
+        .foregroundStyle(Color(red: 0.44, green: 0.22, blue: 0.09))
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label) \(amount)")
     }
 
@@ -1150,6 +1715,7 @@ private struct OrderPopup<Content: View>: View {
     var scrollID: AnyHashable = 0
     var back: (() -> Void)?
     var titleLineLimit: Int? = nil
+    var usesConsole = false
     let title: Text
     var titleFocus: AccessibilityFocusState<AnyHashable?>.Binding?
     let close: () -> Void
@@ -1159,26 +1725,11 @@ private struct OrderPopup<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ClayPopupHeader(spacing: Theme.Spacing.small, pushesClose: false, close: CloseButton(size: .compact, action: close)) {
-                if let back {
-                    control("뒤로", symbol: "chevron.backward", fill: ToyPlanetPanels.lavender, action: back)
-                } else {
-                    Color.clear.frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum).accessibilityHidden(true)
-                }
-                if let titleFocus {
-                    heading.accessibilityFocused(titleFocus, equals: scrollID).id(scrollID)
-                } else {
-                    heading
-                }
-            }
-            .padding(.horizontal, Theme.Inset.card)
-            .padding(.top, Theme.Inset.small)
-            .fixedSize(horizontal: false, vertical: true)
+            header
 
             ScrollView {
                 content()
-                    .padding(.horizontal, Theme.Inset.card)
-                    .padding(.vertical, Theme.Inset.card)
+                    .padding(Theme.Inset.popupBody)
                     .frame(maxWidth: .infinity)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                         contentHeight = $0
@@ -1190,9 +1741,12 @@ private struct OrderPopup<Content: View>: View {
         }
         .font(.body)
         .foregroundStyle(ToyPlanetPanels.panelInk)
-        .background { ClayPopupSurface(radius: 28) }
-        .frame(maxWidth: 330)
-        .padding(.horizontal, Theme.Inset.card)
+        .background {
+            if usesConsole { ConsoleModalPlate() }
+            else { ClayPopupSurface(radius: 28) }
+        }
+        .frame(maxWidth: usesConsole ? 372 : 330)
+        .padding(.horizontal, usesConsole ? 18 : Theme.Inset.card)
         .padding(.top, Theme.Inset.card)
         .padding(.bottom, Theme.Inset.panel)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1200,25 +1754,104 @@ private struct OrderPopup<Content: View>: View {
         .accessibilityAction(.escape) { close() }
     }
 
+    @ViewBuilder private var header: some View {
+        if usesConsole {
+            HStack(spacing: 4) {
+                if let back {
+                    consoleControl("뒤로", symbol: "chevron.backward", action: back)
+                } else {
+                    headerSpacer
+                }
+                focusedHeading
+                consoleControl("닫기", symbol: "xmark", action: close)
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 5)
+            .padding([.top, .horizontal], 8)
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            ClayPopupHeader(spacing: Theme.Spacing.small, pushesClose: false, close: CloseButton(size: .compact, action: close)) {
+                if let back {
+                    control("뒤로", symbol: "chevron.backward", fill: ToyPlanetPanels.lavender, action: back)
+                } else {
+                    headerSpacer
+                }
+                focusedHeading
+            }
+            .padding(.horizontal, Theme.Inset.card)
+            .padding(.top, Theme.Inset.small)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var headerSpacer: some View {
+        Color.clear.frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var focusedHeading: some View {
+        if let titleFocus {
+            heading.accessibilityFocused(titleFocus, equals: scrollID).id(scrollID)
+        } else {
+            heading
+        }
+    }
+
     private var heading: some View {
-        title.font(.jua(.title3))
+        title.font(usesConsole ? Moonlight.heading : .jua(.title3))
+            .foregroundStyle(usesConsole ? Moonlight.ink : ToyPlanetPanels.panelInk)
             .lineLimit(titleLineLimit)
-            .fixedSize(horizontal: false, vertical: titleLineLimit != nil)
+            .fixedSize(horizontal: false, vertical: usesConsole || titleLineLimit != nil)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private func consoleControl(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        BoundedButton(actionID: title, style: ClayPressStyle(), shieldsRepeat: true, action: action) {
+            MoonlightCloseFace(symbol: symbol)
+        }
+        .accessibilityLabel(title)
     }
 
     private func control(_ title: String, symbol: String, fill: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .bold))
-                .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
+                .frame(width: Theme.Touch.closeFace, height: Theme.Touch.closeFace)
                 .background(fill, in: Circle())
-                .contentShape(Circle())
+                .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
+                .contentShape(Rectangle())
         }
         .buttonStyle(ClayPressStyle(depth: 0))
         .accessibilityLabel(title)
+    }
+}
+
+private struct BoardRecipeQuantity {
+    let onBoard: Int
+    let required: Int
+    var staged: Int? = 0
+
+    var isShort: Bool {
+        guard let staged else { return false }
+        return onBoard < max(0, required - staged)
+    }
+
+    var detail: String { detail(beforeBoardStock: " · ") }
+
+    var wrappedDetail: String? {
+        guard let staged, staged > 0 else { return nil }
+        return detail(beforeBoardStock: "\n")
+    }
+
+    private func detail(beforeBoardStock separator: String) -> String {
+        guard let staged else { return "판 보유 \(onBoard) / 필요 \(required)" }
+        let status = isShort ? "부족" : "충족"
+        if staged > 0 {
+            return "\(status) · 투입 \(staged) / 필요 \(required)\(separator)판 보유 \(onBoard)"
+        }
+        return "\(status) · 판 보유 \(onBoard) / 필요 \(required)"
     }
 }
 
@@ -1230,6 +1863,7 @@ struct OrderRecipePopup: View {
     let choices: [Choice]
     private let store: GameStore?
     private let catalog: CatalogNavigation?
+    private let fromOrder: Bool
 
     struct CatalogNavigation {
         let outputID: String?
@@ -1241,6 +1875,7 @@ struct OrderRecipePopup: View {
 
     private enum Destination: Hashable {
         case product(Cell)
+        case ingredient(Cell)
         case stage(Cell)
     }
 
@@ -1253,32 +1888,49 @@ struct OrderRecipePopup: View {
         choices = []
         store = nil
         catalog = nil
+        fromOrder = false
     }
 
     init(root: Cell, store: GameStore, close: @escaping () -> Void, choices: [Choice] = [],
-         catalog: CatalogNavigation? = nil) {
+         catalog: CatalogNavigation? = nil, fromOrder: Bool = false) {
         self.root = root
         generatorChains = store.game.board.generatorChains
         self.close = close
         self.choices = choices
         self.catalog = catalog
+        self.fromOrder = fromOrder
         self.store = store
         recipe = { _ in .catalog }
     }
 
-    static func opensRecipe(_ cell: Cell, store: GameStore? = nil) -> Bool {
+    // A supply order can reveal how to make its unlocked output before it is owned.
+    static func opensRecipe(_ cell: Cell, store: GameStore? = nil, fromOrder: Bool = false) -> Bool {
         switch cell {
         case .item, .converted:
             return true
         case .processed(let item):
-            return store?.game.isProcessingUnlocked(item) == true && (store?.boardCount(of: cell) ?? 0) > 0
+            return store?.game.isProcessingUnlocked(item) == true
+                && (fromOrder || (store?.boardCount(of: cell) ?? 0) > 0)
         case .kitchen(let item):
             if item.production != nil { return true }
             return store?.game.isKitchenProcessingUnlocked(item.id) == true
-                && (store?.boardCount(of: cell) ?? 0) > 0
+                && (fromOrder || (store?.boardCount(of: cell) ?? 0) > 0)
         default:
             return false
         }
+    }
+
+    private func canOpenRecipe(_ cell: Cell) -> Bool {
+        Self.opensRecipe(cell, store: store, fromOrder: fromOrder)
+    }
+
+    private func canOpenProcessingIngredient(_ cell: Cell) -> Bool {
+        Self.opensRecipe(cell, store: store, fromOrder: catalog == nil)
+    }
+
+    private var canOpenProduct: Bool {
+        if case .ingredient = path.last { return canOpenProcessingIngredient(product) }
+        return canOpenRecipe(product)
     }
 
     private enum StageSource {
@@ -1300,7 +1952,8 @@ struct OrderRecipePopup: View {
 
     struct Choice: Identifiable {
         let cell: Cell
-        let detail: String
+        let required: Int
+        let undiscovered: Bool
         var id: Cell { cell }
     }
 
@@ -1312,7 +1965,7 @@ struct OrderRecipePopup: View {
 
     private var product: Cell {
         switch path.last {
-        case .product(let cell), .stage(let cell): cell
+        case .product(let cell), .ingredient(let cell), .stage(let cell): cell
         default: root
         }
     }
@@ -1320,12 +1973,16 @@ struct OrderRecipePopup: View {
 
     private var title: String {
         if choosing { return "제작법을 볼 품목" }
-        guard Self.opensRecipe(product, store: store) else { return "아이템 정보" }
+        guard canOpenProduct else { return "아이템 정보" }
         if let outputID = catalog?.outputID, let cell = Cell(ingredientID: outputID),
            Self.opensRecipe(cell, store: store) {
             return cell.orderName
         }
-        if case .item(let item) = product { return itemTitle(item) }
+        if catalog == nil {
+            if case .converted(.beet) = product { return "제작법" }
+            if case .item(let item) = product, item.chain == .starlight { return "제작법" }
+        }
+        if case .item(let item) = product { return catalog == nil ? item.name : itemTitle(item) }
         return product.orderName
     }
 
@@ -1361,14 +2018,17 @@ struct OrderRecipePopup: View {
 
     private var popup: some View {
         OrderPopup(scrollID: AnyHashable(path), back: catalog?.back ?? (path.isEmpty ? nil : { goBack() }),
-                   titleLineLimit: catalog == nil ? nil : 2,
+                   titleLineLimit: catalog == nil ? nil : 2, usesConsole: catalog == nil,
                    title: Text(title), titleFocus: $focusedTitle, close: close) {
             LazyVStack(spacing: Theme.Spacing.regular) {
                 if choosing {
-                    ForEach(choices.filter { Self.opensRecipe($0.cell, store: store) }) { choice in
-                        productButton(choice.cell, detail: choice.detail)
+                    ForEach(choices.filter { canOpenRecipe($0.cell) }) { choice in
+                        let quantity = BoardRecipeQuantity(onBoard: store?.boardCount(of: choice.cell) ?? 0,
+                                                           required: choice.required)
+                        let discovery = choice.undiscovered ? " · 미발견" : ""
+                        countedProductButton(choice.cell, quantity: quantity, suffix: discovery)
                     }
-                } else if Self.opensRecipe(product, store: store) {
+                } else if canOpenProduct {
                     recipeContent
                 }
             }
@@ -1391,12 +2051,16 @@ struct OrderRecipePopup: View {
                     stageSource(origin, entry: entry)
                     productionStages(currentEntry: entry)
                 } else {
-                    if item.chain == .starlight {
-                        starlightSource(for: item)
+                    if item.chain == .starlight, catalog == nil {
+                        lensRecipe(item)
                     } else {
-                        source(for: item.chain, legacyItem: item)
+                        if item.chain == .starlight {
+                            starlightSource(for: item)
+                        } else {
+                            source(for: item.chain, legacyItem: item)
+                        }
+                        stages(for: item)
                     }
-                    stages(for: item)
                 }
             case .processing(_, let inputs, let duration):
                 recipePanel(result: item) {
@@ -1432,15 +2096,55 @@ struct OrderRecipePopup: View {
         }
     }
 
+    private func recipeStagedInputs(for outputID: String, store: GameStore) -> [Cell: Int]? {
+        guard let machine = ProcessingMachine.kitchenMachine(for: outputID),
+              store.processingJob(for: machine, at: store.gameplayTime) == .idle else { return nil }
+        let staged = store.game.preparedProcessingIngredients(for: machine)
+        guard !staged.isEmpty else { return [:] }
+        // Only the idle machine's displayed recipe can claim its staged inputs.
+        guard let selected = store.processingSelectedRecipe(for: machine) else { return nil }
+        guard selected == outputID else { return [:] }
+        return Dictionary(grouping: staged, by: { $0 }).mapValues(\.count)
+    }
+
     @ViewBuilder
     private func processingIngredients(for outputID: String) -> some View {
         if let store, let ingredients = store.game.processingIngredients(for: outputID) {
-            ForEach(ingredients.indices.filter { index in
+            let staged = catalog == nil ? recipeStagedInputs(for: outputID, store: store) : nil
+            if catalog == nil, let machine = ProcessingMachine.kitchenMachine(for: outputID) {
+                let duration = ProcessedItem(rawValue: outputID) == nil
+                    ? store.game.kitchenProcessingDuration(for: machine) : store.game.processingDuration(for: machine)
+                RecipeMaterialCard(title: machine.displayName, detail: ProcessingPresentation.durationText(duration),
+                                   artSize: 58) { ProcessingMachineArt(machine: machine) }
+                Text("필요한 재료").font(.headline.bold())
+            }
+            let unique = ingredients.indices.filter { index in
                 let cell = ingredients[index]
-                return Self.opensRecipe(cell, store: store) && !ingredients.prefix(index).contains(cell)
-            }, id: \.self) { index in
-                let cell = ingredients[index]
-                productButton(cell, detail: "필요 \(ingredients.filter { $0 == cell }.count)개")
+                return canOpenProcessingIngredient(cell) && !ingredients.prefix(index).contains(cell)
+            }
+            let paired = catalog == nil && unique.count == 2 && !textSize.isAccessibilitySize
+            let layout = paired ? AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+                                : AnyLayout(VStackLayout(spacing: 10))
+            layout {
+                ForEach(unique, id: \.self) { index in
+                    let cell = ingredients[index]
+                    let required = ingredients.filter { $0 == cell }.count
+                    if catalog == nil {
+                        let quantity = BoardRecipeQuantity(onBoard: store.boardCount(of: cell), required: required,
+                                                           staged: staged.map { $0[cell, default: 0] })
+                        if paired {
+                            ingredientCard(cell, quantity: quantity)
+                        } else {
+                            countedProductButton(cell, quantity: quantity, asIngredient: true)
+                        }
+                    } else {
+                        productButton(cell, detail: "필요 \(required)개")
+                    }
+                }
+            }
+            if catalog == nil {
+                RecipeMaterialCard(title: product.orderName, detail: "완성품", fill: ToyPlanetPanels.panelMint,
+                                   artSize: 58) { OrderProductArt(cell: product) }
             }
         }
     }
@@ -1473,14 +2177,16 @@ struct OrderRecipePopup: View {
     }
 
     /// 같은 화면을 연속으로 쌓지 않는다.
-    private func open(_ cell: Cell) {
-        guard Self.opensRecipe(cell, store: store) else { return }
+    private func open(_ cell: Cell, asIngredient: Bool) {
+        let canOpen = asIngredient ? canOpenProcessingIngredient(cell) : canOpenRecipe(cell)
+        guard canOpen else { return }
         if let catalog {
             catalog.open(cell)
             return
         }
-        guard path.last != .product(cell) else { return }
-        path.append(.product(cell))
+        let destination: Destination = asIngredient ? .ingredient(cell) : .product(cell)
+        guard path.last != destination else { return }
+        path.append(destination)
     }
 
     private func recipePanel<Inputs: View>(
@@ -1505,15 +2211,18 @@ struct OrderRecipePopup: View {
     private func productionSource<Details: View>(
         name: String, art: String, @ViewBuilder details: () -> Details
     ) -> some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                ItemArt(name: art)
-                    .frame(width: 32, height: 32)
-                    .accessibilityHidden(true)
-                Text("생산원 · \(Text(name).font(.jua(.subheadline)))")
+        HStack(spacing: 12) {
+            ItemArt(name: art)
+                .frame(width: 56, height: 56)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.headline.weight(.heavy))
+                Text("생산원")
+                details()
             }
-            details()
         }
+        .padding(12).frame(maxWidth: .infinity)
+        .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 16))
         .font(.subheadline)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
@@ -1629,12 +2338,71 @@ struct OrderRecipePopup: View {
 
     private func stages(for item: Item) -> some View {
         let stages = item.chain.itemNames.indices.map { Item(chain: item.chain, level: $0 + 1) }
-        return ProductionStageGrid(stages: stages.map(ProductionStageGrid.Stage.init),
-                                   currentID: item.assetName, focus: $focusedIngredient, openStage: openStage)
+        return VStack(spacing: 12) {
+            if item.chain == .miner && catalog == nil { Text("광물 단계").font(.headline.bold()) }
+            ProductionStageGrid(stages: stages.map(ProductionStageGrid.Stage.init),
+                                currentID: item.assetName, focus: $focusedIngredient, openStage: openStage)
+            if item.chain == .miner && catalog == nil {
+                RecipeStageSummary(name: item.name, line: "광물", level: item.level,
+                                   previous: stages.first { $0.level == item.level - 1 }?.name,
+                                   generator: "소행성 채굴기")
+            }
+        }
+    }
+
+    private func ingredientCard(_ cell: Cell, quantity: BoardRecipeQuantity) -> some View {
+        Button { open(cell, asIngredient: true) } label: {
+            VStack(spacing: 4) {
+                OrderProductArt(cell: cell).frame(width: 72, height: 72)
+                Text("\(cell.orderName) ×\(quantity.required)").font(.headline.bold())
+                if let entry = HydroFarmStages.entry(of: cell) {
+                    Text("\(entry.line.lineName) \(entry.level)단계").font(.subheadline.bold())
+                }
+                if let staged = quantity.staged, staged > 0 {
+                    Text("투입 \(staged)개")
+                }
+                Text("판 보유 \(quantity.onBoard) / 필요 \(quantity.required)")
+            }
+            .font(.footnote.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ClayPressStyle(depth: 0))
+        .accessibilityLabel(productTitle(cell))
+        .accessibilityValue(quantity.detail)
+        .accessibilityHint("만드는 방법 보기")
+        .recipeIngredientFocus($focusedIngredient, cell: cell)
+    }
+
+    private func lensRecipe(_ item: Item) -> some View {
+        let lens = SpecialGenerator(kind: .starlightLens, level: 1)
+        return VStack(spacing: 10) {
+            RecipeHero(name: lens.name) { ItemArt(name: lens.assetName) }
+            ForEach(item.chain.itemNames.indices, id: \.self) { index in
+                let stage = Item(chain: item.chain, level: index + 1)
+                let selected = stage.level == item.level
+                let row = RecipeMaterialCard(title: stage.name, detail: "\(stage.level)단계",
+                                             fill: selected ? ToyPlanetPanels.panelMint : ToyPlanetPanels.lavender) {
+                    OrderProductArt(cell: .item(stage))
+                }
+                if selected {
+                    row.accessibilityElement(children: .combine).accessibilityAddTraits(.isSelected)
+                } else {
+                    Button { openStage(.item(stage)) } label: { row }
+                        .buttonStyle(ClayPressStyle(depth: 0))
+                        .recipeIngredientFocus($focusedIngredient, cell: .item(stage))
+                }
+            }
+            starlightSource(for: item)
+        }
     }
 
     private func productButton(_ cell: Cell, detail: String? = nil) -> some View {
-        let button = Button { open(cell) } label: {
+        let button = Button { open(cell, asIngredient: false) } label: {
             productRow(cell, detail: detail, symbol: "chevron.right")
                 .frame(minHeight: catalog == nil ? nil : Theme.Touch.minimum)
                 .contentShape(Rectangle())
@@ -1644,14 +2412,78 @@ struct OrderRecipePopup: View {
         return button.recipeIngredientFocus(catalog == nil ? nil : $focusedIngredient, cell: cell)
     }
 
+    @ViewBuilder
+    private func countedProductButton(_ cell: Cell, quantity: BoardRecipeQuantity, suffix: String = "",
+                                      asIngredient: Bool = false) -> some View {
+        let canOpen = asIngredient ? canOpenProcessingIngredient(cell) : canOpenRecipe(cell)
+        let detail = quantity.detail + suffix
+        let row = countedProductRow(cell, quantity: quantity, suffix: suffix, canOpen: canOpen)
+        if canOpen {
+            Button { open(cell, asIngredient: asIngredient) } label: {
+                row.frame(minHeight: Theme.Touch.minimum)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ClayPressStyle(depth: 0))
+            .accessibilityLabel(productTitle(cell))
+            .accessibilityValue(detail)
+            .accessibilityHint("만드는 방법 보기")
+            .recipeIngredientFocus($focusedIngredient, cell: cell)
+        } else {
+            row.accessibilityElement(children: .ignore)
+                .accessibilityLabel(productTitle(cell))
+                .accessibilityValue(detail)
+        }
+    }
+
+    private func countedDetailText(_ detail: String, isShort: Bool) -> Text {
+        let visibleDetail = detail
+            .replacingOccurrences(of: "판 보유 ", with: "판\u{00a0}보유\u{00a0}")
+            .replacingOccurrences(of: "투입 ", with: "투입\u{00a0}")
+            .replacingOccurrences(of: "필요 ", with: "필요\u{00a0}")
+        var styledDetail = AttributedString(visibleDetail)
+        if isShort, let shortage = styledDetail.range(of: "부족") {
+            styledDetail[shortage].font = .subheadline.bold().monospacedDigit()
+        }
+        return Text(styledDetail).font(.subheadline.monospacedDigit())
+    }
+
+    private func countedProductRow(_ cell: Cell, quantity: BoardRecipeQuantity, suffix: String,
+                                   canOpen: Bool) -> some View {
+        let detail = countedDetailText(quantity.detail + suffix, isShort: quantity.isShort)
+        let artSize: CGFloat = textSize.isAccessibilitySize ? 32 : 44
+        return HStack(spacing: 10) {
+            OrderProductArt(cell: cell).frame(width: artSize, height: artSize).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Theme.Spacing.hairline) {
+                if let wrapped = quantity.wrappedDetail {
+                    ViewThatFits(in: .horizontal) {
+                        detail.fixedSize(horizontal: true, vertical: false)
+                        countedDetailText(wrapped + suffix, isShort: quantity.isShort)
+                    }
+                } else {
+                    detail
+                }
+                Text(productTitle(cell)).font(.body.bold())
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if canOpen {
+                Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+            }
+        }
+        .padding(Theme.Inset.compact)
+        .clayTile(fill: ToyPlanetPanels.lavender)
+        .contentShape(Rectangle())
+    }
+
     private func productRow(_ cell: Cell, detail: String?, symbol: String?) -> some View {
-        let title = if case .item(let item) = cell { itemTitle(item) } else { cell.orderName }
-        return RecipeMaterialCard(title: title, detail: detail,
-                                  symbol: textSize.isAccessibilitySize ? nil : symbol,
-                                  artSize: textSize.isAccessibilitySize ? 32 : 44) {
+        RecipeMaterialCard(title: productTitle(cell), detail: detail,
+                           symbol: textSize.isAccessibilitySize ? nil : symbol,
+                           artSize: textSize.isAccessibilitySize ? 32 : 44) {
             OrderProductArt(cell: cell)
         }
     }
+
+    private func productTitle(_ cell: Cell) -> String { cell.recipeName }
 
     private func itemTitle(_ item: Item) -> String { "Lv\(item.level) \(item.name)" }
 }
@@ -1703,6 +2535,11 @@ struct OrderRecipePopup: View {
 #endif
 
 private extension Cell {
+    var recipeName: String {
+        if case .item(let item) = self { return "Lv\(item.level) \(item.name)" }
+        return orderName
+    }
+
     var orderName: String {
         switch self {
         case .item(let item): item.name
@@ -1738,8 +2575,11 @@ struct Receipt {
 
     let delivery: Delivery
     let pieces: [Piece]
-    let guest: CGPoint
+    let payout: DeliveryPayoutOrigin
+    let pieceSide: CGFloat
     let creditIncrease: Int
+    let matterIncrease: Int
+    let previousProgress: StationHUD.ProfileProgress
     let start: ContinuousClock.Instant
     var coinStart: ContinuousClock.Instant?
 }
@@ -1763,34 +2603,30 @@ private struct HorizontalClip: Shape {
 }
 
 /// 보드에서 카드 자리까지 포물선으로 날아간다.
-private struct ArcFlight: AnimatableModifier {
-    var progress: CGFloat
+private struct ArcFlight: ViewModifier {
+    let progress: CGFloat
     let start: CGPoint
     let end: CGPoint
 
-    nonisolated var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
+    let lift: CGFloat
+    let startScale: CGFloat
+    let endScale: CGFloat
 
     func body(content: Content) -> some View {
         let t = min(max(progress, 0), 1)
-        let control = CGPoint(x: (start.x + end.x) / 2, y: min(start.y, end.y) - 70)
-        let u = 1 - t
-        let point = CGPoint(
-            x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
-            y: u * u * start.y + 2 * u * t * control.y + t * t * end.y
-        )
+        let point = CGPoint(x: start.x + (end.x - start.x) * t,
+                            y: start.y + (end.y - start.y) * t - lift * 4 * t * (1 - t))
         content
-            .scaleEffect(1.15 - 0.45 * t)
-            .rotationEffect(.degrees(Double(t) * (end.x >= start.x ? 25 : -25)))
+            .scaleEffect(startScale + (endScale - startScale) * t)
             .position(point)
     }
 }
 
 struct RewardFlight: View {
     let receipt: Receipt
-    let creditsCenter: CGPoint
+    let creditsCenter: CGPoint?
+    let experienceCenter: CGPoint?
+    let matterCenter: CGPoint?
 
     var body: some View {
         TimelineView(.animation) { _ in
@@ -1799,24 +2635,53 @@ struct RewardFlight: View {
                 ForEach(Array(receipt.pieces.enumerated()), id: \.element.id) { index, piece in
                     let start = receipt.start + .milliseconds(index * DeliveryTiming.staggerMilliseconds)
                     let progress = progress(from: start, to: now, milliseconds: DeliveryTiming.itemMilliseconds)
-                    OrderProductArt(cell: piece.cell)
-                        .frame(width: 40, height: 40)
-                        .modifier(ArcFlight(progress: progress, start: piece.start, end: piece.target))
-                        .opacity(now >= start ? 1 : 0)
+                    if now >= start, progress < 1 {
+                        CellContent(cell: piece.cell)
+                            .frame(width: receipt.pieceSide, height: receipt.pieceSide)
+                            .modifier(ArcFlight(progress: progress, start: piece.start, end: piece.target,
+                                                lift: 26, startScale: 1, endScale: 0.64))
+                            .opacity(Double(min(1, (1 - progress) * 12)))
+                    }
                 }
                 if let start = receipt.coinStart {
-                    Image(decorative: "toy-planet-hud-coin")
-                        .resizable().scaledToFit()
-                        .frame(width: 26, height: 26)
-                        .modifier(ArcFlight(
-                            progress: progress(from: start, to: now, milliseconds: DeliveryTiming.coinMilliseconds),
-                            start: receipt.guest, end: creditsCenter
-                        ))
+                    let hasMatter = receipt.delivery.reward.darkMatter > 0
+                    let columns = hasMatter ? 3 : 2
+                    if receipt.creditIncrease > 0, let creditsCenter {
+                        payout("toy-planet-hud-coin", icon: .credits, column: 0, columns: columns, target: creditsCenter,
+                               start: start, now: now)
+                    }
+                    if receipt.delivery.reward.experience > 0, let experienceCenter {
+                        payout("toy-planet-hud-star", icon: .experience, column: 1, columns: columns, target: experienceCenter,
+                               start: start, now: now)
+                    }
+                    if hasMatter, let matterCenter {
+                        payout("toy-planet-hud-darkmatter", icon: .matter, column: 2, columns: columns, target: matterCenter,
+                               start: start, now: now)
+                    }
                 }
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func payout(_ asset: String, icon: PayoutIcon, column: Int, columns: Int, target: CGPoint,
+                        start: ContinuousClock.Instant, now: ContinuousClock.Instant) -> some View {
+        let origin = receipt.payout.center(for: icon, column: column, columns: columns)
+        let rise: CGFloat = 13
+        let riseMilliseconds = 65
+        let lifted = CGPoint(x: origin.x, y: origin.y - rise)
+        let rising = now < start + .milliseconds(riseMilliseconds)
+        let t = rising
+            ? progress(from: start, to: now, milliseconds: riseMilliseconds)
+            : progress(from: start + .milliseconds(riseMilliseconds), to: now,
+                       milliseconds: DeliveryTiming.coinMilliseconds - riseMilliseconds)
+        return Image(decorative: asset)
+            .resizable().scaledToFit()
+            .frame(width: 23, height: 23)
+            .modifier(ArcFlight(progress: t, start: rising ? origin : lifted, end: rising ? lifted : target,
+                                lift: rising ? 0 : 12, startScale: rising ? 0.61 : 1,
+                                endScale: rising ? 1 : 0.67))
     }
 
     private func progress(from start: ContinuousClock.Instant, to now: ContinuousClock.Instant,
@@ -1840,6 +2705,10 @@ struct OrderArtwork {
         bounds = CGRect(x: x, y: y, width: inkWidth, height: inkHeight)
     }
 
+    func fittedHeight(width: CGFloat, height: CGFloat) -> CGFloat {
+        min(height, width * bounds.height / bounds.width)
+    }
+
     func image(width: CGFloat, height: CGFloat) -> some View {
         let scale = min(width / bounds.width, height / bounds.height)
         return Image(decorative: name).resizable()
@@ -1860,7 +2729,7 @@ struct OrderArtwork {
         case .item(let item) where item.assetName == "hydrofarm-4":
             Self("hydrofarm-4", 120, 120, 9, 11, 102, 96)
         case .item(let item) where item.assetName == "miner-3":
-            Self("miner-3", 120, 120, 16, 16, 89, 88)
+            Self("MoonR4-plate", 288, 288, 30, 66, 228, 158)
         case .processed(.sproutSmoothie):
             Self("sprout-smoothie", 1254, 1254, 332, 83, 575, 1056)
         default:
@@ -1907,26 +2776,28 @@ struct OrderNavigationButton: View {
     let label: String
     let side: CGFloat
     var badge: Int?
-    var highlighted = false
     let action: () -> Void
+    @Environment(\.mergeConsoleOrderPanelHeight) private var panelHeight
 
     var body: some View {
         Button(action: action) {
-            OrderArtwork.navigation(asset).image(width: side * 0.76, height: side * 0.76)
-                .frame(width: side, height: side)
-                .background { ClaySurface(radius: 16, tone: .selected) }
+            Image(decorative: asset == "toy-planet-village" ? "MoonR4-home" : "MoonR4-shop")
+                .resizable().scaledToFit()
+                .frame(width: side * 0.8, height: side * 0.8)
+                .frame(width: side, height: panelHeight ?? side)
+                .background { MoonlightKey() }
                 .contentShape(Rectangle())
-                .overlay {
-                    if highlighted {
-                        RoundedRectangle(cornerRadius: 16)
-                            .strokeBorder(ToyPlanetSurface.ink, lineWidth: 2)
-                            .allowsHitTesting(false)
-                    }
-                }
                 .overlay(alignment: .topTrailing) {
                     if let badge {
-                        ClayBadge(content: .quantity(String(badge)))
+                        Text(badge, format: .number)
+                            .font(.system(size: 11, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 18, minHeight: 18)
+                            .background(Color(red: 0.38, green: 0.22, blue: 0.54), in: Capsule())
+                            .padding(3)
                             .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 }
         }
@@ -1939,7 +2810,9 @@ struct OrderNavigationButton: View {
 private struct OrderGuestArtwork: View {
     let guestID: String
     let orderID: Int
+    let width: CGFloat
     let height: CGFloat
+    let centeredInPanel: Bool
     let responding: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -1948,10 +2821,26 @@ private struct OrderGuestArtwork: View {
             let time = frame.date.timeIntervalSinceReferenceDate + Double(orderID % 7)
             let phase = time.truncatingRemainder(dividingBy: 6.8) / 6.8
             let lift = reduced ? 0 : max(0, sin(phase * Double.pi * 2)) * 0.55
-            OrderArtwork.guest(guestID).image(width: 59, height: height)
-                .frame(width: 59, height: height, alignment: .bottomLeading)
+            let art = OrderArtwork.guest(guestID)
+            let inkHeight = art.fittedHeight(width: width, height: height)
+            let centeredTop = (height - inkHeight) / 2
+            let top = centeredInPanel
+                ? centeredTop + OrderCounterLayout.headroom / 2
+                : min(centeredTop, OrderCounterLayout.headroom - 6)
+            Group {
+                if guestID == "tinkerbot" || guestID == "porong" {
+                    Image(decorative: guestID == "tinkerbot" ? "MoonR4-tinker" : "MoonR4-guest")
+                        .resizable().scaledToFit()
+                        .frame(width: width, height: height)
+                        .scaleEffect(guestID == "tinkerbot" ? 1.36 : 1.1, anchor: .bottom)
+                        .offset(y: -height * 0.07)
+                } else {
+                    art.image(width: width, height: height)
+                }
+            }
                 .rotationEffect(.degrees(responding ? 3 : lift * 0.7), anchor: .bottom)
-                .offset(y: -lift)
+                .offset(y: top - lift)
+                .frame(width: width, height: height, alignment: .top)
         }
     }
 }
@@ -1967,22 +2856,28 @@ private struct OrderCushion: View {
             let phase = elapsed.truncatingRemainder(dividingBy: 4.8)
             let wiggle = reduced || phase < 2.9 || phase > 3.4
                 ? 0 : sin((phase - 2.9) / 0.5 * Double.pi * 2)
-            RoundedRectangle(cornerRadius: 15)
-                .fill(LinearGradient(colors: [Color(red: 0.91, green: 0.97, blue: 0.82),
-                                              Color(red: 0.69, green: 0.83, blue: 0.56)],
+            RoundedRectangle(cornerRadius: 9)
+                .fill(LinearGradient(colors: [Color(red: 0.86, green: 1, blue: 0.75),
+                                              Color(red: 0.58, green: 0.87, blue: 0.35)],
                                      startPoint: .top, endPoint: .bottom))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 15)
-                        .strokeBorder(Color(red: 0.62, green: 0.74, blue: 0.48), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(Color(red: 0.78, green: 0.94, blue: 0.59), lineWidth: 1)
                 }
                 .overlay {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 18, weight: .black, design: .rounded))
-                        .foregroundStyle(Color(red: 1, green: 1, blue: 0.93))
+                    Path { path in
+                        path.move(to: CGPoint(x: 2, y: 8))
+                        path.addLine(to: CGPoint(x: 8, y: 14))
+                        path.addLine(to: CGPoint(x: 20, y: 2))
+                    }
+                        .stroke(Color(red: 0.04, green: 0.29, blue: 0.19),
+                                style: StrokeStyle(lineWidth: 4.6, lineCap: .round, lineJoin: .round))
+                        .frame(width: 22, height: 16)
+                        .shadow(color: Color(red: 0.20, green: 0.43, blue: 0.12).opacity(0.66), radius: 1, y: 1)
+                        .scaleEffect(1 + 0.12 * pop)
+                        .rotationEffect(.degrees(wiggle * 1.8))
                 }
                 .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
-                .scaleEffect(x: 1 + 0.035 * pop, y: 1 - 0.08 * pop, anchor: .bottom)
-                .rotationEffect(.degrees(wiggle * 1.8), anchor: .bottom)
         }
     }
 }

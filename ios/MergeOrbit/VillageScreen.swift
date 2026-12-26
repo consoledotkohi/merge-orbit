@@ -49,9 +49,13 @@ struct VillageScreen: View {
     @State private var pendingDockingGuest: GuestSpecies?
     @State private var dockingOrderReveal: DockingOrderReveal?
     @State private var selectedBuildingID: Int?
+    @Namespace private var mapCoordinateSpace
+    @State private var mapCardFrame: MapCardFrame?
     @State private var buildingPulse = 0
     @AccessibilityFocusState(for: .voiceOver) private var menuFocus: VillageNavigationBar.Item?
-    @AccessibilityFocusState(for: .voiceOver) private var balanceFocus: ShopScreen.Tab?
+    @AccessibilityFocusState(for: .voiceOver) private var energyFocus: CooldownFocus?
+    @AccessibilityFocusState(for: .voiceOver) private var creditsFocus: CreditsFocus?
+    @AccessibilityFocusState(for: .voiceOver) private var diamondsFocus: ShopEntryFocus?
     @State private var refillSession: UUID?
     @State private var balanceOrigin: ShopScreen.Tab?
     @State private var showsCatalog = false
@@ -62,7 +66,6 @@ struct VillageScreen: View {
     @AccessibilityFocusState(for: .voiceOver) private var profileFocused: Bool
     @AccessibilityFocusState(for: .voiceOver) private var guestsFocused: Bool
     @State private var showsWardrobe = false
-    @State private var wardrobeOriginRevision: Int?
     @State private var lightingQuote: LightingQuote?
     @State private var cameraMode = CameraMode.automatic
     @State private var cameraTransition = 0
@@ -77,15 +80,21 @@ struct VillageScreen: View {
     @State private var completedVillage: CompletedVillage?
     @State private var isLeaving = false
     @AccessibilityFocusState private var focusesBuildingCard: Bool
+    @AccessibilityFocusState private var focusedSite: Int?
     @AccessibilityFocusState(for: .voiceOver) private var focusesWarpHeader: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let dockingGateID = 11
+    private static let hyperlinkBranchID = 46
+    // Bright turbine hub in the approved 1024 × 1536 completed Nebula portrait.
+    private static let nebulaFootlight = CGRect(x: 484.0 / 1024, y: 1064.0 / 1536,
+                                              width: 49.0 / 1024, height: 50.0 / 1536)
     private struct CompletedVillage {
         let chapter: Int
         let total: Int
+        let buildings: [Building]
     }
 
     private struct LightingQuote: Identifiable {
@@ -127,7 +136,7 @@ struct VillageScreen: View {
         let epilogue = store.cutscene.flatMap { $0.id == "ch7" ? $0 : nil }
         let revisitedBuildings = visitingChapter.flatMap { game.revisitBuildings(in: $0) }
         let chapter = completedVillage?.chapter ?? (revisitedBuildings == nil ? game.chapter : visitingChapter ?? game.chapter)
-        let buildings = completedVillage == nil ? revisitedBuildings ?? game.buildings : []
+        let buildings = completedVillage?.buildings ?? revisitedBuildings ?? game.buildings
         let isRevisiting = revisitedBuildings != nil
         let done = completedVillage?.total ?? buildings.reduce(0) { $0 + $1.stage }
         let total = completedVillage?.total ?? buildings.reduce(0) { $0 + $1.maxStage }
@@ -138,77 +147,100 @@ struct VillageScreen: View {
         let selectedSite = art?.sites.first(where: { $0.id == selectedBuildingID })
         let dockingRevision = store.restoreRevision
         let walkingSite = dockingGuest == nil ? selectedSite : art?.sites.first(where: { $0.id == Self.dockingGateID })
-        let fullSize = CGSize(width: size.width, height: size.height + safeArea.top + safeArea.bottom)
         let bottom: CGFloat = 10
-        let rail = VillageNavigationBar.inset(for: size.width)
-        let headerSpacing = Theme.Spacing.medium
-        let headerHeight = 4 + size.width * 0.15 + Theme.Touch.minimum + headerSpacing
-        let viewport = CGRect(x: rail, y: headerHeight, width: max(1, size.width - rail),
-                              height: max(1, size.height - headerHeight - bottom))
-        let landscapeInsets = EdgeInsets(top: safeArea.top + headerHeight - 102, leading: safeArea.leading + rail,
-                                        bottom: safeArea.bottom, trailing: safeArea.trailing)
-
-        let baseFrame = art.map {
-            RestorationLandscape<EmptyView>.paintingFrame(in: fullSize, safeArea: landscapeInsets, art: $0)
-                .offsetBy(dx: 0, dy: -safeArea.top)
-        } ?? .zero
-        let targets = dockingGuide == nil
-            ? restorationTargets(buildings, selectedID: selectedBuildingID)
-            : [Self.dockingGateID]
-        let repairCamera = RestorationCamera.restorationFraming(targets.compactMap { id in
-            art?.sites.first { $0.id == id }
-        }, in: baseFrame, viewport: viewport)
-        let stroll = art?.isPortrait == true && selectedSite == nil && dockingGuide == nil
-        let repairSite = targets.first.flatMap { id in art?.sites.first { $0.id == id } }
-        let focusSite = isRevisiting || isComplete ? nil : repairSite
-        let entrance = focusSite?.entrance
-        let meetingPoint = entrance.map { door in
-            CGPoint(x: min(0.83, max(0.16, door.x + 0.03)), y: min(0.97, door.y + 0.073))
-        } ?? CGPoint(x: 0.48, y: 0.569)
-        let automatic = stroll
-            ? RestorationCamera.promenade(site: focusSite, in: baseFrame, viewport: viewport, width: size.width)
-            : repairCamera
-        let restingCamera = villageCamera(automatic: automatic, overviewOnly: !stroll && (isRevisiting || isComplete))
-            .bounded(in: baseFrame)
+        let screenHeight = size.height + safeArea.top + safeArea.bottom
+        let short = screenHeight <= 730
+        let headerSpacing: CGFloat = short ? 21 : max(12, size.height * 0.075 - 8)
+        let headerHeight = 4 + size.width * 0.15 + 56 + headerSpacing
+        let navigation = VillageNavigationBar.Layout(screen: size)
+        let controlsTop = navigation.top - Theme.Spacing.small
+        // The sheet sits above the navigation tiles, measured from the full display.
+        let cardBottom = min(controlsTop, screenHeight * 0.83 - safeArea.top)
+        let viewport = CGRect(x: 0, y: headerHeight, width: size.width,
+                              height: max(1, controlsTop - headerHeight))
+        let selectionBounds = CGRect(x: 0, y: headerHeight, width: size.width,
+                                     height: max(0, size.height - headerHeight - bottom))
+        let cardBuilding = selectedSite.flatMap { site in buildings.first { $0.id == site.id } }
+        let needsEmber = cardBuilding.map { building in
+            !isRevisiting && building.isUnlocked && building.requiresLighthouseEmber
+                && game.finaleDelivered && !game.hasLighthouseEmber
+                && building.cost.map { game.station.credits >= $0 } == true
+        } == true && celebration == nil && notice == nil && cameraGesture == nil
+        let showsCard = cameraGesture == nil && cardBuilding != nil && !needsEmber
+        let measuredCard = mapCardFrame.flatMap { measurement in
+            showsCard && measurement.id == cardBuilding?.id && measurement.size == size
+                && measurement.revision == dockingRevision ? measurement.bounds : nil
+        }
+        let cardIsReady = !showsCard || measuredCard != nil
+        let targets = restorationTargets(buildings)
+        let islandWidth = size.width * (short ? 1.13 : 1.2)
+        let islandHeight = islandWidth * 320 / 390
+        let baseFrame = CGRect(x: (size.width - islandWidth) / 2,
+                               y: viewport.midY - islandHeight * 0.5 + (short ? 0 : 8), width: islandWidth, height: islandHeight)
+        let restingCamera = villageCamera(automatic: .overview, overviewOnly: false).bounded(in: baseFrame)
         let camera = cameraGesture ?? restingCamera
-        let frame = camera.frame(for: baseFrame)
+        let sceneSpace = mapCoordinateSpace
+        // Use the island framing until the measured sheet would cover the selected site.
+        let frame: CGRect = {
+            guard showsCard, let selectedSite else { return camera.frame(for: baseFrame) }
+            let cardTop = measuredCard?.minY ?? cardBottom - min(short ? 221 : 277, viewport.height * 0.6)
+            let targetY = baseFrame.minY + selectedSite.center.y / 320 * islandHeight
+            let clearance = max(44, islandHeight * 0.13)
+            let preferred = -islandHeight * (short ? 0.08 : 0.14)
+            let shift = min(0, max(viewport.minY + clearance - targetY,
+                                   min(preferred, cardTop - clearance - targetY)))
+            return baseFrame.offsetBy(dx: 0, dy: shift)
+        }()
+        let selectionArea = VillageMapSelectionArea(
+            bounds: selectionBounds.intersection(frame),
+            covered: navigation.occlusions + [measuredCard].compactMap { $0 }
+        )
 
         let content = ZStack {
             if let art {
-                let visibleSites = viewport.offsetBy(dx: -frame.minX, dy: -frame.minY)
-                let headerCenter = safeArea.top + headerHeight - Theme.Touch.minimum / 2
-                RestorationLandscape(art: art, complete: isComplete,
-                                     backgroundFrame: baseFrame.offsetBy(dx: 0, dy: safeArea.top),
-                                     frame: frame.offsetBy(dx: 0, dy: safeArea.top),
-                                     headerCenter: headerCenter,
-                                     headerBottom: headerCenter + VillageWarpHeader.surfaceHeight / 2,
-                                     buildings: buildings) { scale, progress in
-                    RestorationVillageScene(art: art, buildings: buildings, selectedID: selectedBuildingID,
-                                            pulse: buildingPulse, progress: progress, complete: isComplete,
-                                            visibleSites: visibleSites, selectBuilding: selectBuilding) {
-                        Decorations(items: game.station.wardrobe.ownedItems.filter { $0.kind == .decor }, scale: scale, art: art)
-                        Residents(guests: villageResidents(game: game, chapter: chapter), scale: scale,
-                                  art: art, reduced: reduced)
-                        if celebration == nil {
-                            VillageYuriWalker(store: store, chapter: chapter, portraitRoute: art.portraitRoute,
-                                              scalesWithMap: true,
-                                              performs: acceptsNavigationButtons && strollingAutomatically && stroll
-                                                  && dockingGuest == nil && store.firstGateFollowUp == nil,
-                                              destination: walkingSite?.entrance ?? (art.isPortrait ? meetingPoint : nil),
-                                              approach: walkingSite?.approach ?? focusSite?.approach ?? [],
-                                              dockingGuest: dockingGuest,
-                                              onDockingArrival: {
-                                                  dockingGuestDidArrive(revision: dockingRevision)
-                                              })
-                                .id(chapter)
+                let localArea = selectionArea.translated(dx: -frame.minX, dy: -frame.minY)
+                let exposed = localArea.exposedRects().map { CGPath(rect: $0, transform: nil) }
+                let visibleIDs: Set<Int> = Set(cardIsReady && celebration == nil ? art.sites.compactMap { site in
+                    let target = site.hitPath(in: frame.size).cgPath
+                    return exposed.contains { target.intersects($0) } ? site.id : nil
+                } : [])
+                let visibleSites = localArea.bounds
+                ZStack {
+                    VillageSky(chapter: chapter)
+                    ZStack {
+                        VillageIsland(art: art, buildings: buildings, selection: selectedBuildingID, complete: isComplete)
+                            .opacity(showsCard && !cardIsReady ? 0.94 : 1)
+                        RestorationVillageScene(art: art, buildings: buildings.filter { visibleIDs.contains($0.id) },
+                                                selectedID: selectedBuildingID, pulse: buildingPulse,
+                                                progress: [], complete: isComplete, focusedSite: $focusedSite,
+                                                visibleSites: visibleSites, selectBuilding: selectBuilding) {
+                            let scale = frame.width / 390
+                            Decorations(items: game.station.wardrobe.ownedItems.filter { $0.kind == .decor },
+                                        scale: scale, art: art)
+                            Residents(guests: villageResidents(game: game, chapter: chapter), scale: scale,
+                                      art: art, reduced: reduced)
+                            if celebration == nil {
+                                VillageYuriWalker(store: store, chapter: chapter, scalesWithMap: true,
+                                                  motionVisible: acceptsNavigation,
+                                                  destination: walkingSite?.entrance ?? CGPoint(x: 0.5, y: 0.655),
+                                                  dockingGuest: dockingGuest,
+                                                  onDockingArrival: { dockingGuestDidArrive(revision: dockingRevision) })
+                                    .id(chapter)
+                                    .transition(.identity)
+                            }
                         }
                     }
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX + safeArea.leading, y: frame.midY + safeArea.top)
+                    .animation(reduced ? nil : .easeInOut(duration: 0.24), value: selectedBuildingID)
+                    .animation(reduced ? nil : .easeInOut(duration: 0.24), value: cameraTransition)
                 }
-                .animation(reduced ? nil : .easeInOut(duration: 0.24), value: cameraTransition)
                 .contentShape(Rectangle())
                 .overlay {
-                    VillageMapInput(camera: camera, frame: baseFrame, top: safeArea.top,
-                                    enabled: acceptsNavigation, restoreRevision: dockingRevision,
+                    VillageMapInput(camera: camera, frame: baseFrame,
+                                    originInSurface: CGPoint(x: safeArea.leading, y: safeArea.top),
+                                    area: cardIsReady ? selectionArea : .empty, enabled: acceptsNavigation,
+                                    restoreRevision: dockingRevision,
                                     isCurrent: { dockingRevision == store.restoreRevision },
                                     change: { next in
                         cameraGesture = next
@@ -217,7 +249,7 @@ struct VillageScreen: View {
                             cameraMode = .manual(next)
                         }
                     }, tap: { point in
-                        guard viewport.contains(point) else { return }
+                        guard cardIsReady, selectionArea.contains(point) else { return }
                         let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
                         if let site = art.sites.reversed().first(where: { site in
                             buildings.contains { $0.id == site.id } && site.hitPath(in: frame.size).contains(local)
@@ -231,65 +263,47 @@ struct VillageScreen: View {
                 }
                 .ignoresSafeArea()
 
-                if cameraGesture == nil, let site = selectedSite,
-                   let building = buildings.first(where: { $0.id == site.id }) {
-                    let bounds = site.outline.boundingRect.applying(RestorationCamera.siteTransform(in: frame))
-                    let showAbove = bounds.midY > viewport.midY
-                    VillageBubbleLayout(target: bounds, above: showAbove, bottomInset: bottom, rail: rail) {
-                        buildingCard(building, isRevisiting: isRevisiting)
-                        VillageBubbleTail(pointsDown: showAbove)
-                            .fill(ToyPlanetSurface.cream)
-                            .accessibilityHidden(true)
-                            .allowsHitTesting(false)
+                if showsCard, celebration == nil, notice == nil, let building = cardBuilding {
+                    ViewThatFits(in: .vertical) {
+                        buildingCard(building, isRevisiting: isRevisiting, short: short)
+                            .fixedSize(horizontal: false, vertical: true)
+                        buildingCard(building, isRevisiting: isRevisiting, short: short, scrolls: true)
                     }
+                    .frame(width: size.width * 0.89)
+                    .onGeometryChange(for: MapCardFrame.self) { geometry in
+                        MapCardFrame(id: building.id, size: size, revision: dockingRevision,
+                                     bounds: geometry.frame(in: .named(sceneSpace)))
+                    } action: { mapCardFrame = $0 }
+                    .frame(maxHeight: min(max(120, cardBottom - viewport.minY - max(88, islandHeight * 0.26)),
+                                          size.height * 0.50), alignment: .bottom)
+                    .padding(.bottom, size.height - cardBottom)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                } else if celebration == nil && notice == nil && camera.scale > 1.01 {
+                    Button("축소") { moveCamera(to: .automatic) }
+                        .buttonStyle(ClayActionStyle(tone: .gold, height: 44, expands: false))
+                        .padding(.trailing, 14).padding(.top, headerHeight + 4)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
-
             }
-            VStack(spacing: headerSpacing) {
-                if !isRevisiting {
-                    VillageHUD(store: store, width: size.width, profileFocus: $profileFocused,
-                               current: { acceptsNavigationButtons }, profile: {
-                                   guard acceptsNavigationButtons else { return }
-                                   profileFocused = false
-                                   showsProfile = true
-                               }, shop: { tab in
-                                   guard acceptsNavigationButtons, dockingRevision == store.restoreRevision else { return }
-                                   if tab == .convenience {
-                                       balanceFocus = nil
-                                       refillSession = UUID()
-                                   } else {
-                                       openShop(tab, fromBalance: true)
-                                   }
-                               }, balanceFocus: $balanceFocus)
-                } else {
-                    BoundedButton(actionID: "village.return.\(warpEntryRevision).\(isWarpEntryCurrent())",
-                                  style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum, surfaceTone: .cream),
-                                  isCurrent: isWarpEntryCurrent, action: {
-                        returnToProgressVillage(revision: warpEntryRevision)
-                    }) {
-                        Label("현재 마을로", systemImage: "chevron.left")
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                let showsMarketShortcut = !isRevisiting && chapter > 2
-                VillageWarpHeader(name: Self.planets[chapter - 1], done: done, total: total, width: size.width,
-                                  revision: warpEntryRevision, isCurrent: isWarpEntryCurrent) {
-                    openWarpMap(revision: warpEntryRevision)
-                }
-                .accessibilityFocused($focusesWarpHeader)
-                .accessibilityValue(art == nil ? "" : Double(camera.scale).formatted(.percent.precision(.fractionLength(0))))
-                .accessibilityActions {
-                    if let art, acceptsNavigation {
-                        cameraActions(art: art, buildings: buildings, hasTargets: !targets.isEmpty && !isRevisiting,
-                                      camera: camera, frame: baseFrame, viewport: viewport)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .overlay(alignment: .leading) {
-                    HStack(spacing: Theme.Spacing.tight) {
-                        clueButton(building: nil)
-                            .frame(width: showsMarketShortcut ? 68 : 88)
+            // Keep only the full-screen skip action in the hierarchy during a celebration.
+            if celebration == nil {
+                VStack(spacing: headerSpacing) {
+                    consoleHUD(width: size.width, revision: dockingRevision)
+                    let showsMarketShortcut = !isRevisiting && chapter > 2
+                    HStack(spacing: size.width < 360 ? 4 : 9) {
+                        VillageWarpHeader(name: Self.planets[chapter - 1], done: done, total: total,
+                                          revision: warpEntryRevision, isCurrent: isWarpEntryCurrent) {
+                            openWarpMap(revision: warpEntryRevision)
+                        }
+                        .accessibilityFocused($focusesWarpHeader)
+                        .accessibilityValue(art == nil ? "" : Double(camera.scale).formatted(.percent.precision(.fractionLength(0))))
+                        .accessibilityActions {
+                            if let art, acceptsNavigation {
+                                cameraActions(art: art, buildings: buildings, isRevisiting: isRevisiting,
+                                              hasTargets: !targets.isEmpty && !isRevisiting, camera: camera, frame: baseFrame, viewport: viewport)
+                            }
+                        }
+
                         if showsMarketShortcut {
                             BoundedButton(actionID: acceptsNavigationButtons ? "village.market" : "village.market.inactive",
                                           style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum, surfaceTone: .cream),
@@ -303,40 +317,71 @@ struct VillageScreen: View {
                             .frame(width: Theme.Touch.minimum)
                             .accessibilityLabel("펭귄 마켓")
                         }
+                        if isRevisiting {
+                            BoundedButton(actionID: "village.return.\(warpEntryRevision)",
+                                          style: ClayPressStyle(depth: 0), isCurrent: isWarpEntryCurrent,
+                                          requiresSingleContact: true, action: {
+                                returnToProgressVillage(revision: warpEntryRevision)
+                            }) {
+                                Text("현재 마을로").font(.headline.bold())
+                                    .padding(.horizontal, 12).frame(minHeight: 48)
+                                    .background { VillageMoonSurface(gold: true) }
+                            }
+                        } else { clueButton(building: nil) }
+                    }
+                    .environment(\.villageCompactHeader, short || size.width < 360 || showsMarketShortcut || isRevisiting)
+                    Spacer(minLength: 0)
+                }
+                .overlay(alignment: .top) {
+                    if showsArrivalLine && game.guidesGreenhouse && selectedBuildingID == 12 && viewport.height > 390 {
+                        HStack {
+                            Image(decorative: "clay-vivo-default").resizable().scaledToFit().frame(width: 44, height: 44)
+                            Text(FirstLight.arrival).font(.footnote.bold()).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(9).frame(maxWidth: .infinity)
+                        .background(Color(red: 1, green: 0.98, blue: 0.87), in: RoundedRectangle(cornerRadius: 14))
+                        .padding(.top, headerHeight + 12)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                     }
                 }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, size.width * 0.03)
-            .padding(.top, 4)
+                .padding(.horizontal, VillageNavigationBar.Layout.sideInset)
+                .padding(.top, 4)
 
-            VillageNavigationBar(size: size, wardrobeRevision: dockingRevision, hasCatalogReward: game.catalogCollection.hasPending,
-                                 isCurrent: { acceptsNavigationButtons },
-                                 shopFocused: $shopFocused, guestsFocused: $guestsFocused, menuFocus: $menuFocus) { item in
-                guard acceptsNavigationButtons else { return }
-                menuFocus = nil
-                switch item {
-                case .catalog:
-                    guard catalogOriginRevision == nil, dockingRevision == store.restoreRevision else { return }
-                    catalogOriginRevision = dockingRevision
-                    catalogClosedNormally = false
-                    showsCatalog = true
-                case .shop: openShop()
-                case .merge:
-                    closeToBoard()
-                case .wardrobe:
-                    guard wardrobeOriginRevision == nil, dockingRevision == store.restoreRevision else { return }
-                    wardrobeOriginRevision = dockingRevision
-                    showsWardrobe = true
-                case .guests:
-                    guestsFocused = false
-                    showsGuests = true
+                VillageNavigationBar(revisiting: isRevisiting, layout: navigation, hasCatalogReward: game.catalogCollection.hasPending,
+                                     isCurrent: { acceptsNavigationButtons },
+                                     shopFocused: $shopFocused, guestsFocused: $guestsFocused, menuFocus: $menuFocus) { item in
+                    guard acceptsNavigationButtons else { return }
+                    menuFocus = nil
+                    switch item {
+                    case .catalog:
+                        guard catalogOriginRevision == nil, dockingRevision == store.restoreRevision else { return }
+                        catalogOriginRevision = dockingRevision
+                        catalogClosedNormally = false
+                        showsCatalog = true
+                    case .shop: openShop()
+                    case .merge:
+                        closeToBoard()
+                    case .wardrobe: showsWardrobe = true
+                    case .guests:
+                        guestsFocused = false
+                        showsGuests = true
+                    }
                 }
+                .disabled(!acceptsNavigationButtons)
+                .padding(.bottom, VillageNavigationBar.Layout.bottomInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
-            .disabled(!acceptsNavigationButtons)
-            .padding(.top, size.height * 0.06)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
+        .disabled(needsEmber)
+        .allowsHitTesting(!needsEmber)
+        .accessibilityHidden(needsEmber)
+        .overlay {
+            if needsEmber, let building = cardBuilding {
+                missingEmberPanel(building, revision: dockingRevision)
+            }
+        }
+        .coordinateSpace(name: sceneSpace)
         .foregroundStyle(ToyPlanetPanels.panelInk)
         .onAppear {
             if let resumed = store.takeResumedDockingOrder(), store.firstGateFollowUp != nil,
@@ -344,10 +389,10 @@ struct VillageScreen: View {
                 dockingOrderReveal = resumed
             }
             recoverFirstGateFollowUp()
-            guard store.firstGateFollowUp == nil, !isRevisiting, selectedBuildingID == nil else { return }
-            guard strollingAutomatically else { return }
-            if game.guidesGate { selectBuilding(Self.dockingGateID) }
-            else if game.guidesGreenhouse { selectBuilding(12) }
+            if store.firstGateFollowUp == nil, !isRevisiting, selectedBuildingID == nil, strollingAutomatically {
+                if game.guidesGate { selectedBuildingID = Self.dockingGateID }
+                else if game.guidesGreenhouse { selectedBuildingID = 12 }
+            }
         }
         .onChange(of: chapter) {
             dockingOrderReveal = nil
@@ -368,9 +413,7 @@ struct VillageScreen: View {
             catalogOriginRevision = nil
             catalogClosedNormally = false
             showsCatalog = false
-            wardrobeOriginRevision = nil
-            showsWardrobe = false
-            if menuFocus == .catalog || menuFocus == .wardrobe { menuFocus = nil }
+            if menuFocus == .catalog { menuFocus = nil }
             cameraGesture = nil
             cameraMode = .automatic
             showsProfile = false
@@ -453,9 +496,8 @@ struct VillageScreen: View {
                         && store.cutscene == nil && store.affinityNotice == nil
                 }, onClose: {
                     guard refillSession == session, dockingRevision == store.restoreRevision else { return }
-                    if store.pendingEnergyRefill != nil { store.cancelEnergyRefill() }
                     refillSession = nil
-                    if voiceOver && acceptsNavigationButtons { balanceFocus = .convenience }
+                    if voiceOver && acceptsNavigationButtons { focusBalance(.convenience) }
                 })
                 .id(session)
                 .padding(.horizontal, 12)
@@ -549,7 +591,8 @@ struct VillageScreen: View {
                                   revision == store.restoreRevision else { return }
                             firstArrival = nil
                         }
-                        requestWarpHeaderFocus(revision: revision)
+                        // A mounted facility card requests its own heading focus.
+                        if !showsCard { requestWarpHeaderFocus(revision: revision) }
                         self.celebration = nil
                         switch celebration {
                         case .firstArrival: cameraTransition += 1
@@ -611,18 +654,18 @@ struct VillageScreen: View {
                 catalogClosedNormally = true
             })
         }
-        .fullScreenCover(isPresented: $showsWardrobe, onDismiss: restoreWardrobeFocus) {
-            if wardrobeOriginRevision == store.restoreRevision {
-                WardrobeScreen(store: store)
-                    .dynamicTypeSize(MergeOrbitApp.gameTextSize)
-            }
+        .fullScreenCover(isPresented: $showsWardrobe, onDismiss: {
+            if voiceOver && acceptsNavigationButtons && dockingRevision == store.restoreRevision { menuFocus = .wardrobe }
+        }) {
+            WardrobeScreen(store: store)
+                .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .fullScreenCover(item: $lightingQuote, onDismiss: {
             if voiceOver, acceptsNavigationButtons, selectedBuildingID != nil {
                 focusesBuildingCard = true
             }
         }) { quote in
-            LighthouseLightingPopup(game: store.game, building: quote.building, close: {
+            VillageLightConfirmation(game: store.game, building: quote.building, close: {
                 if lightingQuote?.id == quote.id { lightingQuote = nil }
             }) {
                 guard lightingQuote?.id == quote.id, quote.revision == store.restoreRevision,
@@ -634,18 +677,19 @@ struct VillageScreen: View {
             .presentationBackground(.clear)
             .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
-        .sheet(item: $reading, onDismiss: restoreClueFocus) { request in
+        .fullScreenCover(item: $reading, onDismiss: restoreClueFocus) { request in
             if request.revision == store.restoreRevision, reading?.id == request.id {
-                FirstLightReader(clues: FirstLight.clues(in: store.game, buildingID: request.building)) {
+                FirstLightReader(clues: FirstLight.clues(in: store.game, buildingID: request.building),
+                                 gate: (store.game.revisitBuildings(in: 1) ?? store.game.buildings).first { $0.id == Self.dockingGateID }) {
                     guard reading?.id == request.id, request.revision == store.restoreRevision else { return }
                     reading = nil
                 }
-                .presentationDetents([.large])
-                .presentationBackground(ToyPlanetSurface.cream)
+                .presentationBackground(.clear)
             }
         }
-        .sheet(isPresented: $showsPenguinMarket) {
+        .fullScreenCover(isPresented: $showsPenguinMarket) {
             PenguinMarketSheet(store: store)
+                .presentationBackground(.clear)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         }
         .fullScreenCover(item: Binding(
@@ -723,6 +767,7 @@ struct VillageScreen: View {
                         showsNewRoute: game.isLighthouseLit,
                         onClose: { closeWarpMap(presentation) },
                         onVisit: { visitFromWarpMap($0, presentation: presentation) })
+                .presentationBackground(.clear)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
             }
     }
@@ -775,19 +820,11 @@ struct VillageScreen: View {
         // The shop owns the next focus return as soon as it opens.
         warpHeaderFocus = nil
         balanceOrigin = fromBalance ? tab : nil
-        balanceFocus = nil
+        focusBalance(nil)
         shopTab = tab
         shopOriginRevision = store.restoreRevision
         shopFocused = false
         showsShop = true
-    }
-
-    private func restoreWardrobeFocus() {
-        guard !showsWardrobe, let revision = wardrobeOriginRevision else { return }
-        wardrobeOriginRevision = nil
-        guard revision == store.restoreRevision, voiceOver, acceptsNavigationButtons,
-              UIApplication.shared.applicationState == .active else { return }
-        menuFocus = .wardrobe
     }
 
     private func restoreCatalogFocus() {
@@ -805,35 +842,86 @@ struct VillageScreen: View {
         shopOriginRevision = nil
         guard voiceOver, revision == store.restoreRevision, acceptsNavigationButtons,
               UIApplication.shared.applicationState == .active else { return }
-        if let balanceOrigin { balanceFocus = balanceOrigin } else { shopFocused = true }
+        if let balanceOrigin { focusBalance(balanceOrigin) } else { shopFocused = true }
         balanceOrigin = nil
+    }
+
+    private func focusBalance(_ tab: ShopScreen.Tab?) {
+        energyFocus = tab == .convenience ? .energyHUD : nil
+        creditsFocus = tab == .cosmetic ? .chip : nil
+        diamondsFocus = tab == .darkMatter ? .diamonds : nil
+    }
+
+    private func consoleHUD(width: CGFloat, revision: Int) -> some View {
+        let touch = Theme.Touch.minimum
+        let controlWidth = width - 20
+        let isCurrent = { acceptsNavigationButtons && revision == store.restoreRevision }
+        return StationHUD(store: store, width: controlWidth, usesMergeConsole: true,
+                          profileFocus: $profileFocused, onProfile: {
+                              guard isCurrent() else { return }
+                              profileFocused = false
+                              showsProfile = true
+                          }, onEnergy: {
+                              guard isCurrent() else { return }
+                              focusBalance(nil)
+                              refillSession = UUID()
+                          }, onMatter: {
+                              guard isCurrent() else { return }
+                              openShop(.darkMatter, fromBalance: true)
+                          }, isNavigationCurrent: isCurrent, onCredits: {
+                              guard isCurrent() else { return }
+                              openShop(.cosmetic, fromBalance: true)
+                          }, isCreditsCurrent: isCurrent, creditsFocus: $creditsFocus,
+                          energyReturnFocus: $energyFocus, shopEntryFocus: $diamondsFocus,
+                          requiresSingleContact: true, creditsAccessibilityHint: "상점 열기")
+            .frame(width: controlWidth, height: touch)
+            .disabled(!isCurrent())
+            .padding(.horizontal, -8)
+            .frame(height: width * 0.15, alignment: .top)
     }
 
     private func clueButton(building: Int?) -> some View {
         let revision = store.restoreRevision
         let source = building ?? 0
         let current = { canReadClues(building: building, revision: revision) }
-        return BoundedClayAction(actionID: "clue.\(source).\(revision)",
-                                 style: ClayActionStyle(tone: .sky, height: Theme.Touch.minimum, surfaceTone: .cream),
-                                 isCurrent: current, requiresSingleContact: true) {
+        let open = {
             guard current() else { return }
             let request = Reading(revision: revision, building: building)
             canReturnToRestoredVillage = canRestoreClueFocus
-            restoredClueFocusRevision = nil
             readingOrigin = request
             reading = request
-        } label: {
-            Text("지난 단서").font(.jua(.subheadline)).lineLimit(1).minimumScaleFactor(0.75)
+        }
+        return Group {
+            if building == nil {
+                BoundedButton(actionID: "clue.\(source).\(revision)", style: ClayPressStyle(depth: 0),
+                              isCurrent: current, requiresSingleContact: true, action: open) {
+                    VillageConsoleAction(title: "지난 단서", icon: .letter, showsChevron: false)
+                        .opacity(current() ? 1 : 0.72)
+                }
+            } else {
+                BoundedClayAction(actionID: "clue.\(source).\(revision)",
+                                 style: ClayActionStyle(tone: .sky, height: Theme.Touch.minimum, surfaceTone: .cream),
+                                 isCurrent: current, requiresSingleContact: true, action: open) {
+                    Text("지난 단서").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                }
+            }
         }
         .disabled(!current())
         .accessibilityLabel(building == nil ? "오빗 7호 지난 단서" : "이 건물의 지난 단서")
         .accessibilityFocused($clueFocus, equals: source)
     }
 
+    private func hasDistinctBuildingClues(_ building: Int) -> Bool {
+        let localClues = FirstLight.clues(in: store.game, buildingID: building)
+        return !localClues.isEmpty && localClues != FirstLight.clues(in: store.game)
+    }
+
     private func canReadClues(building: Int?, revision: Int) -> Bool {
-        revision == store.restoreRevision && acceptsNavigationButtons && dockingGuide == nil
-            && (building == nil || selectedBuildingID == building)
-            && !FirstLight.clues(in: store.game, buildingID: building).isEmpty
+        guard revision == store.restoreRevision, acceptsNavigationButtons, dockingGuide == nil else { return false }
+        if let building {
+            return selectedBuildingID == building && hasDistinctBuildingClues(building)
+        }
+        return !FirstLight.clues(in: store.game).isEmpty
     }
 
     private func restoreClueFocus() {
@@ -842,16 +930,19 @@ struct VillageScreen: View {
         let revision = store.restoreRevision
         if origin.revision == revision {
             guard voiceOver, acceptsNavigationButtons else { return }
-            clueFocus = origin.building == selectedBuildingID ? origin.building ?? 0 : 0
+            if let building = origin.building, canReadClues(building: building, revision: revision) {
+                clueFocus = building
+            } else {
+                clueFocus = 0
+            }
         } else if revision == origin.revision + 1, canReturnToRestoredVillage, canRestoreClueFocus {
             restoredClueFocusRevision = revision
         }
     }
 
-    private func restorationTargets(_ buildings: [Building], selectedID: Int?) -> [Int] {
+    private func restorationTargets(_ buildings: [Building]) -> [Int] {
         let unfinished = buildings.filter { !$0.isComplete }
-        let current = unfinished.first { $0.id == selectedID }
-            ?? unfinished.first { $0.isUnlocked && $0.stage > 0 }
+        let current = unfinished.first { $0.isUnlocked && $0.stage > 0 }
             ?? unfinished.first { $0.isUnlocked }
             ?? unfinished.first
         guard let current else { return [] }
@@ -883,8 +974,8 @@ struct VillageScreen: View {
     }
 
     @ViewBuilder
-    private func cameraActions(art: RestorationVillageArt, buildings: [Building], hasTargets: Bool,
-                               camera: RestorationCamera, frame: CGRect, viewport: CGRect) -> some View {
+    private func cameraActions(art: RestorationVillageArt, buildings: [Building], isRevisiting: Bool,
+                               hasTargets: Bool, camera: RestorationCamera, frame: CGRect, viewport: CGRect) -> some View {
         let anchor = CGPoint(x: viewport.midX, y: viewport.midY)
         if camera.scale < RestorationCamera.maximumScale {
             Button("마을 확대") { moveCamera(to: .manual(camera.zoomed(by: 1.25, at: anchor, in: frame))) }
@@ -898,10 +989,13 @@ struct VillageScreen: View {
         }
         ForEach(buildings) { building in
             if let site = art.sites.first(where: { $0.id == building.id }) {
-                Button("\(building.name), \(buildingStatus(building))") {
+                Button("\(building.name), \(buildingStatus(building, isRevisiting: isRevisiting))") {
                     guard acceptsNavigation else { return }
-                    let destination = RestorationCamera.framing([site.outline.boundingRect], in: frame, viewport: viewport)
-                    moveCamera(to: .manual(destination))
+                    let center = site.center.applying(RestorationCamera.siteTransform(in: camera.frame(for: frame)))
+                    if !viewport.contains(center) {
+                        let destination = RestorationCamera.framing([site.outline.boundingRect], in: frame, viewport: viewport)
+                        moveCamera(to: .manual(destination))
+                    }
                     selectBuilding(building.id)
                 }
             }
@@ -978,42 +1072,118 @@ struct VillageScreen: View {
         showsArrivalLine = false
         if id != Self.dockingGateID { dockingGuest = nil }
         focusesBuildingCard = false
+        focusedSite = nil
+        cameraMode = .automatic
         selectedBuildingID = id
         buildingPulse += 1
     }
 
-    private func buildingCard(_ building: Building, isRevisiting: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: Theme.Spacing.tight) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.hairline) {
-                    Text(building.name)
-                        .font(.jua(.subheadline))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(buildingStatus(building))
-                        .font(.caption.weight(.semibold))
+    private func buildingCard(_ building: Building, isRevisiting: Bool, short: Bool, scrolls: Bool = false) -> some View {
+        let status = buildingStatus(building, isRevisiting: isRevisiting)
+        let canRepair = building.isUnlocked && !building.isComplete && !isRevisiting
+        let chapter = building.id / 10
+        let next = building.id == Self.dockingGateID && store.game.guidesGate
+            ? building.maxStage : min(building.stage + 1, building.maxStage)
+        let inset: CGFloat = short ? 11 : 18
+        let imageSide: CGFloat = short ? 50 : 69
+        let content = VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                if let model = VillageSite.site(for: building.name) {
+                    buildingImage(model.art(chapter: chapter, stage: building.stage), side: imageSide)
+                    if canRepair {
+                        Image(systemName: "arrow.right").font(.caption.bold()).accessibilityHidden(true)
+                        buildingImage(model.art(chapter: chapter, stage: next), side: imageSide)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    if canRepair {
+                        Text("\(building.stage) / \(building.maxStage)단계")
+                            .villageFont(short ? 15 : 17, black: true)
+                    }
+                    Text(isRevisiting ? "완공한 시설이에요." : status)
+                        .villageFont(short ? 13 : 14)
+                        .foregroundStyle(Color(red: 0.40, green: 0.30, blue: 0.56))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityFocused($focusesBuildingCard)
-                Spacer(minLength: 0)
-                CloseButton(label: "건물 카드 닫기", size: .compact) {
-                    if acceptsNavigationButtons { selectedBuildingID = nil }
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if !FirstLight.clues(in: store.game, buildingID: building.id).isEmpty {
-                clueButton(building: building.id)
+            .accessibilityElement(children: .combine)
+            if canRepair {
+                Capsule()
+                    .fill(Color(red: 0.83, green: 0.76, blue: 0.93))
+                    .overlay(alignment: .leading) {
+                        GeometryReader { geometry in
+                            Capsule().fill(Moonlight.gold)
+                                .frame(width: geometry.size.width * CGFloat(building.stage) / CGFloat(building.maxStage))
+                        }
+                    }
+                    .overlay { Capsule().strokeBorder(.purple.opacity(0.10), lineWidth: 1) }
+                    .frame(height: 14)
+                    .padding(.top, short ? 15 : 21)
+                    .padding(.bottom, short ? 18 : 26)
+                    .accessibilityHidden(true)
             }
+            buildingCardDetails(building, isRevisiting: isRevisiting, short: short)
+                .padding(.top, canRepair ? 0 : 10)
+        }
+        .padding(.horizontal, inset)
+        .padding(.bottom, short ? 13 : 19)
+        return VStack(spacing: inset) {
+            ConsoleModalTitle(title: building.name, emblem: "", closeLabel: "건물 카드 닫기", headingSize: 20,
+                              close: { closeBuildingCard(building.id) }) {
+                $0.accessibilityFocused($focusesBuildingCard)
+            }
+            .padding(.horizontal, 5)
+            .frame(minHeight: 54)
+            .background(Moonlight.header)
+            if scrolls {
+                ScrollView { content }
+                    .scrollBounceBehavior(.basedOnSize)
+            } else {
+                content
+            }
+        }
+        .foregroundStyle(ToyPlanetPanels.panelInk)
+        .monospacedDigit()
+        .background(Moonlight.panel)
+        .clipShape(.rect(cornerRadius: 26))
+        .shadow(color: Color(red: 0.73, green: 0.63, blue: 0.89), radius: 0, y: 4)
+        .shadow(color: .indigo.opacity(0.28), radius: 12, y: 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { closeBuildingCard(building.id) }
+        .task(id: building.id) {
+            await Task.yield()
+            guard !Task.isCancelled, celebration == nil, selectedBuildingID == building.id else { return }
+            focusesBuildingCard = true
+        }
+    }
+
+    private func closeBuildingCard(_ id: Int) {
+        guard acceptsNavigationButtons, selectedBuildingID == id else { return }
+        selectedBuildingID = nil
+        focusedSite = id
+    }
+
+    private func buildingImage(_ name: String, side: CGFloat) -> some View {
+        Image(decorative: name).resizable().scaledToFit()
+            .frame(width: side, height: side)
+            .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func buildingCardDetails(_ building: Building, isRevisiting: Bool, short: Bool) -> some View {
+        let hasClues = hasDistinctBuildingClues(building.id)
+        return VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
             if !isRevisiting {
                 if let cost = building.cost, building.isUnlocked {
-                    let rewards = completionRewardPreview(for: building)
-                    if !rewards.isEmpty {
-                        completionRewards(rewards)
-                    }
+                    let rewards = store.game.rewards(for: building)
+                    buildingExtras(building, hasClues: hasClues, rewards: rewards)
                     if building.requiresLighthouseEmber {
                         lightingEntry(building, cost: cost)
                     } else {
-                        upgradeButton(building, cost: cost)
+                        upgradeButton(building, cost: cost, short: short)
                     }
+                } else if hasClues {
+                    clueButton(building: building.id)
                 }
                 if building.id == penguinMarketID {
                     Button {
@@ -1024,62 +1194,102 @@ struct VillageScreen: View {
                     }
                     .buttonStyle(ClayActionStyle(tone: .action, height: Theme.Touch.minimum, surfaceTone: .cream))
                 }
+            } else if hasClues {
+                clueButton(building: building.id)
             }
         }
-        .padding(7)
-        .background { ClaySurface(radius: 18, tone: .cream) }
-        .accessibilityElement(children: .contain)
-        .task(id: building.id) { focusesBuildingCard = true }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func completionRewardPreview(for building: Building) -> [ItemCardReward] {
-        var rewards = store.game.rewards(for: building)
-        guard building.id == ProcessingMachine.counter.unlockBuildingID,
-              let counterIndex = rewards.firstIndex(of: .processingMachine(.counter)),
-              counterIndex > 0 else { return rewards }
-        let counter = rewards.remove(at: counterIndex)
-        rewards.insert(counter, at: 0)
-        return rewards
+    @ViewBuilder
+    private func buildingExtras(_ building: Building, hasClues: Bool, rewards: [ItemCardReward]) -> some View {
+        if hasClues, rewards.count == 1, let reward = rewards.first {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Theme.Spacing.tight) {
+                    HStack(spacing: 0) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.hairline) {
+                            Text("완공 보상").font(.caption.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                            Text(completionRewardName(reward)).font(Theme.Typography.captionSmall)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: Theme.Spacing.tight)
+                        completionRewardArt(reward)
+                    }
+                    .padding(.horizontal, Theme.Spacing.compact)
+                    .frame(minHeight: Theme.Touch.minimum)
+                    .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+
+                    clueButton(building: building.id)
+                        .frame(width: 68)
+                        .accessibilitySortPriority(1)
+                }
+
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    clueButton(building: building.id)
+                    completionRewards(rewards)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            if hasClues {
+                clueButton(building: building.id)
+            }
+            if !rewards.isEmpty {
+                completionRewards(rewards)
+            }
+        }
     }
 
     private func completionRewards(_ rewards: [ItemCardReward]) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
             Text("완공 보상")
-                .font(.jua(.caption))
+                .font(.caption.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: Theme.Spacing.small) {
-                    ForEach(rewards, id: \.self) { reward in
-                        VStack(spacing: Theme.Spacing.hairline) {
-                            completionRewardArt(reward)
-                            Text(completionRewardName(reward))
-                                .font(.jua(.caption))
-                                .multilineTextAlignment(.center)
+            Group {
+                if rewards.count == 2 {
+                    HStack(spacing: Theme.Spacing.small) {
+                        ForEach(rewards, id: \.self) { reward in
+                            rewardLabel(reward)
                         }
                     }
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: Theme.Spacing.tight) {
+                            ForEach(rewards, id: \.self) { reward in
+                                rewardLabel(reward)
+                            }
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
 
-                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    ForEach(rewards, id: \.self) { reward in
-                        HStack(spacing: Theme.Spacing.tight) {
-                            completionRewardArt(reward)
-                            Text(completionRewardName(reward))
-                                .font(.jua(.caption))
-                                .fixedSize(horizontal: false, vertical: true)
+                        VStack(alignment: .leading, spacing: Theme.Spacing.hairline) {
+                            ForEach(rewards, id: \.self) { reward in
+                                rewardLabel(reward)
+                            }
                         }
                     }
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Theme.Spacing.compact)
+            .padding(.vertical, Theme.Spacing.hairline)
+            .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
         }
-        .padding(Theme.Spacing.small)
-        .background(Theme.Palette.sky.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func rewardLabel(_ reward: ItemCardReward) -> some View {
+        HStack(spacing: Theme.Spacing.hairline) {
+            completionRewardArt(reward)
+            Text(completionRewardName(reward))
+                .font(Theme.Typography.captionSmall)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func completionRewardArt(_ reward: ItemCardReward) -> some View {
         Group {
             switch reward {
+            case .item(let item):
+                ItemArt(name: item.assetName)
             case .special(let item):
                 ItemArt(name: item.assetName)
             case .processingMachine(let machine):
@@ -1092,6 +1302,7 @@ struct VillageScreen: View {
 
     private func completionRewardName(_ reward: ItemCardReward) -> String {
         switch reward {
+        case .item(let item): item.name
         case .special(let item):
             item.kind == .crate ? "\(item.name) Lv.\(item.level)" : item.name
         case .processingMachine(let machine):
@@ -1116,26 +1327,59 @@ struct VillageScreen: View {
                     focusesBuildingCard = false
                     lightingQuote = LightingQuote(building: building, revision: revision)
                 }
-                .font(.jua(.subheadline))
+                .font(.subheadline.weight(.semibold))
                 .buttonStyle(ClayActionStyle(tone: .action, height: Theme.Touch.minimum))
-            } else {
-                if game.pendingSpecials.contains(where: { $0.kind == .starlightLens }) {
-                    lightingHint("보드에 한 칸을 비워 별빛 렌즈를 놓아요")
-                } else {
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
-                        lightingHint(lightingLensHint(at: store.gameplayTime))
+            }
+        }
+    }
+
+    private func missingEmberPanel(_ building: Building, revision: Int) -> some View {
+        let close = { closeBuildingCard(building.id) }
+        return ZStack {
+            ModalBackdrop(dismiss: nil)
+            VStack(spacing: 16) {
+                ConsoleModalTitle(title: building.name, emblem: "", closeLabel: "건물 카드 닫기", close: close) {
+                    $0.accessibilityFocused($focusesBuildingCard)
+                }
+                .padding(.horizontal, -11).padding(.bottom, 10)
+                LighthousePreview()
+                HStack(spacing: 10) {
+                    Image(decorative: "starlight-lens").resizable().scaledToFit().frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("두 번째 불씨가 필요해요.").font(.headline.bold())
+                        if store.game.pendingSpecials.contains(where: { $0.kind == .starlightLens }) {
+                            lightingHint("보드에 한 칸을 비워 별빛 렌즈를 놓아요")
+                        } else {
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                lightingHint(lightingLensHint(at: store.gameplayTime))
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(10).background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityElement(children: .combine)
+                let rewards = store.game.rewards(for: building)
+                if !rewards.isEmpty {
+                    HStack {
+                        Text("완공 보상").font(.caption.bold())
+                        ForEach(rewards, id: \.self) { reward in rewardLabel(reward) }
                     }
                 }
                 Button("보드로 가기") {
-                    guard acceptsNavigationButtons, store.game.buildings.contains(building),
+                    guard revision == store.restoreRevision, acceptsNavigationButtons, store.game.buildings.contains(building),
                           !store.game.hasLighthouseEmber else { return }
                     isLeaving = true
                     onClose()
                 }
-                .font(.jua(.subheadline))
-                .buttonStyle(ClayActionStyle(tone: .action, height: Theme.Touch.minimum))
+                .buttonStyle(VillageMoonSurface.action)
                 .accessibilityHint("보드에서 별빛 렌즈를 열어요")
             }
+            .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 18)
+            .frame(maxWidth: 374).background { ConsoleModalPlate() }.padding(.horizontal, 16)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape, close)
+            .onAppear { focusesBuildingCard = true }
         }
     }
 
@@ -1156,18 +1400,27 @@ struct VillageScreen: View {
         return "점등용 두 번째 불씨를 별빛 렌즈에서 만들어요"
     }
 
-    private func buildingStatus(_ building: Building) -> String {
+    private func buildingStatus(_ building: Building, isRevisiting: Bool) -> String {
+        if isRevisiting && building.id == penguinMarketID && building.isComplete { return "완성" }
         if building.id == Self.dockingGateID && store.game.guidesGate {
-            return "할머니의 오빗 7호 · 첫 수리로 \(building.maxStage)단계까지 완공해요"
+            return "불을 켜고 손님을 맞이해요."
         }
         if building.id == Self.dockingGateID && building.isComplete {
             return "완성 · \(buildingReward(building)) · 먼 항로에서 ‘어서 와’라는 긴 불빛이 돌아왔어요."
         }
-        if building.id == 12 && !building.isComplete {
+        if building.id == 13 && building.isUnlocked && !building.isComplete {
+            return "완공하면 조리대와 보급 상자 Lv.1이 도착해요."
+        }
+        if building.id == 12 && building.isUnlocked && !building.isComplete {
             if showsArrivalLine && store.game.guidesGreenhouse { return FirstLight.arrival }
             if store.game.buildings.contains(where: { $0.id == Self.dockingGateID && $0.isComplete }) {
-                return "긴 불빛이 온 곳은? · 온실을 완성하면 믹서가 열려요."
+                return "온실을 완공하면 믹서기가 도착해요."
             }
+        }
+        if building.id == 12 && building.isComplete && !isRevisiting {
+            let clues = FirstLight.clues(in: store.game)
+            if !clues.contains(.lounge) { return "완성 · 믹서기 · 손님 라운지를 완공하면 다음 단서가 열려요." }
+            if !clues.contains(.attic) { return "완성 · 믹서기 · 할머니의 다락방을 완공하면 다음 단서가 열려요." }
         }
         if building.id == 16 && !building.isComplete,
            FirstLight.clues(in: store.game, buildingID: 16).contains(.lounge) {
@@ -1183,8 +1436,11 @@ struct VillageScreen: View {
     }
 
     private func buildingReward(_ building: Building) -> String {
-        let unlock = VillageSite.unlock(for: building.name)
         let game = store.game
+        if building.id == 13 {
+            return "창고 \(game.storageCapacity)칸, 조리대, 보급 상자 Lv.1"
+        }
+        let unlock = VillageSite.unlock(for: building.name)
         let pending = (building.id == 21 && game.isRanchPending)
             || (building.id == 35 && game.isMillPending)
             || game.pendingGeneratorChains.contains { $0.generatorUnlockBuildingName == building.name }
@@ -1199,8 +1455,9 @@ struct VillageScreen: View {
         let cost: Int
     }
 
-    private func upgradeButton(_ building: Building, cost: Int) -> some View {
+    private func upgradeButton(_ building: Building, cost: Int, short: Bool) -> some View {
         let shortfall = max(0, cost - store.game.station.credits)
+        let shortage = shortfall > 0 ? "금화 \(shortfall.formatted())개가 더 필요해요." : ""
         let needsRoom = building.stage + 1 == building.maxStage
             && store.game.board.emptyCount == 0
             && [ItemChain.sporeFarm, .cargoDock].contains { chain in
@@ -1215,35 +1472,45 @@ struct VillageScreen: View {
                 && visitingChapter == nil && acceptsNavigation
                 && store.game.canBuild(building)
         }
-        return VStack(spacing: 3) {
-            BoundedClayAction(actionID: quote,
-                              style: ClayActionStyle(tone: .action, height: Theme.Touch.minimum,
-                                                     insets: EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8),
-                                                     disabledTone: .gray),
-                              isCurrent: isCurrent, requiresSingleContact: true) {
-                build(building)
-            } label: {
-                HStack(spacing: Theme.Spacing.compact) {
-                    Text("업그레이드").font(.jua(.subheadline))
-                    CurrencyAmount(currency: .credits, amount: cost, iconSize: 18)
-                        .font(.subheadline.bold())
-                }
+        return VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+            if !shortage.isEmpty {
+                Text(shortage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.57, green: 0.18, blue: 0.10))
+                    .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
-            .disabled(!store.game.canBuild(building))
-            .accessibilityLabel("업그레이드, 금화 \(cost.formatted())")
+            let affordable = store.game.canBuild(building)
+            BoundedButton(actionID: quote, style: ClayPressStyle(depth: 0),
+                          isCurrent: isCurrent, requiresSingleContact: true, action: { build(building) }) {
+                HStack(spacing: 10) {
+                    Text("수리")
+                    CurrencyAmount(currency: .credits, amount: cost, iconSize: 23, spacing: 8)
+                }
+                .villageFont(short ? 16 : 20, black: true)
+                .foregroundStyle(affordable ? Color(red: 0.39, green: 0.22, blue: 0.08)
+                                            : ToyPlanetPanels.panelInk.opacity(0.64))
+                .frame(maxWidth: .infinity, minHeight: short ? 46 : 56)
+                .background {
+                    if affordable { VillageMoonSurface(gold: true) }
+                    else { RoundedRectangle(cornerRadius: 14).fill(Color.gray.opacity(0.15)) }
+                }
+                .contentShape(Rectangle())
+            }
+            .disabled(!affordable)
+            .accessibilityLabel("수리, 금화 \(cost.formatted())")
+            .accessibilityHint(building.id == Self.dockingGateID && store.game.guidesGate
+                               ? "첫 수리 한 번으로 \(building.maxStage)단계까지 완공해요." : "")
             .accessibilityValue([
-                shortfall > 0 ? "금화 \(shortfall.formatted()) 부족" : "",
+                shortage,
                 needsRoom ? "생성기를 놓을 보드 빈칸 필요" : ""
             ].filter { !$0.isEmpty }.joined(separator: ", "))
 
             if building.requiresFinaleDelivery && !store.game.finaleDelivered {
                 Text("피날레 주문을 먼저 완료해요")
                     .font(.caption.weight(.semibold))
-            }
-            if shortfall > 0 {
-                Text("금화 \(shortfall.formatted()) 부족")
-                    .font(.caption.weight(.semibold))
-                    .accessibilityHidden(true)
             }
             if needsRoom {
                 Text("생성기를 놓을 보드 빈칸이 필요해요")
@@ -1255,13 +1522,17 @@ struct VillageScreen: View {
     private func build(_ building: Building) {
         let chapter = store.game.chapter
         let buildings = store.game.buildings
+        let storageCapacityBefore = store.game.storageCapacity
+        let rewards = store.game.rewards(for: building)
+        let pendingBefore = Set(store.game.pendingItemRewards.map(\.id))
         guard notice == nil, store.build(building) else { return }
+        let queued = store.game.pendingItemRewards.filter { !pendingBefore.contains($0.id) && rewards.contains($0.reward) }
         showsArrivalLine = false
         let stage = store.game.buildings.first { $0.id == building.id }?.stage ?? building.stage + 1
         let finishes = stage == building.maxStage
         let finishesVillage = finishes && buildings.allSatisfy { $0.id == building.id || $0.isComplete }
         if finishesVillage {
-            completedVillage = CompletedVillage(chapter: chapter, total: buildings.reduce(0) { $0 + $1.maxStage })
+            completedVillage = CompletedVillage(chapter: chapter, total: buildings.reduce(0) { $0 + $1.maxStage }, buildings: buildings)
         }
         if chapter == 1, building.id == Self.dockingGateID, building.stage == 0 {
             let orders = store.game.station.displayOrders
@@ -1269,10 +1540,61 @@ struct VillageScreen: View {
             pendingDockingGuest = plantOrder?.guest ?? orders.first?.guest
             dockingOrderReveal = store.dockingOrderReveal()
         }
-        let reward = finishes ? buildingReward(building) : ""
-        notice = BuildNotice(restoreRevision: store.restoreRevision,
+        var reward = finishes ? buildingReward(building) : ""
+        if finishes, building.id == Self.hyperlinkBranchID {
+            let storageCapacityAfter = store.game.storageCapacity
+            if storageCapacityAfter > storageCapacityBefore {
+                reward += ", 창고 +\(storageCapacityAfter - storageCapacityBefore)"
+            } else if storageCapacityAfter == MergeGame.maximumStorageCapacity {
+                reward += ", 창고 최대 \(MergeGame.maximumStorageCapacity)칸"
+            }
+        }
+        if finishes && building.id == 12 {
+            reward = ""
+        } else if finishes && building.id == 13 {
+            reward = "창고 \(store.game.storageCapacity)칸"
+        }
+        notice = BuildNotice(restoreRevision: store.restoreRevision, queued: queued.map(\.reward),
                              chapter: chapter, buildingID: building.id, name: building.name,
                              fromStage: building.stage, stage: stage, maxStage: building.maxStage, unlock: reward.isEmpty ? nil : reward)
+    }
+}
+
+private struct MapCardFrame: Equatable {
+    let id: Int
+    let size: CGSize
+    let revision: Int
+    let bounds: CGRect
+}
+
+private struct VillageMapSelectionArea {
+    let bounds: CGRect
+    let covered: [CGRect]
+    static let empty = Self(bounds: .null, covered: [])
+
+    func contains(_ point: CGPoint) -> Bool {
+        bounds.contains(point) && !covered.contains { $0.contains(point) }
+    }
+
+    func translated(dx: CGFloat, dy: CGFloat) -> Self {
+        Self(bounds: bounds.offsetBy(dx: dx, dy: dy),
+             covered: covered.map { $0.offsetBy(dx: dx, dy: dy) })
+    }
+
+    // Restrict the accessibility site list to paths that reach an uncovered part of the map.
+    func exposedRects() -> [CGRect] {
+        covered.reduce([bounds]) { pieces, cover in
+            pieces.flatMap { rect in
+                let cut = rect.intersection(cover)
+                guard !cut.isNull, !cut.isEmpty else { return [rect] }
+                return [
+                    CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: cut.minY - rect.minY),
+                    CGRect(x: rect.minX, y: cut.maxY, width: rect.width, height: rect.maxY - cut.maxY),
+                    CGRect(x: rect.minX, y: cut.minY, width: cut.minX - rect.minX, height: cut.height),
+                    CGRect(x: cut.maxX, y: cut.minY, width: rect.maxX - cut.maxX, height: cut.height)
+                ].filter { !$0.isEmpty }
+            }
+        }
     }
 }
 
@@ -1281,7 +1603,8 @@ struct VillageScreen: View {
 private struct VillageMapInput: UIViewRepresentable {
     let camera: RestorationCamera
     let frame: CGRect
-    let top: CGFloat
+    let originInSurface: CGPoint
+    let area: VillageMapSelectionArea
     let enabled: Bool
     let restoreRevision: Int
     let isCurrent: () -> Bool
@@ -1306,6 +1629,13 @@ private struct VillageMapInput: UIViewRepresentable {
 
     final class Surface: UIView {
         var input: VillageMapInput?
+
+        private func scenePoint(_ point: CGPoint) -> CGPoint {
+            let origin = input?.originInSurface ?? .zero
+            return CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        }
+
+        private var rejectedContact = false
         private var contacts: [UITouch] = []
         private var initial: RestorationCamera?
         private var latest: RestorationCamera?
@@ -1318,7 +1648,7 @@ private struct VillageMapInput: UIViewRepresentable {
             let points = contacts.prefix(2).map { $0.location(in: self) }
             let a = points.first ?? .zero
             let b = points.last ?? a
-            return CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - (input?.top ?? 0))
+            return scenePoint(CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2))
         }
 
         private var separation: CGFloat {
@@ -1338,11 +1668,15 @@ private struct VillageMapInput: UIViewRepresentable {
             guard let input, input.enabled, input.isCurrent() else { return }
             contacts.append(contentsOf: touches)
             if contacts.count > 1 { hadMultipleContacts = true }
-            rebase()
+            // Keep the input surface in place so a rejected touch cannot fall through to a site button.
+            rejectedContact = rejectedContact || touches.contains {
+                !input.area.contains(scenePoint($0.location(in: self)))
+            }
+            if !rejectedContact { rebase() }
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-            guard let input, input.enabled, input.isCurrent(), let initial,
+            guard !rejectedContact, let input, input.enabled, input.isCurrent(), let initial,
                   contacts.contains(where: touches.contains) else { return }
             let current = centroid
             let dx = current.x - origin.x
@@ -1366,8 +1700,12 @@ private struct VillageMapInput: UIViewRepresentable {
             guard let touch = contacts.first(where: touches.contains) else { return }
             let point = centroid
             contacts.removeAll { touches.contains($0) }
-            guard contacts.isEmpty else { rebase(); return }
-            if !moved, !hadMultipleContacts, let input, input.enabled, input.isCurrent() {
+            guard contacts.isEmpty else {
+                if !rejectedContact { rebase() }
+                return
+            }
+            if !rejectedContact, !moved, !hadMultipleContacts,
+               let input, input.enabled, input.isCurrent(), input.area.contains(point) {
                 if touch.tapCount == 2 { input.reset() }
                 else { input.tap(point) }
             }
@@ -1390,23 +1728,14 @@ private struct VillageMapInput: UIViewRepresentable {
             latest = nil
             moved = false
             hadMultipleContacts = false
+            rejectedContact = false
         }
     }
 }
 
 private struct VillageNavigationBar: View {
     enum Item: String, CaseIterable {
-        case catalog = "도감", shop = "상점", merge = "머지", wardrobe = "옷장", guests = "손님"
-
-        func artwork(compact: Bool) -> (scale: CGFloat, dx: CGFloat, dy: CGFloat) {
-            switch self {
-            case .catalog: (0.96, 0.0008, compact ? -0.09 : 0.32)
-            case .shop: (1.06, -0.0005, compact ? -0.24 : 0.09)
-            case .merge: (0.84, 0, compact ? 2.15 : 2.7)
-            case .wardrobe: (1.015, 0, compact ? 0.15 : 1.32)
-            case .guests: (0.94, -0.0007, compact ? -2.29 : -2.8)
-            }
-        }
+        case catalog = "도감", shop = "상점", wardrobe = "옷장", merge = "머지로", guests = "손님"
 
         var asset: String {
             switch self {
@@ -1414,13 +1743,13 @@ private struct VillageNavigationBar: View {
             case .shop: "toy-planet-hud-shop-bag"
             case .merge: "clay-merge"
             case .wardrobe: "clay-wardrobe"
-            case .guests: "porong-face"
+            case .guests: "clay-picnic"
             }
         }
     }
 
-    let size: CGSize
-    let wardrobeRevision: Int
+    let revisiting: Bool
+    let layout: Layout
     let hasCatalogReward: Bool
     let isCurrent: () -> Bool
     let shopFocused: AccessibilityFocusState<Bool>.Binding
@@ -1428,192 +1757,149 @@ private struct VillageNavigationBar: View {
     let menuFocus: AccessibilityFocusState<Item?>.Binding
     let select: (Item) -> Void
 
-    static func inset(for width: CGFloat) -> CGFloat { min(98, max(70, width * 0.21)) }
+    struct Layout {
+        let screen: CGSize
+        static let bottomInset: CGFloat = 19
+        static let sideInset: CGFloat = 18
+        static let rim: CGFloat = 3
+        var height: CGFloat { screen.height < 650 ? 69 : 88 }
+        var bottom: CGFloat { screen.height - Self.bottomInset }
+        var top: CGFloat { bottom - height }
+        var width: CGFloat { screen.width - 2 * Self.sideInset }
+        var buttonWidth: CGFloat { (width - 27) / 4.25 }
+        var buttonHeight: CGFloat { height - 2 * Self.rim }
+
+        var occlusions: [CGRect] {
+            [CGRect(x: Self.sideInset, y: top, width: width, height: height)]
+        }
+    }
 
     var body: some View {
-        let side = min(76, max(46, min(size.width * 0.17, (size.height - 225) / 5)))
-        VStack(spacing: min(16, max(8, size.height * 0.018))) {
-            ForEach(Item.allCases, id: \.self) { item in
-                let primary = item == .merge
-                let width = side
-                let cornerRadius = width * 0.33
-                let art = item.artwork(compact: size.width < 400)
-                let button = BoundedButton(actionID: item, style: ClayPressStyle(),
-                                           isCurrent: isCurrent, requiresSingleContact: true, action: { select(item) }) {
-                    VStack(spacing: 0) {
-                        Group {
-                            if item == .wardrobe, UIImage(named: item.asset) == nil {
-                                Image(systemName: "hanger").resizable()
-                            } else {
-                                Image(decorative: item.asset).resizable()
-                            }
+        let items: [Item] = revisiting ? [.catalog, .merge] : [.catalog, .shop, .wardrobe, .merge]
+        HStack(spacing: 9) {
+            ForEach(items, id: \.self) { item in
+                button(item).frame(width: revisiting ? nil : layout.buttonWidth * (item == .merge ? 1.25 : 1))
+            }
+        }
+        .frame(width: layout.width)
+    }
+
+    @ViewBuilder
+    private func button(_ item: Item) -> some View {
+        let primary = item == .merge
+        let button = BoundedButton(actionID: item, style: ClayPressStyle(depth: 0),
+                                   isCurrent: isCurrent, requiresSingleContact: true, action: { select(item) }) {
+            VStack(spacing: Theme.Spacing.hairline) {
+                Image(decorative: item.asset).resizable().scaledToFit()
+                    .frame(width: 48, height: min(48, layout.buttonHeight - 22))
+                Text(item.rawValue)
+                    .villageFont(15)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(ToyPlanetPanels.panelInk)
+            .frame(maxWidth: .infinity, minHeight: layout.buttonHeight)
+            .background { VillageMoonSurface(gold: primary) }
+            .contentShape(Rectangle())
+        }
+        .overlay(alignment: .topTrailing) {
+            if item == .catalog && hasCatalogReward {
+                CatalogPendingDot()
+                    .padding(4)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .accessibilityLabel(Text(item == .catalog && hasCatalogReward
+                                 ? "도감, 받을 보상 있음" : item.rawValue))
+
+        switch item {
+        case .shop: button.accessibilityFocused(shopFocused)
+        case .guests: button.accessibilityFocused(guestsFocused)
+        default: button.accessibilityFocused(menuFocus, equals: item)
+        }
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var villageCompactHeader = false
+}
+
+private struct VillageConsoleAction: View {
+    @Environment(\.villageCompactHeader) private var compact
+    enum Kind { case letter, planet }
+    let title: String
+    let icon: Kind
+    let showsChevron: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title).villageFont(compact ? 16 : 20).lineLimit(1).minimumScaleFactor(0.78)
+            if showsChevron { Image(systemName: "chevron.down").font(.caption.bold()) }
+        }
+        .foregroundStyle(ToyPlanetPanels.panelInk)
+        .padding(.horizontal, compact ? 8 : 13)
+        .frame(minHeight: compact ? 46 : 56)
+        .background { VillageMoonSurface() }
+        .contentShape(Rectangle())
+    }
+}
+
+private struct LighthousePreview: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(decorative: "village-ch7-lighthouse-top-3").resizable().scaledToFit().frame(height: 147)
+            Text("라스트 라이트").font(.headline.bold())
+        }
+        .padding(12).frame(maxWidth: .infinity).background { VillageMoonHero() }
+    }
+}
+
+private struct VillageLightConfirmation: View {
+    let game: MergeGame
+    let building: Building
+    let close: () -> Void
+    let light: () -> Void
+    @AccessibilityFocusState private var focused: Bool
+
+    var body: some View {
+        ZStack {
+            ModalBackdrop(dismiss: nil)
+            VStack(spacing: 14) {
+                ConsoleModalTitle(title: building.name, emblem: "clay-lantern", closeLabel: "점등 취소",
+                                  close: close) { $0.accessibilityFocused($focused) }
+                .padding(.horizontal, -11).padding(.bottom, 10)
+                LighthousePreview()
+                HStack {
+                    ItemArt(name: Item.lighthouseEmber.assetName).frame(width: 48, height: 48)
+                    VStack(alignment: .leading) {
+                        Text("등대의 불씨 ×1").font(.headline)
+                        Text(game.board.count(of: .lighthouseEmber) > 0
+                             ? "보드의 불씨를 사용해요." : "창고의 불씨를 사용해요.")
+                            .font(.footnote)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(10).background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityElement(children: .combine)
+                Button(action: light) {
+                    HStack {
+                        Text("등대 점등")
+                        if let cost = building.cost {
+                            CurrencyAmount(currency: .credits, amount: cost, iconSize: 20)
                         }
-                            .scaledToFit()
-                            .frame(width: width * 0.706, height: width * 0.706)
-                            .scaleEffect(art.scale)
-                            .offset(x: art.dx * size.width, y: art.dy)
-                        Text(item.rawValue).font(.jua(width * 0.244))
-                            .frame(height: width * 0.265)
-                            .lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .padding(.top, width * 0.029)
-                    .frame(width: width, height: width * 1.153, alignment: .top)
-                    .background { VillageNavigationDecoration.surface(radius: cornerRadius, honey: primary) }
-                    .contentShape(Rectangle())
-                }
-                .overlay {
-                    if item == .catalog && hasCatalogReward {
-                        VillageNavigationDecoration.catalogBadge(radius: cornerRadius)
                     }
                 }
-                .accessibilityLabel(Text(item == .catalog && hasCatalogReward
-                                         ? "도감, 받을 보상 있음" : item.rawValue))
-                if item == .shop {
-                    button.accessibilityFocused(shopFocused)
-                } else if item == .guests {
-                    button.accessibilityFocused(guestsFocused)
-                } else if item == .wardrobe {
-                    button.id(wardrobeRevision).accessibilityFocused(menuFocus, equals: item)
-                } else {
-                    button.accessibilityFocused(menuFocus, equals: item)
-                }
+                .buttonStyle(VillageMoonSurface.action)
+                .accessibilityIdentifier("lighthouse-confirm")
+                .disabled(!game.canBuild(building))
             }
+            .foregroundStyle(ToyPlanetPanels.panelInk)
+            .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 18).frame(maxWidth: 374)
+            .background { ConsoleModalPlate() }.padding(.horizontal, 16)
         }
-        .foregroundStyle(ToyPlanetSurface.ink)
-        .frame(width: Self.inset(for: size.width))
-    }
-}
-
-private enum VillageNavigationDecoration {
-    static func surface(radius: CGFloat, honey: Bool = false) -> some View {
-        let top = honey ? Color(red: 1, green: 233 / 255, blue: 131 / 255)
-                        : Color(red: 1, green: 253 / 255, blue: 245 / 255)
-        let bottom = honey ? Color(red: 1, green: 179 / 255, blue: 63 / 255)
-                           : Color(red: 1, green: 230 / 255, blue: 206 / 255)
-        let lilac = Color(red: 0.66, green: 0.52, blue: 0.78)
-        return ClaySurface(radius: radius, tone: .custom(top: top, bottom: bottom),
-                           shadowTint: lilac.opacity(0.42), elevation: .toolbar)
-            .overlay {
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(.linearGradient(stops: [
-                        .init(color: .clear, location: 0.75),
-                        .init(color: ToyPlanetSurface.ink.opacity(0.16), location: 1)
-                    ], startPoint: .top, endPoint: .bottom), lineWidth: 1.5)
-            }
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
-    }
-
-    static func catalogBadge(radius: CGFloat) -> some View {
-        GeometryReader { geometry in
-            let bounds = CGRect(origin: .zero, size: geometry.size)
-            let outline = UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius,
-                                                bottomTrailingRadius: radius, topTrailingRadius: radius)
-                .path(in: bounds)
-            CatalogPendingDot()
-                .position(topRightContour(of: outline, in: bounds, radius: radius))
-        }
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
-
-    private static func topRightContour(of outline: Path, in bounds: CGRect, radius: CGFloat) -> CGPoint {
-        // The badge center follows the actual rounded surface along the corner diagonal.
-        var outside: CGFloat = 0
-        var inside = radius
-        for _ in 0..<8 {
-            let inset = (outside + inside) / 2
-            if outline.contains(CGPoint(x: bounds.maxX - inset, y: bounds.minY + inset)) {
-                inside = inset
-            } else {
-                outside = inset
-            }
-        }
-        let inset = (outside + inside) / 2
-        return CGPoint(x: bounds.maxX - inset, y: bounds.minY + inset)
-    }
-
-    static var progressRecess: some View {
-        let shape = Capsule()
-        return shape.fill(.linearGradient(colors: [
-            Color(red: 237 / 255, green: 225 / 255, blue: 1),
-            Color(red: 246 / 255, green: 238 / 255, blue: 1)
-        ], startPoint: .top, endPoint: .bottom))
-        .overlay {
-            shape.strokeBorder(.linearGradient(colors: [ToyPlanetSurface.ink.opacity(0.20), .white.opacity(0.80)],
-                                               startPoint: .top, endPoint: .bottom), lineWidth: 1)
-        }
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
-
-    static var groove: some View {
-        Capsule()
-            .fill(ToyPlanetSurface.ink.opacity(0.16))
-            .frame(width: 1.5, height: 18)
-            .shadow(color: .white.opacity(0.85), radius: 0, x: 1)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
-    }
-
-    static func chevron(size: CGFloat) -> some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: size, weight: .heavy))
-            .frame(width: size)
-            .fixedSize()
-            .accessibilityHidden(true)
-    }
-}
-
-private struct VillageBubbleLayout: Layout {
-    let target: CGRect
-    let above: Bool
-    let bottomInset: CGFloat
-    let rail: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions()
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
-
-        let inset: CGFloat = 14
-        let width = min(238, max(0, bounds.width - rail - 2 * inset))
-        let card = subviews[0]
-        let pointer = subviews[1]
-        let height = card.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
-        let targetX = bounds.minX + target.midX
-        let x = min(max(targetX - width / 2, bounds.minX + rail + inset), bounds.maxX - inset - width)
-        let top = bounds.minY + 128
-        let bottom = max(top + height, bounds.maxY - bottomInset)
-        let gap: CGFloat = 12
-        let targetY = bounds.minY + (above ? target.minY : target.maxY)
-        let y = min(max(above ? targetY - gap - height : targetY + gap, top), bottom - height)
-        let pointerX = min(max(targetX, x + 20), x + width - 20)
-        let pointerY = above ? y + height - 2 : y - gap + 2
-
-        pointer.place(at: CGPoint(x: pointerX, y: pointerY), anchor: .top,
-                      proposal: ProposedViewSize(width: 16, height: gap))
-        card.place(at: CGPoint(x: x, y: y), anchor: .topLeading,
-                   proposal: ProposedViewSize(width: width, height: height))
-    }
-}
-
-private struct VillageBubbleTail: Shape {
-    let pointsDown: Bool
-
-    func path(in rect: CGRect) -> Path {
-        let base = pointsDown ? rect.minY : rect.maxY
-        let tip = pointsDown ? rect.maxY : rect.minY
-        return Path { path in
-            path.move(to: CGPoint(x: rect.minX, y: base))
-            path.addQuadCurve(to: CGPoint(x: rect.midX, y: tip),
-                              control: CGPoint(x: rect.midX - 1, y: tip))
-            path.addQuadCurve(to: CGPoint(x: rect.maxX, y: base),
-                              control: CGPoint(x: rect.midX + 1, y: tip))
-            path.closeSubpath()
-        }
+        .accessibilityAction(.escape, close)
+        .onAppear { focused = true }
     }
 }
 
@@ -1622,7 +1908,11 @@ private struct PenguinMarketSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmation: PurchaseConfirmation?
 
+    @Environment(\.scenePhase) private var scenePhase
+    @AccessibilityFocusState private var focused: Bool
+
     private struct PurchaseConfirmation {
+        let id = UUID()
         let quote: GeneratorPurchaseQuote
         let revision: Int
     }
@@ -1631,83 +1921,112 @@ private struct PenguinMarketSheet: View {
     private var market: Building? { store.game.buildings.first { $0.id == penguinMarketID } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: Theme.Spacing.regular) {
-                ClayTitle(title: "펭귄 마켓")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum, alignment: .leading)
-                CloseButton(label: "펭귄 마켓 닫기", size: .compact) { dismiss() }
-            }
-            .padding(Theme.Inset.panel)
-            .background(ToyPlanetSurface.cream)
-
-            ScrollView {
-                VStack(spacing: Theme.Spacing.regular) {
-                    if store.game.generatorPurchaseQuote(for: .miner) == .failure(.marketLocked) {
-                        lockedMarket
-                    } else {
-                        marketSummary
-                        if let notice {
-                            marketCard {
-                                Text(notice).font(.subheadline.bold())
-                            }
-                        }
-                        let chains = store.game.board.generatorChains
-                        ForEach(ItemChain.allCases.filter { chains.contains($0) }, id: \.self) { chain in
-                            offer(for: chain)
-                        }
-                    }
+        ZStack {
+            ModalBackdrop(dismiss: nil)
+            VStack(spacing: 12) {
+                ConsoleModalTitle(title: "펭귄 마켓", emblem: "clay-gift", closeLabel: "펭귄 마켓 닫기",
+                                  close: { dismiss() }) { $0 }
+                    .padding(.horizontal, -11).padding(.bottom, 14)
+                ViewThatFits(in: .vertical) {
+                    marketContent.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { marketContent }
                 }
-                .padding(Theme.Inset.panel)
+            }
+            .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 18).frame(maxWidth: 374)
+            .background { ConsoleModalPlate() }.padding(16)
+            .disabled(confirmation != nil)
+            .accessibilityHidden(confirmation != nil)
+            if let confirmation {
+                ModalBackdrop(dismiss: nil)
+                confirm(confirmation)
             }
         }
-        .frame(maxWidth: 520)
-        .frame(maxWidth: .infinity)
-        .background(ToyPlanetPanels.lavender.ignoresSafeArea())
         .foregroundStyle(ToyPlanetSurface.ink)
         .preferredColorScheme(.light)
-        .onChange(of: store.restoreRevision) { _, revision in
-            if confirmation?.revision != revision { confirmation = nil }
-            notice = nil
+        .accessibilityAction(.escape) {
+            if confirmation != nil { confirmation = nil }
+            else { dismiss() }
         }
-        .alert("추가 생성기 구매", isPresented: Binding(
-            get: { confirmation != nil },
-            set: { if !$0 { confirmation = nil } }
-        ), presenting: confirmation) { request in
-            Button("구매", role: nil) { purchase(request) }
-            Button("취소", role: .cancel) {}
-        } message: { request in
-            let quote = request.quote
-            Text("\(quote.generator.name) Lv\(quote.generator.level)\n금화 \(quote.price.amount.formatted())")
+        .onChange(of: scenePhase) { if scenePhase != .active { confirmation = nil } }
+        .onChange(of: store.restoreRevision) {
+            confirmation = nil
+            notice = nil
         }
     }
 
-    private var marketSummary: some View {
-        marketCard {
-            VStack(spacing: Theme.Spacing.small) {
-                if let art = RestorationVillageArt.chapter(2),
-                   let site = art.sites.first(where: { $0.id == penguinMarketID }) {
-                    RestorationThumbnail(art: art, site: site, stage: 3, maximum: 3)
-                        .frame(width: 86, height: 70)
-                        .accessibilityHidden(true)
+    private var marketContent: some View {
+        let locked = store.game.generatorPurchaseQuote(for: .miner) == .failure(.marketLocked)
+        return VStack(spacing: 10) {
+            VStack {
+                Image(decorative: "village-ch2-penguin-market-3")
+                    .resizable().scaledToFit().frame(height: 110)
+                if locked, let market {
+                    Text("건설 \(market.stage) / \(market.maxStage)단계").font(.headline.bold())
+                } else {
+                    PenguinMarketBalance(credits: store.game.station.credits)
                 }
-                PenguinMarketBalance(credits: store.game.station.credits)
-                Text("같은 레벨의 생성기끼리 합치면 강화돼요.")
-                    .font(.subheadline)
+            }
+            .padding(8).frame(maxWidth: .infinity).background { VillageMoonHero() }
+            if locked {
+                lockedMarket
+            } else {
+                Text("같은 레벨의 생성기끼리 합치면 강화돼요.").font(.footnote)
+                if let notice {
+                    Text(notice).font(.subheadline.bold()).padding(10).frame(maxWidth: .infinity)
+                        .background(Color.yellow.opacity(0.20), in: RoundedRectangle(cornerRadius: 12))
+                        .onAppear { AccessibilityNotification.Announcement(notice).post() }
+                }
+                let chains = store.game.board.generatorChains
+                ForEach(ItemChain.allCases.filter { chains.contains($0) }, id: \.self) { chain in
+                    offer(for: chain)
+                }
             }
         }
+    }
+
+    private func confirm(_ request: PurchaseConfirmation) -> some View {
+        let quote = request.quote
+        let current = {
+            confirmation?.id == request.id && request.revision == store.restoreRevision
+                && scenePhase == .active && UIApplication.shared.applicationState == .active
+        }
+        return VStack(spacing: 14) {
+            ConsoleModalTitle(title: "추가 생성기 구매", emblem: "clay-gift", closeLabel: "구매 취소",
+                              close: { if current() { confirmation = nil } }) {
+                $0.accessibilityFocused($focused)
+            }
+            .padding(.horizontal, -10).padding(.bottom, 12)
+            VStack {
+                ItemArt(name: "base-\(quote.generator.chain.rawValue)").frame(width: 110, height: 110)
+                Text("\(quote.generator.name) Lv.\(quote.generator.level)").font(.headline.bold())
+            }
+            .padding(10).frame(maxWidth: .infinity).background { VillageMoonHero() }
+            ShopQuotePrice(currency: .credits, amount: quote.price.amount)
+            ClayConfirmationActions(id: request.id, confirmStyle: VillageMoonSurface.action,
+                                    isCurrent: current,
+                                    cancel: { if current() { confirmation = nil } },
+                                    confirm: { if current() { purchase(request) } }) {
+                Text("취소")
+            } confirmLabel: {
+                Text("구매")
+            }
+        }
+        .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 18)
+        .frame(maxWidth: 374).background { ConsoleModalPlate() }.padding(18)
+        .accessibilityAddTraits(.isModal)
+        .onAppear { focused = true }
     }
 
     private var lockedMarket: some View {
         marketCard {
-            VStack(spacing: Theme.Spacing.small) {
-                VillageClayIcon("clay-lock", symbol: "lock.fill")
-                    .frame(width: 32, height: 32)
-                Text("펭귄 마켓을 완공하면 생성기를 살 수 있어요")
-                    .font(.headline)
-                if let market {
-                    Text("건설 \(market.stage)/\(market.maxStage)단계").font(.subheadline)
+            HStack(spacing: 10) {
+                VillageClayIcon("clay-lock", symbol: "lock.fill").frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("아직 잠겨 있어요.").font(.headline.bold())
+                    Text("펭귄 마켓을 완공하면 생성기를 살 수 있어요.").font(.footnote)
                 }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -1720,51 +2039,40 @@ private struct PenguinMarketSheet: View {
             guard case .generator(let generator) = store.game.board[position], generator.chain == chain else { return nil }
             return generator.level
         }.max()
-        // 구매할 수 없는 행에도 기획 가격을 표시한다. 실제 구매에는 현재 생성기 견적을 사용한다.
-        let previewPrices = [1: 800, 2: 2_000, 3: 5_000, 4: 12_000]
-        let price = quote?.price.amount ?? level.flatMap { previewPrices[$0] }
+        let price: Int? = if case .failure(.insufficientCredits(let required)) = outcome {
+            required
+        } else {
+            quote?.price.amount
+        }
         return marketCard {
-            VStack(spacing: Theme.Spacing.small) {
-                ItemArt(name: "base-\(chain.rawValue)")
-                    .frame(width: 72, height: 72)
-                    .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 14))
-                    .accessibilityHidden(true)
-                Text(chain.generatorName)
-                    .font(.jua(.headline))
-                    .accessibilityAddTraits(.isHeader)
-                if let level {
-                    if price != nil {
-                        ViewThatFits(in: .horizontal) {
-                            Text("현재 Lv\(level) → 합치면 Lv\(level + 1)")
-                                .fixedSize(horizontal: true, vertical: true)
-                            VStack(spacing: Theme.Spacing.hairline) {
-                                Text("현재 Lv\(level)")
-                                Text("합치면 Lv\(level + 1)")
-                            }
-                        }
-                        .font(.subheadline)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("현재 레벨 \(level), 합치면 레벨 \(level + 1)")
-                    } else {
-                        Text("현재 Lv\(level)").font(.subheadline)
+            HStack(spacing: 7) {
+                ItemArt(name: "base-\(chain.rawValue)").frame(width: 46, height: 46).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(chain.generatorName).font(.subheadline.bold())
+                    if case .failure(let failure) = outcome {
+                        Text(message(for: failure)).font(.caption.bold())
+                    } else if let level {
+                        Text("현재 Lv.\(level) → 합치면 Lv.\(level + 1)").font(.caption)
                     }
                 }
-                if case .failure(let failure) = outcome {
-                    Text(message(for: failure)).font(.subheadline.bold())
-                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let price {
                     Button {
-                        guard let quote, revision == store.restoreRevision else { return }
+                        guard let quote, revision == store.restoreRevision, confirmation == nil,
+                              scenePhase == .active else { return }
                         confirmation = PurchaseConfirmation(quote: quote, revision: revision)
                     } label: {
-                        VStack(spacing: Theme.Spacing.tight) {
-                            Text("구매").font(.jua(.subheadline))
-                            CurrencyAmount(currency: .credits, amount: price, iconSize: 24)
-                        }
+                        CurrencyAmount(currency: .credits, amount: price, iconSize: 18)
                     }
-                    .buttonStyle(ClayActionStyle(tone: .currencyPrice, height: 56, disabledTone: .gray))
+                    .buttonStyle(ClayActionStyle(tone: .currencyPrice, height: 44, expands: false))
                     .disabled(quote == nil)
                     .accessibilityLabel("\(chain.generatorName) 구매, 금화 \(price.formatted())")
+                } else {
+                    Text("구매 불가").font(.caption.bold())
+                        .frame(minWidth: 66, minHeight: 44)
+                        .background(.white.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityHidden(true)
                 }
             }
         }
@@ -1774,9 +2082,9 @@ private struct PenguinMarketSheet: View {
         content()
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(Theme.Inset.panel)
+            .padding(10)
             .frame(maxWidth: .infinity)
-            .background { ClaySurface(radius: 20) }
+            .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func purchase(_ request: PurchaseConfirmation) {
@@ -1815,7 +2123,7 @@ private struct PenguinMarketBalance: View {
         let formatted = credits.formatted(.number.locale(locale).attributed)
         let value = String(formatted.characters)
         let fragments = groups(in: formatted)
-        let label = Text("보유 금화").font(.subheadline.bold())
+        let label = CurrencyIcon(currency: .credits, size: 23)
         let amount = Text(value).monospacedDigit().fixedSize()
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Theme.Spacing.small) {
@@ -1912,35 +2220,14 @@ private struct VillageWarpHeader: View {
     let name: String
     let done: Int
     let total: Int
-    let width: CGFloat
     let revision: Int
     let isCurrent: () -> Bool
     let action: () -> Void
 
     var body: some View {
-        let h: CGFloat = width < 400 ? 34 : 37
-        let side = h * 1.19
         BoundedButton(actionID: "village.warp.\(revision).\(isCurrent())", style: ClayPressStyle(depth: 0),
                       isCurrent: isCurrent, requiresSingleContact: true, action: action) {
-            ZStack(alignment: .leading) {
-                VillageHUDStrip(colors: [Color(red: 1, green: 0.996, blue: 0.96),
-                                         Color(red: 1, green: 0.92, blue: 0.8)], start: 0.42, slant: -0.19)
-                Image(decorative: "toy-planet-hud-star").resizable().scaledToFit()
-                    .frame(width: side, height: side)
-                    .offset(x: h * 0.42 - side / 2)
-                HStack(spacing: 6) {
-                    Text(name).font(.jua(width * 0.041)).lineLimit(1).minimumScaleFactor(0.72)
-                    Spacer(minLength: 0)
-                    VillageNavigationDecoration.chevron(size: Theme.Spacing.medium)
-                }
-                .padding(.leading, h * 1.04).padding(.trailing, 12)
-            }
-            .foregroundStyle(ToyPlanetSurface.ink)
-            .frame(width: min(width * 0.33, 150), height: h)
-            .compositingGroup()
-            .shadow(color: .purple.opacity(0.18), radius: 3, y: 3)
-            .frame(height: Self.surfaceHeight)
-            .contentShape(Rectangle())
+            VillageConsoleAction(title: name, icon: .planet, showsChevron: true)
         }
         .accessibilityLabel("워프 지도 열기, \(name), 진행 \(done) / \(total)")
     }
@@ -2061,8 +2348,8 @@ struct VillageSite {
     private static let front = Slot(x: 160, y: 258, size: 120), frontRight = Slot(x: 262, y: 260, size: 116)
 
     private static let sites: [String: (String, Slot, String)] = [
-        "도킹 게이트": ("gate", back, "손님 입장, 주문판"), "온실": ("greenhouse", left, "하이드로팜, 믹서기"),
-        "창고": ("storage", right, "창고 4칸, 조리대, 보급 상자 Lv.1"), "손님 라운지": ("lounge", front, "종족 호감도"),
+        "도킹 게이트": ("gate", back, "손님을 맞이할 수 있어요"), "온실": ("greenhouse", left, "믹서기"),
+        "창고": ("storage", right, "조리대, 보급 상자 Lv.1"), "손님 라운지": ("lounge", front, "종족 호감도"),
         "비보의 관제실": ("control", frontRight, "일일 주문"), "할머니의 다락방": ("attic", frontLeft, "첫 편지, 워프"),
         "얼음 부두": ("ice-dock", back, "펭글라, 별빛 목장"), "혜성 채굴장": ("comet-mine", left, "혜성 얼음 탱크"),
         "오로라 온천": ("aurora-spa", right, "프로스, 포자 농장"), "얼음 동굴": ("ice-cave", frontLeft, "문양 발견"),
@@ -2072,9 +2359,9 @@ struct VillageSite {
         "나무 위 숙소": ("treehouse", front, "주민 입주"), "빛버섯 정원": ("glow-garden", frontRight, "별가루 제분소"),
         "구름 부두": ("cloud-pier", back, "옥토 선장"), "화물 도킹베이": ("cargo-bay", left, ""),
         "고래 정박지": ("whale-mooring", right, "루미웨일"), "상인 길드": ("merchant-guild", frontLeft, "급행 주문"),
-        "터빈 발전탑": ("turbine-tower", front, "에너지 x4"), "하이퍼링크 사 지점": ("hyperlink-branch", frontRight, "라이벌, 창고 +1"),
+        "터빈 발전탑": ("turbine-tower", front, "에너지 x4"), "하이퍼링크 사 지점": ("hyperlink-branch", frontRight, "라이벌"),
         "피뢰침 착륙장": ("rod-pad", back, "스파키"), "플라즈마 발전소": ("plasma-plant", left, "플라즈마 발전기"),
-        "도마뱀 공방": ("lizard-workshop", right, "렙토, 대량 주문"), "번개 레일": ("lightning-rail", frontLeft, "이전 행성 방문, 일일 주문 4"),
+        "도마뱀 공방": ("lizard-workshop", right, "렙토, 대량 주문"), "번개 레일": ("lightning-rail", frontLeft, "이전 행성 방문 ·\u{00A0}일일\u{00A0}주문\u{00A0}하루\u{00A0}최대\u{00A0}4건"),
         "폭풍 관측소": ("storm-observatory", front, "생성기 Lv5"), "고대 기록 보관소": ("ancient-archive", frontRight, "보급 상자 Lv3"),
         "메아리 계곡 입구": ("echo-valley-gate", back, "에코링"), "유물 발굴 현장": ("dig-site", left, "유물 발굴기"),
         "부엉이 도서관": ("owl-library", right, "부엉 교수, 스토리 주문"), "봉인된 문": ("sealed-door", frontLeft, "제작자 정체"),

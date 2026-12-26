@@ -196,15 +196,15 @@ public struct Processing: Codable, Equatable, Sendable {
 
     public init() {}
 
-    public var nextDuration: TimeInterval { hasCompletedFirstBatch ? 45 : 15 }
+    public var nextDuration: TimeInterval { nextDuration(for: .mixer) }
 
     static let standardDuration: TimeInterval = 45
 
-    /// 주방 조합 작업 길이. 최초 토마토 주스 15초 규칙과 무관하게 항상 45초다.
+    /// Lv.1 주방 조합 작업 길이. 최초 토마토 주스 특례와 무관하다.
     public static let kitchenDuration: TimeInterval = standardDuration
 
-    func nextDuration(for machine: ProcessingMachine) -> TimeInterval {
-        machine == .mixer ? nextDuration : Self.standardDuration
+    func nextDuration(for machine: ProcessingMachine, standardDuration: TimeInterval = Self.standardDuration) -> TimeInterval {
+        machine == .mixer && !hasCompletedFirstBatch ? 15 : standardDuration
     }
 
     var item: ProcessedItem? { job?.item }
@@ -253,34 +253,36 @@ public struct Processing: Codable, Equatable, Sendable {
     /// 주방 조합 시작. 슬롯이 비었고 시각이 유한하며, 위치의 칸이 조합과 정확히 맞을 때만 한꺼번에 소비한다.
     /// 하나라도 맞지 않으면 보드와 슬롯은 그대로다. 해금 확인은 호출자 몫이다.
     mutating func startKitchen(
-        _ outputID: String, at positions: [BoardPosition], board: inout Board, at now: Date
+        _ outputID: String, at positions: [BoardPosition], board: inout Board, at now: Date,
+        duration: TimeInterval = Self.kitchenDuration
     ) -> Bool {
         guard job == nil, now.timeIntervalSinceReferenceDate.isFinite,
               let inputs = KitchenInputs.consume(outputID: outputID, at: positions, from: &board)
         else { return false }
-        job = Job(kitchen: inputs, remaining: Self.kitchenDuration, observedAt: now)
+        job = Job(kitchen: inputs, remaining: duration, observedAt: now)
         return true
     }
 
     // The caller has already matched these board cells against the recipe.
     mutating func start(
-        _ output: ProcessedItem, _ first: BoardPosition, _ second: BoardPosition, board: inout Board, at now: Date
+        _ output: ProcessedItem, _ first: BoardPosition, _ second: BoardPosition, board: inout Board, at now: Date,
+        standardDuration: TimeInterval = Self.standardDuration
     ) -> Bool {
-        guard startPrepared(output, at: now) else { return false }
+        guard startPrepared(output, at: now, standardDuration: standardDuration) else { return false }
         board[first] = .empty
         board[second] = .empty
         return true
     }
 
-    mutating func startPrepared(_ output: ProcessedItem, at now: Date) -> Bool {
+    mutating func startPrepared(_ output: ProcessedItem, at now: Date, standardDuration: TimeInterval = Self.standardDuration) -> Bool {
         guard job == nil, now.timeIntervalSinceReferenceDate.isFinite else { return false }
-        job = Job(output: output, remaining: nextDuration(for: output.machine), observedAt: now)
+        job = Job(output: output, remaining: nextDuration(for: output.machine, standardDuration: standardDuration), observedAt: now)
         return true
     }
 
-    mutating func startPrepared(_ inputs: KitchenInputs, at now: Date) -> Bool {
+    mutating func startPrepared(_ inputs: KitchenInputs, at now: Date, duration: TimeInterval = Self.kitchenDuration) -> Bool {
         guard job == nil, now.timeIntervalSinceReferenceDate.isFinite else { return false }
-        job = Job(kitchen: inputs, remaining: Self.kitchenDuration, observedAt: now)
+        job = Job(kitchen: inputs, remaining: duration, observedAt: now)
         return true
     }
 

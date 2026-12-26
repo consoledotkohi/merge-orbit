@@ -148,66 +148,7 @@ enum FirstLight {
     static let greeting = "불을 두 번 깜빡이면 ‘다녀왔어’. 할머니는 늘 길게 한 번, ‘어서 와’였지."
     static let reply = "길게 한 번… ‘어서 와’잖아. 끊긴 항로에서 누가 답한 거지?"
     static let signal = "게이트에서 짧게 두 번. 먼 항로에서 길게 한 번, 어서 와."
-    static let arrival = "비보 · 손님들이 오셨어요. 온실을 고치면 간식을 만들 수 있어요."
-
-    struct GateProgress {
-        let price: String
-        var full: String { "유리가 물려받은 할머니의 정거장 · 주문 대금으로 게이트 수리 \(price)" }
-        var compact: String { "게이트 수리 \(price)" }
-
-        init?(in game: MergeGame, displayedCredits: Int?) {
-            guard game.chapter == 1,
-                  let cost = game.buildings.first(where: { $0.id == 11 })?.cost else { return nil }
-            price = "\(displayedCredits ?? game.station.credits)/\(cost)금화"
-        }
-
-        struct Line {
-            let preferred: String
-            let shorter: String
-            let narrow: String
-            let fallback: String
-        }
-
-        // The receipt and discovery share the goal row only on short boards.
-        func line(memory: Bool, discovery: Item?) -> Line {
-            if memory {
-                return Line(preferred: "틴커봇 “할머니도 저 하늘을 보셨지.” · 게이트 \(price)",
-                            shorter: "틴커봇 · 할머니가 보던 하늘 · 게이트 \(price)",
-                            narrow: "할머니가 보던 하늘 · \(price)",
-                            fallback: "할머니의 하늘 · \(price)")
-            }
-            if let item = discovery {
-                return Line(preferred: "\(compact) · 도감 +\(item.name) Lv\(item.level)",
-                            shorter: "게이트 \(price) · 도감 +\(item.name)",
-                            narrow: "도감 +\(item.name) · \(price)",
-                            fallback: "+\(item.name) · \(price)")
-            }
-            return Line(preferred: full,
-                        shorter: "할머니의 정거장 · 주문으로 게이트 수리 \(price)",
-                        narrow: "할머니의 정거장 · 주문→게이트 \(price)",
-                        fallback: "주문→게이트 \(price)")
-        }
-    }
-
-    static func goal(in game: MergeGame, displayedCredits: Int?, compact: Bool = false) -> String? {
-        guard game.chapter == 1 else {
-            return game.chapter == 2 && game.buildings.allSatisfy { $0.stage == 0 }
-                ? "할머니의 항로 지도 · 첫 번째 표시, 프로스티아" : nil
-        }
-        let buildings = game.buildings
-        let credits = displayedCredits ?? game.station.credits
-        if let gate = GateProgress(in: game, displayedCredits: displayedCredits) {
-            return compact ? gate.compact : gate.full
-        }
-        if let greenhouse = buildings.first(where: { $0.id == 12 }), let cost = greenhouse.cost {
-            if compact { return "온실 수리 \(credits)/\(cost)금화" }
-            return "‘어서 와’ 긴 불빛이 온 곳은? · 온실 수리 \(credits)/\(cost)금화"
-        }
-        if buildings.contains(where: { $0.id == 16 && $0.isComplete }) {
-            return "할머니의 항로 지도 · 첫 번째 표시, 프로스티아"
-        }
-        return compact ? "할머니의 다락방" : "긴 불빛이 온 곳은? · 할머니의 다락방에 단서가 있어요"
-    }
+    static let arrival = "비보 · 첫 손님이 오셨어요! 온실을 완공하면 믹서기로 간식을 만들 수 있어요."
 
     static let recollection = "에스텔 씨가 다락방에서 매일 항로 지도를 펼쳐 보곤 했지."
 
@@ -218,6 +159,32 @@ enum FirstLight {
         case attic = "할머니의 다락방 · 지도와 편지"
 
         var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .note: "할머니의 편지"
+            case .answer: "먼 항로에서 온 답"
+            case .lounge: "손님의 기억"
+            case .attic: "할머니의 항로 지도"
+            }
+        }
+
+        var artwork: String {
+            switch self {
+            case .note: "cutscene-ch1-01"
+            case .answer: "orbit7-gate-3"
+            case .lounge: "orbit7-lounge-3"
+            case .attic: "orbit7-attic-2"
+            }
+        }
+
+        var replay: Cutscene? {
+            switch self {
+            case .note: Cutscene(id: "note", lines: Array(Cutscene.intro.lines.prefix(1)))
+            case .attic: Cutscene.chapter(1)
+            case .answer, .lounge: nil
+            }
+        }
 
         var text: String {
             switch self {

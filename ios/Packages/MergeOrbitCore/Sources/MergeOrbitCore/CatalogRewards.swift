@@ -91,17 +91,29 @@ public struct CatalogDiscovery: Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
     public let artKey: String
-    fileprivate let legacy: Item?
-    fileprivate let series: String
+    public let legacy: Item?
+    fileprivate let series: String?
 
     /// Legacy board representations use their canonical production IDs when one exists.
     static func id(for item: Item) -> String {
         ProductionCatalog.id(forLegacy: item) ?? item.assetName
     }
 
-    public static let entries: [Self] = legacyEntries(for: .miner) + ProductionCatalog.entries.map {
+    private static let seriesEntries: [Self] = legacyEntries(for: .miner) + ProductionCatalog.entries.map {
         Self(id: $0.id, name: $0.name, artKey: $0.artKey, legacy: $0.legacyItem, series: $0.line.rawValue)
     } + legacyEntries(for: .starlight)
+
+    private static let craftedEntries: [Self] = ProcessedItem.allCases.map {
+        Self(id: $0.rawValue, name: $0.displayName, artKey: $0.rawValue, legacy: nil, series: nil)
+    } + ConvertedIngredient.allCases.map {
+        Self(id: $0.rawValue, name: $0.displayName, artKey: $0.rawValue, legacy: nil, series: nil)
+    } + KitchenBoardItem.resultItems.compactMap { item in
+        guard KitchenInputs.requiredCells(for: item.id) != nil,
+              ProcessingMachine.kitchenMachine(for: item.id) != nil else { return nil }
+        return Self(id: item.id, name: item.displayName, artKey: item.artKey, legacy: nil, series: nil)
+    }
+
+    public static let entries = seriesEntries + craftedEntries
 
     private static func legacyEntries(for chain: ItemChain) -> [Self] {
         (1...chain.maximumLevel).map { level in
@@ -111,7 +123,7 @@ public struct CatalogDiscovery: Identifiable, Hashable, Sendable {
     }
 
     static let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
-    fileprivate static let bySeries = Dictionary(grouping: entries, by: \.series)
+    fileprivate static let bySeries = Dictionary(grouping: seriesEntries, by: \.series)
 
     /// One currency per series. Adjacent production lines alternate where possible.
     public static let seriesBonuses: [String: CatalogRewardAmount] = [
@@ -195,7 +207,7 @@ struct CatalogDiscoveryState: Codable, Sendable {
     mutating func record(id: String) {
         guard let entry = CatalogDiscovery.byID[id] else { return }
         if entry.legacy == nil, !productionDiscoveries.insert(id).inserted { return }
-        lastDiscoveries[entry.series] = id
+        if let series = entry.series { lastDiscoveries[series] = id }
     }
 
     mutating func apply(_ offer: CatalogRewardOffer, to claims: inout CatalogRewardClaims) {
@@ -240,7 +252,7 @@ public struct CatalogCollection: Sendable {
         }
 
         for (series, entries) in CatalogDiscovery.bySeries {
-            guard !state.seriesClaims.contains(series), entries.allSatisfy({ found.contains($0.id) }),
+            guard let series, !state.seriesClaims.contains(series), entries.allSatisfy({ found.contains($0.id) }),
                   let bonus = CatalogDiscovery.seriesBonuses[series] else { continue }
             if let old = CatalogDiscovery.oldSeriesByNew[series],
                claims.sections.contains(old) || state.inheritedSections.contains(old) { continue }

@@ -1,4 +1,23 @@
+import Foundation
+
 enum HUDBalanceFormat {
+    static func energy(_ balance: Int) -> String {
+        balance.formatted(.number.locale(Locale(identifier: "ko_KR")))
+    }
+
+    /// Only the board abbreviates energy. Truncate the fractional digits so the label never overstates a balance.
+    static func boardEnergy(_ balance: Int) -> String {
+        guard balance >= 1_000_000 else { return energy(balance) }
+        let digits = String(balance)
+        let unit = (digits.count - 1) / 4
+        let whole = digits.dropLast(unit * 4)
+        var fraction = digits.prefix(3).dropFirst(whole.count)
+        while fraction.last == "0" { fraction.removeLast() }
+        let suffix = ["", "만", "억", "조", "경"][unit]
+        guard let leading = Int(whole) else { return energy(balance) }
+        return energy(leading) + (fraction.isEmpty ? "" : "." + fraction) + suffix
+    }
+
     static func display(_ balance: Int) -> String {
         let magnitude = balance.magnitude
         guard magnitude >= 1_000 else { return String(balance) }

@@ -1,111 +1,6 @@
 import SwiftUI
 import MergeOrbitCore
 
-// MARK: - O2 쿨다운 창
-
-/** 쿨다운 중인 특수 생성기를 탭하면 뜬다. 다이아 즉시 완료, 광고 즉시 완료 (하루 3번) */
-struct CooldownOverlay: View {
-    let store: GameStore
-    let position: BoardPosition
-    let focus: AccessibilityFocusState<CooldownFocus?>.Binding
-    let openConfirmation: (CooldownSkipQuote) -> Void
-    let close: () -> Void
-
-    var body: some View {
-        if case .special(let source) = store.game.board[position], source.totalRemaining > 0,
-           let until = source.cooldownUntil, until > store.now {
-            let left = Int(ceil(until.timeIntervalSince(store.now)))
-            let quote = store.cooldownSkipQuote(for: .overlay, at: store.now)
-            let revision = store.restoreRevision
-            OverlayCard(dismiss: close) {
-                details(source, left: left, cost: quote?.cost)
-            } actions: {
-                VStack(spacing: Theme.Spacing.small) {
-                    if let quote {
-                        Button {
-                            openConfirmation(quote)
-                        } label: {
-                            OverlayActionLabel(title: "즉시 완료", symbol: "bolt.fill")
-                        }
-                        .buttonStyle(ChunkyButtonStyle(tone: .green, height: 56))
-                        .disabled(quote.balance < quote.cost || store.cooldownAdPending)
-                        .accessibilityLabel("다이아 \(quote.cost)개로 즉시 완료")
-                        .accessibilityFocused(focus, equals: .overlay)
-                    }
-
-                    Button {
-                        Task { @MainActor in
-                            guard await store.completeCooldownWithAd(at: position, revision: revision),
-                                  store.restoreRevision == revision,
-                                  store.cooldownPosition == position else { return }
-                            close()
-                            focus.wrappedValue = .info
-                        }
-                    } label: {
-                        Label(store.cooldownAdPending ? "광고 확인 중…" : "광고 보고 즉시 완료",
-                              systemImage: "play.rectangle.fill")
-                            .font(.jua(.subheadline))
-                    }
-                    .buttonStyle(ChunkyButtonStyle(tone: .sky, height: 56))
-                    .disabled(!store.cooldownAdAvailable || store.cooldownAdRemaining == 0
-                              || store.cooldownAdPending || store.pendingRefillID != nil)
-                }
-            }
-            .accessibilityAction(.escape, close)
-        } else {
-            // 그 사이 충전이 끝났거나 생성기를 옮겼다
-            Color.clear.frame(height: 1).onAppear(perform: close)
-        }
-    }
-
-    private func details(_ source: SpecialGenerator, left: Int, cost: Int?) -> some View {
-        VStack(spacing: Theme.Spacing.medium) {
-            ZStack {
-                Circle().fill(ToyPlanetPanels.lavender).padding(7)
-                Circle().stroke(ToyPlanetPanels.lavender, lineWidth: 8)
-                Circle().trim(from: 0, to: max(0.02, 1 - Double(left) / (source.kind == .crate ? 1200 : 600)))
-                    .stroke(ToyPlanetSurface.ink, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Image(source.assetName).resizable().scaledToFit().padding(18)
-            }
-            .frame(width: 88, height: 88)
-            .accessibilityHidden(true)
-
-            Text(source.name).font(.jua(.headline)).accessibilityAddTraits(.isHeader)
-            Text("남은 \(source.totalRemaining)회").font(.jua(.subheadline))
-            Text("다시 충전까지 \(String(format: "%02d:%02d", left / 60, left % 60))")
-                .font(.title3.bold()).monospacedDigit()
-                .accessibilityLabel("다시 충전까지 \(left / 60)분 \(left % 60)초")
-            if let cost {
-                let balance = store.game.station.darkMatter
-                let missing = cost - balance
-                VStack(spacing: Theme.Spacing.compact) {
-                    Image("toy-planet-hud-darkmatter").resizable().scaledToFit()
-                        .frame(width: 28, height: 28).accessibilityHidden(true)
-                    Text("가격 다이아 \(cost.formatted())개")
-                    Text("보유 다이아 \(balance.formatted())개")
-                    if missing > 0 {
-                        Text("다이아가 \(missing.formatted())개 부족해요")
-                            .font(.subheadline.bold())
-                    }
-                }
-                .font(.body.bold()).monospacedDigit()
-                .padding(Theme.Inset.card)
-                .frame(maxWidth: .infinity)
-                .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: Theme.Radius.insetCard))
-                .accessibilityElement(children: .combine)
-            }
-            Text("남은 2분당 다이아 1개 · 최소 5개 · 최대 15개")
-                .font(.caption)
-            Text(store.cooldownAdAvailable
-                 ? "오늘 광고 \(store.cooldownAdRemaining)회 남음"
-                 : "광고 보고 즉시 완료는 준비 중이에요")
-                .font(.caption)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
 // MARK: - O3 레벨업
 
 struct LevelUpOverlay: View {
@@ -113,52 +8,33 @@ struct LevelUpOverlay: View {
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .footnote) private var amountLineHeight: CGFloat = 16
+    @ScaledMetric(relativeTo: .caption2) private var compactAmountSize: CGFloat = 10
     @AccessibilityFocusState(for: .voiceOver) private var titleFocused: Bool
     @State private var shown = false
 
     var body: some View {
-        OverlayCard(dismiss: nil) {
+        ZStack {
+            ModalBackdrop(dismiss: nil)
             VStack(spacing: Theme.Spacing.regular) {
-                Text("\(notice.level)")
-                    .font(Theme.Typography.roundedDigits(48, weight: .black))
-                    .frame(width: 100, height: 100)
-                    .background(ToyPlanetPanels.lavender, in: Circle())
-                    .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
-                    .scaleEffect(shown || reduced ? 1 : 0.4)
-                    .accessibilityHidden(true)
-                ClayTitle(title: "레벨업!")
-                    .accessibilityLabel(notice.accessibilityTitle)
-                    .accessibilityFocused($titleFocused)
-                HStack(spacing: Theme.Spacing.small) {
-                    EnergyIcon(size: 28)
-                    Text(notice.energyFilled ? "에너지 가득! 100" : "에너지 \(notice.energy) 유지")
-                        .font(.subheadline.bold())
+                heading.padding(.horizontal, -11).padding(.bottom, 12)
+                ViewThatFits(in: .vertical) {
+                    rewards.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { rewards.frame(maxWidth: .infinity) }
+                        .scrollBounceBehavior(.basedOnSize)
                 }
-                .padding(Theme.Inset.small)
-                .frame(maxWidth: .infinity)
-                .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
-                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                    ClayTitle(title: "보상", font: .jua(.headline))
-                    let vertical = VStack(spacing: Theme.Spacing.small) {
-                        rewards()
-                    }
-                    if textSize.isAccessibilitySize {
-                        vertical
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: Theme.Spacing.small) {
-                                rewards(horizontal: true)
-                            }
-                            vertical
-                        }
-                    }
-                }
+                Button(action: close) { Text("확인") }
+                    .buttonStyle(VillageMoonSurface.action)
             }
-        } actions: {
-            Button(action: close) {
-                OverlayActionLabel(title: "확인", symbol: "checkmark")
-            }
-            .buttonStyle(ChunkyButtonStyle(tone: .green, height: 56))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(ConsoleModalPlate.ink)
+            .padding(Theme.Inset.panel)
+            .padding(.bottom, Theme.Inset.chip)
+            .frame(maxWidth: 380)
+            .background { ConsoleModalPlate() }
+            .padding(.vertical, Theme.Inset.card)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
         }
         .accessibilityAction(.escape) { close() }
         .onAppear {
@@ -167,28 +43,131 @@ struct LevelUpOverlay: View {
         }
     }
 
-    @ViewBuilder
-    private func rewards(horizontal: Bool = false) -> some View {
-        reward("toy-planet-hud-coin", "금화", "+\(notice.credits.formatted())", horizontal: horizontal)
-        reward("toy-planet-hud-darkmatter", "다이아", "+\(notice.darkMatter.formatted())개", horizontal: horizontal)
-        reward("bonus-capsule-s", "작은 캡슐", "\(notice.capsules.formatted())개", horizontal: horizontal)
+    private var heading: some View {
+        ConsoleModalTitle(title: notice.title, emblem: "toy-planet-hud-star",
+                          closeLabel: "레벨 상승 닫기", close: close) {
+            $0.accessibilityLabel(notice.accessibilityTitle).accessibilityFocused($titleFocused)
+        }
     }
 
-    private func reward(_ asset: String, _ title: LocalizedStringKey, _ amount: String, horizontal: Bool) -> some View {
-        VStack(spacing: Theme.Spacing.tight) {
-            Image(asset).resizable().scaledToFit()
-                .frame(width: 36, height: 36)
-                .accessibilityHidden(true)
-            Text(title).font(Theme.Typography.caption)
-            Text(amount)
-                .font(.subheadline.bold().monospacedDigit())
-                .fixedSize(horizontal: horizontal, vertical: true)
+    private var rewards: some View {
+        VStack(spacing: Theme.Spacing.small) {
+            VStack(spacing: 4) {
+                Image(decorative: "toy-planet-hud-star").resizable().scaledToFit()
+                    .frame(width: 88, height: 88)
+                    .scaleEffect(shown || reduced ? 1 : 0.4)
+                Text("Lv. \(notice.level)").font(.title3.bold())
+            }
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background { VillageMoonHero() }
+            .accessibilityHidden(true)
+
+            let vertical = VStack(spacing: Theme.Spacing.small) {
+                rewardTiles(horizontal: false)
+            }
+            if textSize.isAccessibilitySize {
+                vertical
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    RewardColumns { rewardTiles(horizontal: true) }
+                    RewardColumns { rewardTiles(horizontal: true, amountFont: .caption) }
+                    RewardColumns { rewardTiles(horizontal: true, amountFont: .system(size: compactAmountSize)) }
+                    vertical
+                }
+            }
+            Label {
+                Text("작은 캡슐 ×\(notice.capsules) · 대기 카드에 도착했어요.")
+            } icon: {
+                Image(decorative: "bonus-capsule-s").resizable().scaledToFit().frame(width: 40, height: 40)
+            }
+                .font(.footnote.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(Theme.Inset.small)
+        .padding(.horizontal, Theme.Inset.chip)
+        .padding(.top, Theme.Inset.card)
+        .padding(.bottom, Theme.Inset.small)
         .frame(maxWidth: .infinity)
-        .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
-        .accessibilityElement(children: .combine)
+        .background(ToyPlanetPanels.panelCream, in: RoundedRectangle(cornerRadius: 14))
     }
+
+    private var energyResult: String? {
+        if !notice.energyFilled { return String(localized: "유지") }
+        // Regeneration can finish at the settlement boundary; present the result, not a grant amount.
+        return notice.energy == Energy.maximum ? String(localized: "도달") : nil
+    }
+
+    @ViewBuilder
+    private func rewardTiles(horizontal: Bool, amountFont: Font = .footnote) -> some View {
+        reward("toy-planet-hud-coin", String(localized: "금화"), notice.credits,
+               horizontal: horizontal, amountFont: amountFont)
+        reward("toy-planet-hud-darkmatter", String(localized: "다이아"), notice.darkMatter,
+               horizontal: horizontal, amountFont: amountFont)
+        reward("toy-planet-hud-bolt", String(localized: "에너지"), notice.energy, isEnergy: true, status: energyResult,
+               horizontal: horizontal, amountFont: amountFont)
+    }
+
+    private func reward(_ asset: String, _ title: String, _ count: Int, isEnergy: Bool = false, status: String? = nil,
+                        horizontal: Bool, amountFont: Font) -> some View {
+        let amount = count.formatted()
+        let balance = status.map { "\(amount) \($0)" } ?? amount
+        return VStack(spacing: Theme.Spacing.tight) {
+            Image(decorative: asset).resizable().scaledToFit()
+                .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .fixedSize(horizontal: horizontal, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.hairline) {
+                Text(isEnergy ? amount : "+\(amount)")
+                    .font(amountFont.weight(.heavy).monospacedDigit())
+                if let status {
+                    Text(status).font(.caption2.weight(.semibold))
+                }
+            }
+            .fixedSize(horizontal: horizontal, vertical: true)
+            .frame(minHeight: amountLineHeight)
+            .padding(.horizontal, Theme.Spacing.tight)
+        }
+        .padding(.vertical, Theme.Inset.small)
+        .frame(maxWidth: .infinity)
+        .background {
+            if isEnergy {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(ConsoleModalPlate.metal, lineWidth: 1)
+            } else {
+                Color.clear.clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isEnergy ? Text("정산 후 에너지") : Text("레벨 보상 \(title)"))
+        .accessibilityValue(isEnergy ? Text(balance) : Text("\(amount)개"))
+    }
+
+    private struct RewardColumns: Layout {
+        private let spacing = Theme.Spacing.tight
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            guard !subviews.isEmpty else { return .zero }
+            let gaps = spacing * CGFloat(subviews.count - 1)
+            let minimum = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+            let width = max(proposal.width ?? 0, minimum * CGFloat(subviews.count) + gaps)
+            let column = (width - gaps) / CGFloat(subviews.count)
+            let height = subviews.map { $0.sizeThatFits(.init(width: column, height: nil)).height }.max() ?? 0
+            return CGSize(width: width, height: height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            guard !subviews.isEmpty else { return }
+            let column = (bounds.width - spacing * CGFloat(subviews.count - 1)) / CGFloat(subviews.count)
+            for (index, subview) in subviews.enumerated() {
+                let x = bounds.minX + CGFloat(index) * (column + spacing)
+                subview.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                              proposal: .init(width: column, height: bounds.height))
+            }
+        }
+    }
+
 }
 
 struct LevelUpNotice: Identifiable, Equatable {
@@ -201,8 +180,14 @@ struct LevelUpNotice: Identifiable, Equatable {
     let orderSummaries: [String]
     var id: Int { level }
 
+    var title: String {
+        let start = max(1, level - max(1, capsules) + 1)
+        let levels = (start...level).map(String.init).joined(separator: " · ")
+        return "레벨 \(levels) 달성!"
+    }
+
     var accessibilityTitle: String {
-        (["레벨 \(level) 달성"] + orderSummaries).joined(separator: ", ")
+        ([title] + orderSummaries).joined(separator: ", ")
     }
 
     init(level: Int, energy: Int, energyFilled: Bool, credits: Int? = nil, darkMatter: Int = 5,
@@ -232,33 +217,21 @@ extension Delivery {
 struct BuildCompleteOverlay: View {
     let notice: BuildNotice
     let close: () -> Void
-    @ScaledMetric(relativeTo: .title2) private var titleSize = 22.0
 
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
     @State private var pulse: GatePulse = .waiting
+    @State private var gateSaveFailed = false
+    @Namespace private var gateReplyScrollSpace
     @AccessibilityFocusState(for: .voiceOver) private var focusesTitle: Bool
     @AccessibilityFocusState(for: .voiceOver) private var focusesSignal: Bool
 
+    private let gateSaveFailureMessage = "저장하지 못했어요. 다시 확인해 주세요."
     private let mint = Color(red: 175 / 255, green: 235 / 255, blue: 209 / 255)
 
     var body: some View {
         Group {
-            if notice.lightsLighthouse {
-                LastLightPanel(close: close) { width in
-                    LastLightIllustration(lit: true, width: width)
-                    VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                        Text("등대에 불이 켜졌어요")
-                            .font(Theme.Typography.featureTitle)
-                            .accessibilityAddTraits(.isHeader)
-                        Text("등대 불빛이 저 멀리 닿았어요.").font(.subheadline)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    StarlightAction(title: "새 항로 보기", icon: "sparkles", tone: .gold, action: close)
-                }
-            } else {
-                buildingCelebration
-            }
+            buildingCelebration
         }
         .onChange(of: reduced) { _, value in
             if value && pulse != .ended { pulse = .still }
@@ -298,68 +271,253 @@ struct BuildCompleteOverlay: View {
 
     private var buildingCelebration: some View {
         ZStack {
-            ToyPlanetPanels.panelInk.opacity(0.4)
+            Color(red: 0.13, green: 0.10, blue: 0.26).opacity(0.57)
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
-            VStack(spacing: Theme.Spacing.section) {
-                ViewThatFits(in: .vertical) {
-                    celebration.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { celebration }
+            Group {
+                if notice.resumesFirstGate && !notice.answers {
+                    completionPanel()
+                        .padding(.vertical, Theme.Inset.card)
+                } else if notice.answers || (notice.chapter == 1 && notice.buildingID == 11) {
+                    CompletionPlacement(protectsVillageHUD: notice.answers) {
+                        completionPanel()
+                    }
+                } else {
+                    GeometryReader { geometry in
+                        let compact = geometry.size.height <= 680 || geometry.size.width < 375
+                        CompletionPlacement(protectsVillageHUD: compact) {
+                            completionPanel(compact: compact)
+                        }
+                        .offset(y: (geometry.safeAreaInsets.bottom - geometry.safeAreaInsets.top) / 2)
+                    }
                 }
-                Button(action: close) {
-                    Text("확인")
-                        .font(.jua(.headline))
-                        .padding(.horizontal, Theme.Inset.card)
-                        .padding(.vertical, Theme.Inset.small)
-                        .frame(maxWidth: .infinity, minHeight: 56)
-                        .background(mint, in: RoundedRectangle(cornerRadius: 18))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(ClayPressStyle(depth: 0))
             }
-            .padding(20)
-            .frame(maxWidth: 330)
-            .background { ClayPopupSurface() }
-            .foregroundStyle(ToyPlanetPanels.panelInk)
-            .padding(.horizontal, Theme.Inset.modalMargin)
-            .padding(.vertical, Theme.Inset.card)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape, close)
+            .accessibilityAction(.escape, notice.answers ? acknowledgeGateReply : close)
         }
     }
 
-    private var celebration: some View {
-        VStack(spacing: Theme.Spacing.regular) {
-            if let art = RestorationVillageArt.chapter(notice.chapter),
-               let site = art.sites.first(where: { $0.id == notice.buildingID }) {
-                RestorationThumbnail(art: art, site: site, stage: notice.stage, maximum: notice.maxStage)
-                    .frame(width: 120, height: 120)
-                    .accessibilityHidden(true)
+    private func completionPanel(compact: Bool = false) -> some View {
+        let short = compact && !notice.answers && notice.queued.count == 1
+        return VStack(spacing: short ? 12 : compact ? 8 : 18) {
+            if notice.answers {
+                ViewThatFits(in: .vertical) {
+                    gateReplyPanel(compact: false).fixedSize(horizontal: false, vertical: true)
+                    gateReplyPanel(compact: true).fixedSize(horizontal: false, vertical: true)
+                    gateReplyPanel(compact: true, scrolls: true)
+                }
+            } else {
+                let details = completionDetails(
+                    compact: false, includesHeading: true,
+                    verticalArtSide: short ? 124 : compact && notice.queued.count > 1 ? 68 : 130, short: short,
+                    verticalSpacing: compact ? 8 : 14
+                )
+                ViewThatFits(in: .vertical) {
+                    details.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { details }
+                }
+                Button(action: close) { Text("확인") }
+                    .buttonStyle(short ? compactConfirmStyle : confirmStyle)
+            }
+        }
+        .padding(.horizontal, compact ? 12 : 18)
+        .padding(.top, short ? 2 : 10)
+        .padding(.bottom, compact ? 12 : 20)
+        .frame(maxWidth: 374)
+        .background {
+            if short {
+                Moonlight.panel.overlay(alignment: .top) { Moonlight.header.frame(height: 55) }
+                    .clipShape(.rect(cornerRadius: 26))
+                    .shadow(color: .indigo.opacity(0.25), radius: 10, y: 6)
+            } else { ConsoleModalPlate() }
+        }
+        .foregroundStyle(ToyPlanetPanels.panelInk)
+        .overlayPreferenceValue(GateReplyMoreBelow.self) { moreBelow in
+            if moreBelow {
+                Label("아래로 더 보기", systemImage: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(ConsoleModalPlate.ink)
+                    .frame(height: Theme.Inset.panel)
+                    .padding(.trailing, 20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, compact ? 16 : 20)
+    }
+
+    private func gateReplyPanel(compact: Bool, scrolls: Bool = false) -> some View {
+        VStack(spacing: Theme.Spacing.small) {
+            if scrolls {
+                VStack(spacing: gateSaveFailed ? Theme.Spacing.compact : Theme.Spacing.small) {
+                    completionHeading()
+                    gateReplyScroll(compact: compact)
+                }
+            } else {
+                gateReplyContent(compact: compact, includesHeading: true)
+            }
+            if gateSaveFailed {
+                Text(gateSaveFailureMessage)
+                    .font(.footnote.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(MergeConsoleFrame.cream)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, Theme.Inset.small)
+                    .padding(.vertical, Theme.Inset.compact)
+                    .background(ConsoleModalPlate.navy, in: RoundedRectangle(cornerRadius: Theme.Radius.insetCard))
+                    .onAppear { AccessibilityNotification.Announcement(gateSaveFailureMessage).post() }
+            }
+        }
+    }
+
+    private func gateReplyScroll(compact: Bool) -> some View {
+        ScrollView {
+            gateReplyContent(compact: compact, includesHeading: false,
+                             compactArtSide: gateSaveFailed ? 48 : 76)
+                .background {
+                    GeometryReader { content in
+                        Color.clear.preference(
+                            key: GateReplyContentBottom.self,
+                            value: content.frame(in: .named(gateReplyScrollSpace)).maxY
+                        )
+                    }
+                }
+                .padding(.bottom, gateSaveFailed ? Theme.Spacing.medium : Theme.Inset.modalMargin)
+        }
+        .coordinateSpace(name: gateReplyScrollSpace)
+        .backgroundPreferenceValue(GateReplyContentBottom.self) { contentBottom in
+            GeometryReader { viewport in
+                Color.clear.preference(
+                    key: GateReplyMoreBelow.self,
+                    value: contentBottom.map { $0 > viewport.size.height + 1 } ?? false
+                )
+            }
+        }
+    }
+
+    private struct GateReplyContentBottom: PreferenceKey {
+        static let defaultValue: CGFloat? = nil
+        static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+            value = nextValue() ?? value
+        }
+    }
+
+    private struct GateReplyMoreBelow: PreferenceKey {
+        static let defaultValue = false
+        static func reduce(value: inout Bool, nextValue: () -> Bool) {
+            let hasMore = nextValue()
+            value = value || hasMore
+        }
+    }
+
+    private func gateReplyContent(compact: Bool, includesHeading: Bool, compactArtSide: CGFloat = 76) -> some View {
+        VStack(spacing: compact ? Theme.Spacing.small : Theme.Spacing.regular) {
+            completionDetails(compact: compact, includesHeading: includesHeading, compactArtSide: compactArtSide)
+            Button(action: acknowledgeGateReply) { Text(gateSaveFailed ? "다시 저장" : "확인") }
+                .buttonStyle(confirmStyle)
+                .padding(.horizontal, includesHeading ? 0 : Theme.Inset.small)
+        }
+    }
+
+    private func acknowledgeGateReply() {
+        guard scenePhase == .active else { return }
+        close()
+        // A successful save removes this notice. If it stays open, explain why.
+        gateSaveFailed = true
+    }
+
+    private struct CompletionPlacement: Layout {
+        let protectsVillageHUD: Bool
+
+        // VillageScreen puts the 44pt HUD at y=4. HUDProfile's level badge extends 13pt below it.
+        private let hudBottom: CGFloat = Theme.Spacing.tight + Theme.Touch.minimum + 13
+
+        // Matches VillageNavigationBar.Layout's 56pt rail and its small bottom inset.
+        private let bottomClearance: CGFloat = 56 + 2 * Theme.Spacing.small
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            if let width = proposal.width, let height = proposal.height {
+                return CGSize(width: width, height: height)
+            }
+            return proposal.replacingUnspecifiedDimensions(
+                by: subviews.first?.sizeThatFits(proposal) ?? .zero
+            )
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            guard let panel = subviews.first else { return }
+            let compactHeight = bounds.height < 630
+            let top = bounds.minY + (protectsVillageHUD && !compactHeight ? hudBottom + Theme.Spacing.small : 4)
+            let bottom = bounds.maxY - (compactHeight ? 4 : bottomClearance)
+            let panelProposal = ProposedViewSize(width: bounds.width, height: max(0, bottom - top))
+            let halfHeight = panel.sizeThatFits(panelProposal).height / 2
+            let centerY = max(top + halfHeight, min(bounds.midY, bottom - halfHeight))
+            panel.place(at: CGPoint(x: bounds.midX, y: centerY), anchor: .center, proposal: panelProposal)
+        }
+    }
+
+    private var confirmStyle: ClayActionStyle {
+        var style = VillageMoonSurface.action
+        style.height = 56
+        return style
+    }
+
+    private var compactConfirmStyle: ClayActionStyle {
+        var style = VillageMoonSurface.action
+        style.height = 46
+        style.labelFont = .system(.body, weight: .heavy)
+        return style
+    }
+
+    private func completionHeading(short: Bool = false) -> some View {
+        ConsoleModalTitle(title: notice.lightsLighthouse ? "새 항로 발견" : notice.stage == notice.maxStage ? "건설 완료" : "수리 완료",
+                          emblem: "clay-check", closeLabel: "건설 안내 닫기", headingSize: short ? 21 : 26,
+                          close: notice.answers ? acknowledgeGateReply : close) {
+            $0.accessibilityFocused($focusesTitle)
+        }
+        .padding(.horizontal, -7)
+        .padding(.bottom, short ? 4 : 14)
+    }
+
+    private func completionArt(side: CGFloat) -> some View {
+        VStack(spacing: 4) {
+            if notice.lightsLighthouse {
+                Image(decorative: "village-ch7-lighthouse-top-3").resizable().scaledToFit().frame(height: 147)
             } else if let art = notice.art(stage: notice.stage) {
-                Image(art).resizable().scaledToFit()
-                    .frame(width: 120, height: 120)
-                    .accessibilityHidden(true)
+                Image(decorative: art).resizable().scaledToFit()
+                    .frame(width: side, height: side)
             }
-            HStack(spacing: Theme.Spacing.medium) {
-                Text("\(notice.fromStage)")
-                Image(systemName: "arrow.right")
-                Text("\(notice.stage)")
+            Text(notice.lightsLighthouse ? "라스트 라이트" : "\(notice.name)　\(notice.stage) / \(notice.maxStage)")
+                .villageFont(22, black: true).multilineTextAlignment(.center)
+                .accessibilityLabel("\(notice.name), \(notice.fromStage)단계에서 \(notice.stage)단계로 수리 완료")
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background { VillageMoonHero() }
+    }
+
+    private func completionDetails(
+        compact: Bool, includesHeading: Bool, compactArtSide: CGFloat = 76,
+        verticalArtSide: CGFloat = 120, short: Bool = false, verticalSpacing: CGFloat = Theme.Spacing.small
+    ) -> some View {
+        VStack(spacing: compact ? Theme.Spacing.tight : verticalSpacing) {
+            if includesHeading { completionHeading(short: short) }
+            completionArt(side: compact ? compactArtSide : verticalArtSide)
+            if let unlock = notice.lightsLighthouse ? "등대 너머로 길이 이어져요." : notice.unlock {
+                Text(unlock).font(.subheadline.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.center)
+                    .padding(10).frame(maxWidth: .infinity, minHeight: 44)
+                    .background(Color.yellow.opacity(0.19), in: RoundedRectangle(cornerRadius: 12))
             }
-            .font(.title3.bold().monospacedDigit())
-            .padding(.horizontal, 18)
-            .padding(.vertical, Theme.Inset.compact)
-            .background(Theme.Palette.lavender, in: Capsule())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(notice.fromStage)단계에서 \(notice.stage)단계")
-            Text("\(notice.name) \(notice.stage)단계 완성!")
-                .font(.jua(titleSize))
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityFocused($focusesTitle)
+            ForEach(notice.queued, id: \.self) { reward in
+                VillageDeliveryRow(reward: reward, short: short)
+            }
             if notice.answers {
                 let signal: GatePulse = notice.resumesFirstGate || reduced ? .still : pulse
-                VStack(spacing: Theme.Spacing.medium) {
+                VStack(spacing: compact ? Theme.Spacing.small : Theme.Spacing.medium) {
                     Text("유리 · \(FirstLight.greeting)")
                     HStack {
                         Image(systemName: "lightbulb.fill").opacity(signal.lamp ? 1 : 0.38)
@@ -371,11 +529,11 @@ struct BuildCompleteOverlay: View {
                     .font(.subheadline.bold())
                     .padding(.horizontal, Theme.Inset.small)
                     .padding(.vertical, Theme.Inset.compact)
-                    .foregroundStyle(.yellow)
-                    .background(ToyPlanetPanels.panelInk, in: Capsule())
+                    .foregroundStyle(ToyPlanetPanels.panelInk)
+                    .background(ToyPlanetPanels.lavender, in: Capsule())
                     .overlay(alignment: .bottom) {
                         if signal == .still || signal == .ended {
-                            LightMarks(answer: true).foregroundStyle(.yellow)
+                            LightMarks(answer: true).foregroundStyle(.orange)
                                 .padding(.horizontal, 26)
                         }
                     }
@@ -397,57 +555,218 @@ struct BuildCompleteOverlay: View {
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let unlock = notice.unlock {
-                HStack(spacing: Theme.Spacing.medium) {
-                    VillageClayIcon("clay-check", symbol: "lock.open.fill")
-                        .frame(width: 28, height: 28)
-                    VStack(alignment: .leading, spacing: Theme.Spacing.hairline) {
-                        Text("해금").font(Theme.Typography.captionSmall)
-                        Text(unlock).font(.subheadline.bold())
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(Theme.Inset.card)
-                .background(Theme.Palette.lavender, in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityElement(children: .combine)
-            }
         }
         .frame(maxWidth: .infinity)
     }
 }
 
-/// An optional, read-only sheet. No game store, cutscene player or reward callbacks.
+private struct VillageDeliveryRow: View {
+    let reward: ItemCardReward
+    let short: Bool
+
+    private var name: String {
+        switch reward {
+        case .item(let item): item.name
+        case .special(let source): source.kind == .crate ? "\(source.name) Lv.\(source.level)" : source.name
+        case .processingMachine(let machine): machine.displayName
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                switch reward {
+                case .item(let item): ItemArt(name: item.assetName)
+                case .special(let source): ItemArt(name: source.assetName)
+                case .processingMachine(let machine): ProcessingMachineArt(machine: machine)
+                }
+            }
+            .frame(width: short ? 40 : 52, height: short ? 40 : 52).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).villageFont(17, black: true)
+                Text("대기 카드에 도착했어요.").villageFont(14)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(9)
+        .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Replaying an earned clue has no access to the store or settlement callbacks.
 struct FirstLightReader: View {
     let clues: [FirstLight.Clue]
+    var gate: Building? = nil
     let close: () -> Void
+    @State private var selected: FirstLight.Clue?
+    @AccessibilityFocusState private var returnFocus: FirstLight.Clue?
     @AccessibilityFocusState(for: .voiceOver) private var focusesHeading: Bool
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.medium) {
-            ClayPopupHeader(close: CloseButton(label: "지난 단서 닫기", action: close)) {
-                ClayTitle(title: "지난 단서")
-                    .accessibilityFocused($focusesHeading)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                    ForEach(clues) { clue in
-                        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                            Text(clue.rawValue).font(.headline).accessibilityAddTraits(.isHeader)
-                            Text(clue.text).font(.body).lineSpacing(4)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(Theme.Inset.panel)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background { ClaySurface(radius: Theme.Radius.card, tone: .cream) }
+        ZStack {
+            ModalBackdrop(dismiss: nil)
+            if let selected, let scene = selected.replay {
+                CutscenePlayer(scene: scene, finish: back)
+            } else {
+                VStack(spacing: 14) {
+                    ConsoleModalTitle(title: selected?.title ?? "지난 단서", emblem: "clay-catalog",
+                                      closeLabel: selected == nil ? "지난 단서 닫기" : "목록으로", close: back) {
+                        $0.accessibilityFocused($focusesHeading)
+                    }
+                    .padding(.horizontal, -11).padding(.bottom, 12)
+                ViewThatFits(in: .vertical) {
+                        entries.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { entries }
+                    }
+                    if selected != nil {
+                        Button("확인", action: back).buttonStyle(VillageMoonSurface.action)
                     }
                 }
-                .padding(.bottom, Theme.Inset.panel)
+                .foregroundStyle(ConsoleModalPlate.ink)
+                .padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 18)
+                .frame(maxWidth: selected == .answer ? 374 : 408)
+                .background { ConsoleModalPlate() }.padding(16)
+                .onAppear { focusesHeading = true }
             }
         }
-        .padding(Theme.Inset.panel)
-        .foregroundStyle(ToyPlanetSurface.ink)
-        .accessibilityAction(.escape, close)
-        .onAppear { focusesHeading = true }
+        .accessibilityAction(.escape, back)
+    }
+
+    private func back() {
+        guard let selected else { close(); return }
+        self.selected = nil
+        returnFocus = selected
+    }
+
+    private var entries: some View {
+        VStack(spacing: 10) {
+            if let selected {
+                if selected == .answer {
+                    VStack(spacing: 4) {
+                        Image(decorative: selected.artwork).resizable().scaledToFit().frame(height: 115)
+                        if let gate, gate.isComplete {
+                            Text("\(gate.name)　\(gate.stage) / \(gate.maxStage)").villageFont(22, black: true)
+                        } else {
+                            Text("도킹 게이트　3 / 3").villageFont(22, black: true)
+                        }
+                    }
+                    .padding(.vertical, 10).frame(maxWidth: .infinity)
+                    .background { VillageMoonHero() }
+                    Text("✦　손님을 맞이할 수 있어요").font(.body.bold())
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Color.yellow.opacity(0.19), in: RoundedRectangle(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("유리").font(.headline.bold())
+                        Text(FirstLight.greeting).font(.subheadline)
+                        Text(FirstLight.reply).font(.body.bold())
+                        Text(FirstLight.signal).font(.footnote.bold()).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Image(decorative: selected.artwork).resizable().scaledToFit()
+                        .frame(height: 132).frame(maxWidth: .infinity)
+                        .background { VillageMoonHero() }
+                    statement(selected.text)
+                }
+            } else {
+                ForEach(clues) { clue in
+                    Button {
+                        returnFocus = nil
+                        selected = clue
+                        focusesHeading = true
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(decorative: clue.artwork).resizable().scaledToFit()
+                                .frame(width: 50, height: 50).clipShape(.rect(cornerRadius: 10))
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(clue.title).font(.headline)
+                                Text(clue.rawValue).font(.caption)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption.bold())
+                        }
+                        .padding(10)
+                        .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityFocused($returnFocus, equals: clue)
+                }
+            }
+        }
+    }
+
+    private func statement(_ text: String) -> some View {
+        let paragraphs = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        return VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            ForEach(paragraphs.indices, id: \.self) { index in
+                let words = paragraphs[index].split(whereSeparator: \.isWhitespace)
+                StatementLines {
+                    Text(verbatim: " ").hidden()
+                    if words.isEmpty {
+                        Text(verbatim: " ")
+                    }
+                    ForEach(words.indices, id: \.self) { word in
+                        Text(verbatim: String(words[word]))
+                            .lineSpacing(Theme.Spacing.tight)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .font(.body)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: text))
+        .accessibilityAddTraits(.isStaticText)
+    }
+
+    private struct StatementLines: Layout {
+        private struct Word {
+            let origin: CGPoint
+            let proposal: ProposedViewSize
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            arrange(width: proposal.width ?? .infinity, subviews: subviews).size
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let layout = arrange(width: bounds.width, subviews: subviews)
+            for (view, word) in zip(subviews.dropFirst(), layout.words) {
+                view.place(at: CGPoint(x: bounds.minX + word.origin.x, y: bounds.minY + word.origin.y),
+                           anchor: .topLeading, proposal: word.proposal)
+            }
+        }
+
+        private func arrange(width: CGFloat, subviews: Subviews) -> (size: CGSize, words: [Word]) {
+            // Use the same font to measure spaces and whole words. An oversize word
+            // receives the line's width so Text can wrap it without shrinking.
+            let space = subviews.first?.sizeThatFits(.unspecified).width ?? 0
+            var right: CGFloat = 0
+            var top: CGFloat = 0
+            var lineHeight: CGFloat = 0
+            var usedWidth: CGFloat = 0
+            var words: [Word] = []
+            for view in subviews.dropFirst() {
+                let natural = view.sizeThatFits(.unspecified)
+                let proposal: ProposedViewSize = natural.width > width
+                    ? .init(width: width, height: nil) : .unspecified
+                let size = proposal.width == nil ? natural : view.sizeThatFits(proposal)
+                var left = right == 0 ? 0 : right + space
+                if right > 0 && left + size.width > width {
+                    top += lineHeight + Theme.Spacing.tight
+                    right = 0
+                    lineHeight = 0
+                    left = 0
+                }
+                words.append(Word(origin: CGPoint(x: left, y: top), proposal: proposal))
+                right = left + size.width
+                lineHeight = max(lineHeight, size.height)
+                usedWidth = max(usedWidth, right)
+            }
+            return (CGSize(width: usedWidth, height: top + lineHeight), words)
+        }
     }
 }
 
@@ -483,6 +802,7 @@ struct BuildNotice: Identifiable, Equatable {
     let id = UUID()
     let restoreRevision: Int
     var resumesFirstGate = false
+    var queued: [ItemCardReward] = []
     let chapter: Int
     let buildingID: Int
     let name: String
@@ -507,21 +827,14 @@ struct CutscenePlayer: View {
     var hidesStatusBar = true
     let finish: () -> Void
     @State private var index = 0
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-    @ScaledMetric(relativeTo: .body) private var dialogueSize: CGFloat = 17
-    @ScaledMetric(relativeTo: .subheadline) private var labelSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .body) private var dialogueSize: CGFloat = 18
+    @ScaledMetric(relativeTo: .subheadline) private var labelSize: CGFloat = 17
 
     var body: some View {
         let line = scene.lines[index]
-        Group {
-            if scene.id == "ch7" {
-                lastLightCutscene(line)
-            } else {
-                standardCutscene(line)
-            }
-        }
+        standardCutscene(line)
         .task(id: voiceOverEnabled ? nil : index) {
             guard !voiceOverEnabled, let interval = scene.autoAdvanceInterval else { return }
             try? await Task.sleep(for: interval)
@@ -533,177 +846,94 @@ struct CutscenePlayer: View {
         .accessibilityAction(named: "다음 대사", advance)
     }
 
-    private func lastLightCutscene(_ line: Cutscene.Line) -> some View {
-        let isLastLine = index == scene.lines.count - 1
-        return LastLightPanel(closeLabel: "컷신 건너뛰기", close: finish) { width in
-            Button(action: advance) {
-                Image(decorative: line.image)
-                    .resizable().scaledToFill()
-                    .frame(width: width, height: width * 0.95)
-                    .clipped()
-                    .clipShape(.rect(cornerRadius: 18))
-                    .contentShape(.rect(cornerRadius: 18))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(line.caption)
-            .accessibilityHint(isLastLine ? "마을로 돌아가기" : "다음 대사")
-            .id(line.image)
-            .transition(.opacity)
-
-            VStack(alignment: .leading, spacing: Theme.Spacing.compact) {
-                if line.image == "cutscene-ch7-02" {
-                    ClayTitle(title: "새 항로가 보여요", font: .jua(25))
-                }
-                Text(line.speaker.title).font(.jua(labelSize))
-                dialogueText(line)
-                if isLastLine {
-                    Label("챕터 보상 · 다이아 30", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.semibold))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            StarlightAction(title: isLastLine ? "마을로 돌아가기" : "다음 대사",
-                            icon: isLastLine ? "house" : "chevron.right", tone: .green, action: advance)
-                .accessibilityValue("대사 진행 \(index + 1) / \(scene.lines.count)")
-
-        }
-    }
-
     private func standardCutscene(_ line: Cutscene.Line) -> some View {
         GeometryReader { proxy in
-            ZStack(alignment: .bottom) {
-                Color(red: 0.05, green: 0.06, blue: 0.15).ignoresSafeArea()
-                // 그림은 3:4. 아래 25%는 대사 상자 자리
-                Image(line.image).resizable().scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.width * 4 / 3)
-                    .clipped()
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .id(line.image)
-                    .transition(.opacity)
-                    .accessibilityLabel(line.caption)
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(spacing: Theme.Spacing.small) {
-                        HStack {
-                            Spacer()
-                            skipButton
-                        }
-                        Spacer(minLength: 0)
-                        scrollableDialogue(line, height: proxy.size.height * 0.5)
-                    }
-                    .padding(.horizontal, Theme.Inset.small)
-                    .padding(.vertical, Theme.Inset.compact)
-                } else {
-                    dialogue(line)
-                }
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if !dynamicTypeSize.isAccessibilitySize { advance() }
-        }
-        .overlay(alignment: .topTrailing) {
-            if !dynamicTypeSize.isAccessibilitySize {
-                skipButton.padding(.trailing, 14).padding(.top, Theme.Inset.chip)
-            }
-        }
-    }
-
-    private func dialogue(_ line: Cutscene.Line) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
-            speaker(line)
-                .offset(y: -26).padding(.bottom, -26)
-            dialogueText(line)
-            HStack {
-                progress
-                Spacer()
-                Image(systemName: "arrowtriangle.down.fill").foregroundStyle(ToyPlanetSurface.ink).font(.caption)
-            }
-        }
-        .padding(.horizontal, Theme.Inset.modalMargin).padding(.top, 20).padding(.bottom, Theme.Inset.panel)
-        .frame(maxWidth: .infinity, minHeight: 170, alignment: .topLeading)
-        .background { ClaySurface(radius: 20) }
-        .padding(.horizontal, Theme.Inset.small).padding(.bottom, Theme.Inset.compact)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(speakerTitle(line)): \(line.text)")
-        .accessibilityHint("두 번 탭하면 다음 대사")
-        .accessibilityAddTraits(.isButton)
-    }
-
-    private var skipButton: some View {
-        Button(action: finish) {
-            OverlayActionLabel(title: "건너뛰기", symbol: "chevron.forward.2")
-        }
-        .buttonStyle(ChunkyButtonStyle(tone: .sky))
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel("컷신 건너뛰기")
-    }
-
-    private func scrollableDialogue(_ line: Cutscene.Line, height: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
-                    speaker(line)
-                    dialogueText(line)
-                }
-                .padding(.horizontal, Theme.Inset.modalMargin)
-                .padding(.vertical, 14)
-            }
-            .id(index)
-            .frame(maxHeight: height)
-
-            HStack(spacing: Theme.Spacing.small) {
-                progress
-                    .accessibilityLabel("대사 진행 \(index + 1) / \(scene.lines.count)")
-                Spacer(minLength: 0)
+            let short = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom <= 730
+            ZStack {
                 Button(action: advance) {
-                    OverlayActionLabel(title: "다음", symbol: "chevron.right")
+                    Image(decorative: line.image).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom)
+                        .clipped().contentShape(Rectangle())
+                        .id(line.image).transition(.opacity)
                 }
-                .buttonStyle(ChunkyButtonStyle(tone: .green))
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel("다음 대사")
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .offset(y: (proxy.safeAreaInsets.bottom - proxy.safeAreaInsets.top) / 2)
+                .buttonStyle(.plain)
+                .accessibilityLabel(line.caption)
+                .accessibilityHint("다음 대사")
+
+                VStack(spacing: 8) {
+                    HStack {
+                        Spacer()
+                        Button(action: finish) {
+                            Text("건너뛰기").villageFont(short ? 16 : 20)
+                                .padding(.horizontal, 12).frame(minHeight: short ? 46 : 56)
+                                .background { VillageMoonSurface() }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                            .accessibilityLabel("컷신 건너뛰기")
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: short ? 8 : 14) {
+                        ViewThatFits(in: .vertical) {
+                            dialogue(line, short: short).fixedSize(horizontal: false, vertical: true)
+                            ScrollView { dialogue(line, short: short) }.id(index)
+                        }
+                        HStack {
+                            HStack(spacing: 6) {
+                                ForEach(0..<scene.lines.count, id: \.self) { step in
+                                    Circle().strokeBorder(lineWidth: 1.5)
+                                        .background(Circle().fill(step == index ? ToyPlanetPanels.panelInk : .clear))
+                                        .frame(width: 12, height: 12)
+                                }
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("대사 진행 \(index + 1) / \(scene.lines.count)")
+                            Spacer()
+                            Button(index + 1 == scene.lines.count ? "확인" : "다음", action: advance)
+                                .buttonStyle(advanceStyle(short))
+                                .frame(width: proxy.size.width * 0.49)
+                        }
+                    }
+                    .padding(short ? 13 : 20)
+                    .background(Moonlight.panel, in: RoundedRectangle(cornerRadius: 26))
+                    .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(Color(red: 0.10, green: 0.42, blue: 0.75), lineWidth: 2) }
+                    .frame(maxHeight: proxy.size.height * 0.64, alignment: .bottom)
+                }
+                .padding(.horizontal, proxy.size.width * 0.045)
+                .padding(.top, max(0, (short ? 0.06 * proxy.size.height : 57) - proxy.safeAreaInsets.top))
+                .padding(.bottom, max(8, (short ? 0.05 * proxy.size.height : 46) - proxy.safeAreaInsets.bottom))
+                .foregroundStyle(ToyPlanetPanels.panelInk)
             }
-            .padding(.horizontal, Theme.Inset.card)
-            .padding(.vertical, Theme.Inset.chip)
-            .background(ToyPlanetSurface.cream)
         }
-        .background { ClaySurface(radius: 20) }
-        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .accessibilityAction(.escape, finish)
+    }
+
+    private func advanceStyle(_ short: Bool) -> ClayActionStyle {
+        var style = VillageMoonSurface.action
+        if short {
+            style.height = 46
+            style.labelFont = .system(.body, weight: .heavy)
+        }
+        return style
+    }
+
+    private func dialogue(_ line: Cutscene.Line, short: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(speakerTitle(line)).font(.system(size: labelSize + 5, weight: .black))
+            Text(line.text).font(.system(size: dialogueSize * (short ? 0.88 : 1), weight: .heavy))
+                .tracking(-0.5).lineSpacing(short ? 4 : 6).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: short ? 84 : 106, alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+        .task(id: index) {
+            if voiceOverEnabled { AccessibilityNotification.Announcement("\(speakerTitle(line)). \(line.text)").post() }
+        }
     }
 
     private func speakerTitle(_ line: Cutscene.Line) -> String {
         scene.id == "intro" && line.speaker == .yuri ? "유리 · 신입 운송업자" : line.speaker.title
-    }
-
-    private func speaker(_ line: Cutscene.Line) -> some View {
-        HStack(spacing: Theme.Spacing.small) {
-            Text(speakerTitle(line))
-            if scene.id == "intro" && index == 0 {
-                LightMarks(answer: false)
-            } else if scene.id == "ch1" {
-                LightMarks(answer: true).frame(width: 64)
-            }
-        }
-        .font(.jua(labelSize))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 18).padding(.vertical, 5)
-        .background(line.speaker.tint, in: Capsule())
-    }
-
-    private func dialogueText(_ line: Cutscene.Line) -> some View {
-        Text(line.text)
-            .font(.system(size: dialogueSize, weight: .semibold, design: .rounded))
-            .foregroundStyle(Theme.Palette.ink)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var progress: some View {
-        Capsule().fill(ToyPlanetPanels.lavender).frame(width: 40, height: 4)
-            .overlay(alignment: .leading) {
-                Capsule().fill(ToyPlanetSurface.ink)
-                    .frame(width: 40 * CGFloat(index + 1) / CGFloat(scene.lines.count), height: 4)
-            }
     }
 
     private func advance() {
@@ -740,64 +970,173 @@ struct AffinityOverlay: View {
     }
 
     var body: some View {
-        OverlayCard(dismiss: nil) {
-            VStack(spacing: Theme.Spacing.regular) {
-                GuestPortrait(name: guest.name).frame(width: 104, height: 104)
-                    .background(ToyPlanetPanels.lavender, in: Circle())
-                    .overlay(Circle().strokeBorder(ToyPlanetSurface.edge))
-                    .accessibilityHidden(true)
-                Text(guest.name)
-                    .font(.jua(.title2))
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityFocused($titleFocused)
-                Text(movedIn ? "\(guest.name)이(가) 마을에 입주했어요!" : "호감도 \(stage)단계")
-                    .font(.headline)
-                Hearts(stage: stage, size: 20)
-                if let story = guest.story(stage: stage), !story.isEmpty {
-                    Label {
-                        Text(story).font(.body.weight(.semibold))
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "quote.opening").accessibilityHidden(true)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .padding(Theme.Inset.card)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ToyPlanetPanels.lavender, in: RoundedRectangle(cornerRadius: Theme.Radius.tile))
-                }
-                if movedIn {
-                    Text("\(guest.name) 주문 금화 +\(Affinity.residentBonusPercent)%")
-                        .font(.subheadline.bold())
-                }
-            }
-        } actions: {
-            if movedIn, let goToVillage {
-                let layout = textSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(spacing: Theme.Spacing.small))
-                    : AnyLayout(HStackLayout(spacing: Theme.Spacing.small))
-                layout {
-                    Button(action: goToVillage) {
-                        OverlayActionLabel(title: "마을", symbol: "house.fill")
-                    }
-                    .buttonStyle(ChunkyButtonStyle(tone: .green, height: 56))
-                    .accessibilityLabel("마을로 가기")
-                    Button(action: close) {
-                        OverlayActionLabel(title: "닫기", symbol: "xmark")
-                    }
-                    .buttonStyle(ChunkyButtonStyle(tone: .sky, height: 56))
-                }
-            } else {
-                Button(action: close) {
-                    OverlayActionLabel(title: "확인", symbol: "checkmark")
-                }
-                .buttonStyle(ChunkyButtonStyle(tone: .green, height: 56))
+        ZStack {
+            ModalBackdrop(dismiss: nil)
+            GeometryReader { viewport in
+                // The board already allocates a centered, inset viewport; the village fills its viewport.
+                let available = viewport.size.width
+                let margin = goToVillage == nil ? max(Theme.Inset.modalMargin, available / 16) : 0
+                let width = min(380, max(0, available - 2 * margin))
+                // Keep the artwork scale independent of whether the frame uses the host's full allocation.
+                let artBudget = min(340, available - 2 * Theme.Inset.modalMargin)
+                let artSide = 170 + max(0, artBudget - 280) / 3
+                panel(width: width, artSide: artSide)
+                    .padding(.vertical, Theme.Inset.card)
+                    .frame(width: viewport.size.width, height: viewport.size.height)
             }
         }
+        .accessibilityAction(.escape, close)
         .task(id: scenePhase == .active && voiceOver) {
             guard scenePhase == .active, voiceOver else { return }
             await Task.yield()
             guard !Task.isCancelled, isCurrent() else { return }
             titleFocused = true
+        }
+    }
+
+    private func panel(width: CGFloat, artSide: CGFloat) -> some View {
+        VStack(spacing: movedIn ? Theme.Spacing.medium : Theme.Spacing.regular) {
+            heading.padding(.horizontal, -11).padding(.bottom, 12)
+            ViewThatFits(in: .vertical) {
+                noticeContent(artSide: artSide).fixedSize(horizontal: false, vertical: true)
+                ScrollView { noticeContent(artSide: artSide) }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
+            actions
+        }
+        .multilineTextAlignment(.center)
+        .foregroundStyle(ConsoleModalPlate.ink)
+        .padding(16)
+        .padding(.bottom, 4)
+        .frame(width: width)
+        .background { ConsoleModalPlate() }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var heading: some View {
+        ConsoleModalTitle(title: movedIn ? "입주했어요!" : "호감도 상승",
+                          emblem: "clay-picnic", closeLabel: "손님 안내 닫기", close: close) {
+            $0.accessibilityFocused($titleFocused)
+        }
+    }
+
+    private func noticeContent(artSide: CGFloat) -> some View {
+        VStack(spacing: 8) {
+            VStack(spacing: movedIn ? Theme.Spacing.compact : Theme.Spacing.small) {
+                Group {
+                    if movedIn {
+                        residentPortrait(side: artSide)
+                    } else {
+                        GuestPortrait(name: guest.name)
+                            .frame(width: 112, height: 112)
+                    }
+                }
+                .accessibilityHidden(true)
+
+                Text(guest.name)
+                    .font(.headline.monospacedDigit())
+                    .fixedSize(horizontal: false, vertical: true)
+
+            }
+            .padding(.horizontal, Theme.Inset.small)
+            .padding(.top, movedIn ? Theme.Inset.compact : Theme.Inset.small)
+            .padding(.bottom, movedIn ? Theme.Inset.card : Theme.Inset.small)
+            .frame(maxWidth: .infinity)
+            .background { VillageMoonHero() }
+
+            Hearts(stage: stage, size: 20)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.yellow.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("호감도 \(stage)단계")
+
+            if let story = guest.story(stage: stage), !story.isEmpty {
+                Text(story)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, Theme.Inset.card)
+                .padding(.vertical, movedIn ? Theme.Inset.small : Theme.Inset.card)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(ToyPlanetPanels.panelCream, in: RoundedRectangle(cornerRadius: 12))
+            }
+
+            if movedIn {
+                Text("\(guest.name) 주문 금화 +\(Affinity.residentBonusPercent)%")
+                    .font(.subheadline.bold().monospacedDigit())
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func residentPortrait(side: CGFloat) -> some View {
+        let ink = Self.portraitInk(named: "guest-\(guest.id)")
+        let height = (ink.upperBound - ink.lowerBound) * side + 2 * Theme.Inset.compact
+        let offset = Theme.Inset.compact - ink.lowerBound * side + (side - height) / 2
+        return GuestFullBody(guest: guest)
+            .frame(width: side, height: side)
+            .offset(y: offset)
+            .frame(height: height)
+            .allowsHitTesting(false)
+    }
+
+    @MainActor private static var portraitBounds: [String: ClosedRange<CGFloat>] = [:]
+
+    // Measure the visible rows inside the scaled-to-fit square, without cropping the original image.
+    private static func portraitInk(named name: String) -> ClosedRange<CGFloat> {
+        if let cached = portraitBounds[name] { return cached }
+        guard let image = UIImage(named: name)?.cgImage else { return 0...1 }
+        let width = image.width
+        let height = image.height
+        let stride = width * 4
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: stride, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0...1 }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var top = height
+        var bottom = 0
+        for row in 0..<height {
+            let alpha = row * stride + 3
+            if (0..<width).contains(where: { pixels[alpha + $0 * 4] >= 128 }) {
+                top = min(top, row)
+                bottom = row + 1
+            }
+        }
+        guard bottom > top else { return 0...1 }
+        let side = CGFloat(max(width, height))
+        let letterbox = (side - CGFloat(height)) / 2
+        let bounds = ((CGFloat(top) + letterbox) / side)...((CGFloat(bottom) + letterbox) / side)
+        portraitBounds[name] = bounds
+        return bounds
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if movedIn, let goToVillage {
+            let layout = textSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: 8))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Button(action: close) {
+                    Text("닫기")
+                        .font(.subheadline.weight(.heavy))
+                        .foregroundStyle(ToyPlanetPanels.panelInk)
+                        .frame(minWidth: Theme.Touch.minimum, maxWidth: .infinity,
+                               minHeight: Theme.Touch.minimum)
+                        .background {
+                            VillageMoonSurface()
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(ClayPressStyle(depth: 1))
+                Button(action: goToVillage) { Text("마을") }
+                    .buttonStyle(VillageMoonSurface.action)
+                    .accessibilityLabel("마을로 가기")
+            }
+        } else {
+            Button(action: close) { Text("닫기") }
+                .buttonStyle(ClayActionStyle(tone: .action, height: 52, surfaceTone: .cream))
         }
     }
 }
@@ -817,369 +1156,96 @@ struct WarpMap: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     private let planets = ["오빗 7호", "프로스티아", "버던", "네불라 하버", "볼타라", "에코", "라스트 라이트"]
-    private let planetColumns: [CGFloat] = [0.26, 0.70, 0.35, 0.76, 0.24, 0.65, 0.31]
-    private let planetDiameter: CGFloat = 76
-    private let currentPlanetDiameter: CGFloat = 88
-    private let planetTopSpace: CGFloat = 64
-    private let planetTileHeight: CGFloat = 140
-    private let spaceShade = Color(red: 32 / 255, green: 23 / 255, blue: 81 / 255)
-    private let routeMint = Color(red: 0.39, green: 0.92, blue: 0.72)
+    @State private var inspected: Int?
+
+    private var location: Int { visitingChapter ?? chapter }
+
+    private var hint: String {
+        guard let inspected else { return revisitHint }
+        let destination = planets[inspected - 1]
+        if inspected > chapter { return "\(destination) · 이전 행성의 시설을 모두 완공하세요." }
+        if inspected == location { return "\(destination) · 현재 위치" }
+        return revisitHint
+    }
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.small) {
-            HStack(spacing: Theme.Spacing.medium) {
-                Color.clear
-                    .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
-                    .accessibilityHidden(true)
-                Text("워프 지도")
-                    .font(.jua(22))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityFocused($focusesTitle)
-                CloseButton(label: "워프 지도 닫기", size: .glyph, tint: .white, action: close)
-            }
-            .padding(.horizontal, Theme.Inset.card)
-
-            GeometryReader { viewport in
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        if typeSize.isAccessibilitySize {
-                            destinationList
-                        } else {
-                            let width = min(viewport.size.width, 440)
-                            positionedRouteMap(width: width, height: max(viewport.size.height, 660))
-                                .frame(maxWidth: .infinity)
-                        }
-                    }
-                    .onAppear {
-                        if visitingChapter == nil && showsNewRoute {
-                            scroll.scrollTo(planets.count + 1, anchor: .top)
-                        } else {
-                            scroll.scrollTo(visitingChapter ?? chapter, anchor: .center)
-                        }
-                    }
+        ZStack {
+            ModalBackdrop(dismiss: nil)
+            VStack(spacing: 14) {
+                ConsoleModalTitle(title: "워프 지도", emblem: "clay-loading-planet",
+                                  closeLabel: "워프 지도 닫기", close: close) {
+                    $0.accessibilityFocused($focusesTitle)
                 }
+                .padding(.horizontal, -11).padding(.bottom, 12)
+                ViewThatFits(in: .vertical) {
+                    destinations.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { destinations }
+                }
+                .background(LinearGradient(colors: [.init(red: 0.45, green: 0.39, blue: 0.74),
+                                                    .init(red: 0.27, green: 0.21, blue: 0.50)],
+                                           startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 18))
+                HStack {
+                    VillageClayIcon((inspected ?? location) > chapter ? "clay-lock" : "clay-flag", symbol: "flag.fill")
+                        .frame(width: 38, height: 38)
+                    Text(hint).font(.subheadline.bold()).fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(ToyPlanetPanels.panelInk)
+                .accessibilityElement(children: .combine)
             }
-
-            Text(revisitHint)
-                .font(.footnote.bold())
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(Theme.Inset.card)
-                .frame(maxWidth: 440 - 2 * Theme.Inset.panel)
-                .background(ToyPlanetSurface.cream, in: RoundedRectangle(cornerRadius: Theme.Radius.insetCard))
-                .padding(.horizontal, Theme.Inset.panel)
-        }
-        .foregroundStyle(ToyPlanetSurface.ink)
-        .background {
-            GeometryReader { proxy in
-                Image("clay-sky")
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-                    .overlay {
-                        LinearGradient(
-                            colors: [
-                                spaceShade.opacity(0.64),
-                                Color(red: 80 / 255, green: 52 / 255, blue: 152 / 255).opacity(0.54)
-                            ],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    }
-            }
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
+            .padding(16).frame(maxWidth: 404)
+            .background { ConsoleModalPlate() }.padding(16)
         }
         .preferredColorScheme(.light)
         .accessibilityAction(.escape, close)
-        .task {
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            focusesTitle = true
+        .onAppear { focusesTitle = true }
+    }
+
+    private var destinations: some View {
+        VStack(spacing: 7) {
+            ForEach(1...planets.count, id: \.self) { number in
+                let current = number == location
+                let canVisit = !current && onVisit != nil && visitableChapters.contains(number)
+                let locked = number > chapter
+                let status = current ? "보는 중" : canVisit ? "방문" : locked ? "잠김"
+                    : number < chapter || isProgressChapterComplete ? "완공" : "진행 중"
+                Button {
+                    if canVisit { onVisit?(number) }
+                    else {
+                        inspected = number
+                        AccessibilityNotification.Announcement(hint).post()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        if let prefix = VillageSite.layeredPrefix(chapter: number, isRevisiting: false) {
+                            Image(decorative: prefix + "-background").resizable().scaledToFit()
+                                .frame(width: 52, height: 42)
+                        }
+                        Text(planets[number - 1]).villageFont(17).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if locked {
+                            Image(decorative: "clay-lock").resizable().scaledToFit().frame(width: 26, height: 26)
+                        } else { Text(status).font(.caption.bold()) }
+                    }
+                    .foregroundStyle(current ? ToyPlanetPanels.panelInk : .white)
+                    .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 52)
+                    .background(current ? Color(red: 1, green: 0.95, blue: 0.8) : Color.white.opacity(0.11),
+                                in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(planets[number - 1]), \(status)")
+                .accessibilityHint(canVisit ? "방문하기" : "항로 안내")
+                .accessibilityAddTraits(current ? .isSelected : [])
+            }
+            if showsNewRoute {
+                Label("새 항로가 희미하게 보여요", systemImage: "sparkles")
+                    .font(.subheadline.bold()).foregroundStyle(.white)
+            }
         }
+        .padding(12)
     }
 
     private func close() {
         if let onClose { onClose() }
         else { dismiss() }
-    }
-
-    private var newRouteLabel: some View {
-        Label("새 항로가 희미하게 보여요", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-    }
-
-    private var destinationList: some View {
-        VStack(spacing: Theme.Spacing.regular) {
-            if showsNewRoute {
-                newRouteLabel
-                    .font(.jua(.subheadline))
-                    .clayCard(tone: .locked)
-                    .id(planets.count + 1)
-            }
-            ForEach((1...planets.count).reversed(), id: \.self) { number in
-                destination(number, name: planets[number - 1], width: nil)
-            }
-        }
-        .padding(.horizontal, Theme.Inset.panel)
-        .padding(.vertical, Theme.Inset.small)
-        .accessibilityElement(children: .contain)
-    }
-
-    private func positionedRouteMap(width: CGFloat, height: CGFloat) -> some View {
-        let step = (height - planetTopSpace - 78) / CGFloat(planets.count - 1)
-        let halfMarker = min(step / 2, planetTopSpace)
-        // Scroll targets follow the vertical layout of the route instead of
-        // the bounds SwiftUI assigns to the independently positioned cards.
-        return VStack(spacing: 0) {
-            Color.clear.frame(height: planetTopSpace - halfMarker)
-                .id(planets.count + 1)
-            ForEach((1...planets.count).reversed(), id: \.self) { number in
-                Color.clear.frame(height: 2 * halfMarker).id(number)
-                if number > 1 { Color.clear.frame(height: step - 2 * halfMarker) }
-            }
-            Color.clear.frame(height: 78 - halfMarker)
-        }
-        .frame(width: width, height: height)
-        .accessibilityHidden(true)
-        .overlay { routeMap(width: width, height: height) }
-    }
-
-    private func routeMap(width: CGFloat, height: CGFloat) -> some View {
-        let step = (height - planetTopSpace - 78) / CGFloat(planets.count - 1)
-        let centers = planetColumns.enumerated().map { index, column in
-            CGPoint(x: column * width, y: height - 78 - CGFloat(index) * step)
-        }
-        // The closest neighboring columns are 0.34 of the map width apart.
-        let tileWidth = min(124, width * 0.34 - Theme.Spacing.small)
-
-        return ZStack(alignment: .topTrailing) {
-            routeLines(centers: centers, width: width)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-
-            ForEach(1...planets.count, id: \.self) { number in
-                let center = centers[number - 1]
-                destinationControl(number, name: planets[number - 1], width: tileWidth)
-                    .accessibilitySortPriority(Double(planets.count + 1 - number))
-                    .position(x: center.x, y: center.y + planetTileHeight / 2 - planetTopSpace)
-            }
-
-            if showsNewRoute {
-                newRouteLabel
-                    .font(.jua(12))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.horizontal, Theme.Inset.small)
-                    .padding(.vertical, Theme.Inset.chip)
-                    .background(ToyPlanetSurface.cream, in: Capsule())
-                    .frame(maxWidth: width * 0.51, alignment: .trailing)
-                    .padding(.trailing, Theme.Inset.small)
-            }
-        }
-        .frame(width: width, height: height)
-        .clipped()
-        .accessibilityElement(children: .contain)
-    }
-
-    private func routeLines(centers: [CGPoint], width: CGFloat) -> some View {
-        let segments = centers.indices.dropFirst()
-        let reached = routePath(centers: centers, segments: segments.filter { $0 < chapter })
-        let locked = routePath(centers: centers, segments: segments.filter { $0 >= chapter })
-
-        return ZStack {
-            reached.stroke(spaceShade.opacity(0.9), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-            locked.stroke(spaceShade.opacity(0.9), style: StrokeStyle(lineWidth: 7, lineCap: .round, dash: [5, 8]))
-            reached.stroke(routeMint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                .shadow(color: routeMint.opacity(0.85), radius: 5)
-            reached.stroke(.white.opacity(0.85), style: StrokeStyle(lineWidth: 1, lineCap: .round))
-            locked.stroke(ToyPlanetSurface.cream.opacity(0.8),
-                          style: StrokeStyle(lineWidth: 4, lineCap: .round, dash: [5, 8]))
-
-            if showsNewRoute, let last = centers.last {
-                Path { path in
-                    path.move(to: last)
-                    path.addQuadCurve(to: CGPoint(x: width, y: -8),
-                                      control: CGPoint(x: width * 0.65, y: last.y - 12))
-                }
-                .stroke(Theme.credit.opacity(0.62), style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [3, 8]))
-            }
-        }
-    }
-
-    private func routePath(centers: [CGPoint], segments: [Int]) -> Path {
-        Path { path in
-            for endIndex in segments {
-                let start = centers[endIndex - 1]
-                let end = centers[endIndex]
-                let controlOffset = (end.x - start.x) * 0.55
-                path.move(to: start)
-                path.addCurve(to: end,
-                              control1: CGPoint(x: start.x + controlOffset, y: start.y),
-                              control2: CGPoint(x: end.x - controlOffset, y: end.y))
-            }
-        }
-    }
-
-    private func destination(_ number: Int, name: String, width: CGFloat?) -> some View {
-        destinationControl(number, name: name, width: width)
-            .accessibilitySortPriority(Double(planets.count + 1 - number))
-            .id(number)
-    }
-
-    @ViewBuilder
-    private func destinationControl(_ number: Int, name: String, width: CGFloat?) -> some View {
-        let current = number == (visitingChapter ?? chapter)
-        let locked = number > chapter
-        let cleared = number < chapter || (number == chapter && isProgressChapterComplete)
-        let status = current ? "지금 여기" : cleared ? "클리어" : locked ? "잠김" : "진행 중"
-        let card = Group {
-            if let width {
-                mapPlanet(number, name: name, current: current, locked: locked, cleared: cleared, width: width)
-            } else {
-                listPlanet(number, name: name, status: status, current: current, locked: locked, cleared: cleared)
-            }
-        }
-
-        if !current, let onVisit, visitableChapters.contains(number) {
-            Button { onVisit(number) } label: {
-                card
-                    .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card))
-            }
-            .buttonStyle(ClayPressStyle(depth: 0))
-            .accessibilityLabel("\(name), \(status), 방문하기")
-        } else {
-            card
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(name), \(status)")
-        }
-    }
-
-    private func mapPlanet(_ number: Int, name: String, current: Bool, locked: Bool, cleared: Bool,
-                           width: CGFloat) -> some View {
-        let diameter = current ? currentPlanetDiameter : planetDiameter
-
-        return VStack(spacing: 0) {
-            planetGlobe(number, current: current, locked: locked, cleared: cleared, diameter: diameter)
-                .padding(.top, planetTopSpace - diameter / 2)
-
-            Text(name)
-                .font(.jua(16))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, Theme.Inset.small)
-                .padding(.vertical, Theme.Inset.chip)
-                .background(current ? ToyPlanetPanels.mint : ToyPlanetSurface.cream, in: Capsule())
-                .padding(.top, -5)
-
-            if !current && !locked && !cleared {
-                Text("진행 중")
-                    .font(.jua(11))
-                    .padding(.horizontal, Theme.Inset.small)
-                    .background(ToyPlanetPanels.lavender, in: Capsule())
-                    .padding(.top, Theme.Spacing.hairline)
-            }
-        }
-        .frame(width: width, height: planetTileHeight, alignment: .top)
-    }
-
-    private func planetGlobe(_ number: Int, current: Bool, locked: Bool, cleared: Bool,
-                             diameter: CGFloat) -> some View {
-        Circle()
-            .fill(ToyPlanetPanels.lavender)
-            .overlay {
-                if let art = RestorationVillageArt.chapter(number) {
-                    art.image(cleared)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: diameter, height: diameter)
-                }
-            }
-            .overlay {
-                LinearGradient(colors: [.clear, .clear, spaceShade.opacity(0.68)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .clipShape(Circle())
-            .overlay {
-                Circle().strokeBorder(ToyPlanetSurface.cream.opacity(0.9), lineWidth: 2)
-            }
-            .frame(width: diameter, height: diameter)
-            .shadow(color: spaceShade.opacity(0.9), radius: 3, y: 4)
-            .overlay {
-                if current {
-                    ZStack {
-                        Circle()
-                            .stroke(Theme.credit, lineWidth: 2)
-                            .frame(width: diameter + 6, height: diameter + 6)
-                        Circle()
-                            .stroke(Theme.credit.opacity(0.65), lineWidth: 1.5)
-                            .frame(width: diameter + 12, height: diameter + 12)
-                    }
-                }
-            }
-            .overlay(alignment: .top) {
-                if current {
-                    VStack(spacing: -2) {
-                        Text("지금 여기")
-                            .font(.jua(11))
-                            .padding(.horizontal, Theme.Inset.small)
-                            .frame(height: 16)
-                            .background(Theme.credit, in: Capsule())
-                        Rectangle()
-                            .fill(Theme.credit)
-                            .frame(width: 5, height: 5)
-                            .rotationEffect(.degrees(-45))
-                    }
-                    .alignmentGuide(.top) { $0[.bottom] }
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if !current && (cleared || locked) {
-                    VillageClayIcon(cleared ? "clay-check" : "clay-lock",
-                                    symbol: cleared ? "checkmark.circle.fill" : "lock.fill")
-                        .frame(width: 22, height: 22)
-                        .offset(x: 4, y: -3)
-                }
-            }
-    }
-
-    private func listPlanet(_ number: Int, name: String, status: String,
-                            current: Bool, locked: Bool, cleared: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            if let art = RestorationVillageArt.chapter(number) {
-                art.image(cleared)
-                    .resizable()
-                    .aspectRatio(art.aspectRatio, contentMode: .fit)
-                    .frame(width: 124)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.85), lineWidth: 2))
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                Text(name)
-                    .font(.jua(.headline))
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 5) {
-                    if !current && (cleared || locked) {
-                        VillageClayIcon(cleared ? "clay-check" : "clay-lock",
-                                        symbol: cleared ? "checkmark.circle.fill" : "lock.fill")
-                            .frame(width: 20, height: 20)
-                    }
-                    Text(status)
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, Theme.Inset.chip)
-                .background(current ? ToyPlanetPanels.mint : ToyPlanetPanels.lavender, in: Capsule())
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum, alignment: .leading)
-        .background { ClaySurface(radius: Theme.Radius.card, tone: current ? .mint : locked ? .locked : .cream) }
     }
 }

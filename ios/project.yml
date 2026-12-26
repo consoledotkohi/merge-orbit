@@ -15,6 +15,12 @@ settings:
 packages:
   MergeOrbitCore:
     path: Packages/MergeOrbitCore
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS.git
+    exactVersion: 9.2.0
+  Lottie:
+    url: https://github.com/airbnb/lottie-spm.git
+    exactVersion: 4.6.1
 
 targetTemplates:
   OrbitApp:
@@ -28,6 +34,10 @@ targetTemplates:
         buildPhase: resources
     dependencies:
       - package: MergeOrbitCore
+      - package: GoogleSignIn
+        product: GoogleSignIn
+      - package: Lottie
+        product: Lottie
     postBuildScripts:
       # 로컬 개발용 실기(Debug)에서만 ~/.merge-orbit-dev/lan/LocalServer.plist(공개 설정)를 앱에 넣는다.
       # 시뮬레이터는 MERGE_ORBIT_LAN_EMBED=YES로 명시할 때만 넣고, 그 밖의 구성에서는 남아 있던 파일도 지운다.
@@ -45,6 +55,10 @@ targetTemplates:
         DEVELOPMENT_TEAM: 57YRTNAYVV
         CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # Set the iOS OAuth client ID and its reversed scheme together per target.
+        MERGE_ORBIT_GOOGLE_CLIENT_ID: ""
+        MERGE_ORBIT_GOOGLE_CALLBACK_SCHEME: "$(PRODUCT_BUNDLE_IDENTIFIER).signin"
+        MERGE_ORBIT_APPLE_SIGN_IN: "NO"
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: MergeOrbit/Info.plist

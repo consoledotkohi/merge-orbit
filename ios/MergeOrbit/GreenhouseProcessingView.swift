@@ -5,7 +5,7 @@ struct ProcessedItemArt: View {
     let item: ProcessedItem
 
     var body: some View {
-        Image(decorative: item.rawValue)
+        Image(decorative: item == .tomatoBerryJuice ? "MoonR4-juice" : item.rawValue)
             .resizable()
             .scaledToFit()
             .accessibilityHidden(true)
@@ -436,7 +436,7 @@ struct KitchenRecipeView: View {
 
             Group {
                 if catalogFocus != nil {
-                    Text(ProcessingPresentation.durationText(MergeGame.kitchenProcessingDuration))
+                    Text(ProcessingPresentation.durationText(store.game.kitchenProcessingDuration(for: machine)))
                     RecipeUnlockCondition(
                         condition: ProcessingPresentation.unlockText(for: machine),
                         unlocked: store.game.isKitchenProcessingUnlocked(outputID)
@@ -478,7 +478,7 @@ struct KitchenRecipeView: View {
                             }
                         case .idle:
                             if unlocked {
-                                Text(ProcessingPresentation.durationText(MergeGame.kitchenProcessingDuration))
+                                Text(ProcessingPresentation.durationText(store.game.kitchenProcessingDuration(for: machine)))
                                     .font(.footnote.monospacedDigit())
                                 controls(for: .idle)
                                     .onChange(of: job) { _, _ in failure = nil }
@@ -617,7 +617,7 @@ struct KitchenRecipeView: View {
 }
 
 /// 수경 농장 채소·과일 재료 제작법. 기존 수경 아이템(1~8)과 신규 채소·과일 모두 `HydroFarmStages.entry`로 같은 화면을 쓴다.
-/// 선택한 계열의 열린 단계만 보여 주고 현재 단계를 표시한다.
+/// 두 계열에서 그림이 준비된 단계를 보여 주고 현재 단계를 표시한다.
 struct HydroFarmIngredientRecipeView: View {
     let entry: ProductionEntry
     var ownedCount: Int? = nil
@@ -632,14 +632,22 @@ struct HydroFarmIngredientRecipeView: View {
         return "현재 단계, 최고 단계예요"
     }
 
-    private var stages: [ProductionEntry] {
-        HydroFarmStages.entries(line: entry.line, availableArtKeys: HydroFarmStages.bundledArtKeys)
-    }
-
     var body: some View {
-        ProductionStageGrid(stages: stages.map(ProductionStageGrid.Stage.init),
-                            currentID: entry.id, currentStageAccessibilityValue: currentStageAccessibilityValue,
-                            focus: focus, openStage: openStage)
+        VStack(spacing: 12) {
+            ForEach([ProductionLine.vegetable, .fruit], id: \.self) { line in
+                let entries = HydroFarmStages.entries(line: line, availableArtKeys: HydroFarmStages.bundledArtKeys)
+                if !entries.isEmpty {
+                    Text("\(line.lineName) 단계").font(.subheadline.bold())
+                    ProductionStageGrid(stages: entries.map(ProductionStageGrid.Stage.init),
+                                        currentID: entry.id, currentStageAccessibilityValue: currentStageAccessibilityValue,
+                                        focus: focus, openStage: openStage)
+                }
+            }
+            let previous = HydroFarmStages.entries(line: entry.line, availableArtKeys: HydroFarmStages.bundledArtKeys)
+                .first { $0.level == entry.level - 1 }
+            RecipeStageSummary(name: entry.name, line: entry.line.lineName, level: entry.level,
+                               previous: previous?.name, generator: "수경 농장")
+        }
     }
 }
 
@@ -673,8 +681,10 @@ struct ProductionStageGrid: View {
 
     var body: some View {
         let minimum = Theme.Touch.minimum
-        let spacing = Theme.Spacing.small
-        let columns = Array(repeating: GridItem(.flexible(minimum: minimum, maximum: 64), spacing: spacing), count: 4)
+        let spacing: CGFloat = stages.count >= 12 ? 5 : Theme.Spacing.small
+        let columns = stages.count >= 12
+            ? [GridItem(.adaptive(minimum: minimum, maximum: 55), spacing: spacing)]
+            : Array(repeating: GridItem(.flexible(minimum: minimum, maximum: 64), spacing: spacing), count: stages.count == 5 ? 5 : 4)
         LazyVGrid(columns: columns, spacing: spacing) {
             ForEach(stages) { stage in
                 let current = stage.id == currentID
@@ -697,7 +707,7 @@ struct ProductionStageGrid: View {
                 }
             }
         }
-        .frame(maxWidth: 4 * 64 + 3 * spacing)
+        .frame(maxWidth: stages.count >= 12 ? 328 : (stages.count == 5 ? 5 * 64 + 4 * spacing : 4 * 64 + 3 * spacing))
     }
 
     private func tile(_ stage: Stage, current: Bool) -> some View {
@@ -708,38 +718,74 @@ struct ProductionStageGrid: View {
                     .frame(width: 44, height: 44)
                     .accessibilityHidden(true)
             }
-            .clayTile(fill: ToyPlanetPanels.lavender, border: ToyPlanetPanels.panelGold,
+            .clayTile(fill: ToyPlanetPanels.lavender, border: Moonlight.violet,
                       borderWidth: current ? 3 : 0)
     }
 }
 
 /// 비트 제작법 안내: 새싹 더블 터치(에너지 1개) → 비트 새싹 둘 합치기 → 비트.
 struct BeetRecipeView: View {
-    @Environment(\.dynamicTypeSize) private var textSize
+    var body: some View {
+        VStack(spacing: 10) {
+            RecipeHero(name: ConvertedIngredient.beet.displayName) {
+                OrderProductArt(cell: .converted(.beet))
+            }
+            RecipeMaterialCard(title: "새싹", detail: "재료 · 더블 터치 · 에너지 \(DoubleTouchConversion.energyCost)개") {
+                OrderProductArt(cell: Cell(ingredientID: "vegetable-2") ?? .empty)
+            }
+            RecipeMaterialCard(title: ConvertedIngredient.beetSprout.displayName, detail: "변환") {
+                OrderProductArt(cell: .converted(.beetSprout))
+            }
+            RecipeMaterialCard(title: ConvertedIngredient.beet.displayName, detail: "비트 새싹 두 개를 합쳐요") {
+                OrderProductArt(cell: .converted(.beet))
+            }
+        }
+    }
+}
 
-    private var sprout: Cell { Cell(ingredientID: "vegetable-2") ?? .empty }
+struct RecipeHero<Art: View>: View {
+    let name: String
+    @ViewBuilder let art: () -> Art
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.medium) {
-            step(sprout, title: "새싹을 더블 터치",
-                 detail: "에너지 \(DoubleTouchConversion.energyCost)개로 비트 새싹")
-            arrow
-            step(.converted(.beetSprout), title: "비트 새싹 둘 합치기", detail: "같은 재료 2개 필요")
-            arrow
-            step(.converted(.beet), title: ConvertedIngredient.beet.displayName, detail: "결과")
-        }
-    }
-
-    private var arrow: some View {
-        Image(systemName: "arrow.down")
-            .foregroundStyle(ToyPlanetPanels.panelInk)
+        VStack(spacing: 4) {
+            HStack(spacing: 18) {
+                Image(systemName: "sparkle").offset(y: 10)
+                art().frame(width: 76, height: 76)
+                Image(systemName: "sparkles").offset(y: -12)
+            }
+            .foregroundStyle(.orange)
             .accessibilityHidden(true)
-    }
-
-    private func step(_ cell: Cell, title: String, detail: String) -> some View {
-        RecipeMaterialCard(title: title, detail: detail, artSize: textSize.isAccessibilitySize ? 32 : 44) {
-            OrderProductArt(cell: cell)
+            Text(name).font(.headline.bold())
         }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(Moonlight.feature, in: RoundedRectangle(cornerRadius: 18))
+    }
+}
+
+struct RecipeStageSummary: View {
+    let name: String
+    let line: String
+    let level: Int
+    let previous: String?
+    let generator: String
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text("\(name) · \(line) \(level)단계").font(.headline.bold())
+            if let previous {
+                Text("\(previous) 두 개를 합쳐요")
+            } else {
+                Text("\(generator)에서 얻어요")
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .multilineTextAlignment(.center)
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(Color(red: 0.82, green: 0.98, blue: 0.93), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
     }
 }
 

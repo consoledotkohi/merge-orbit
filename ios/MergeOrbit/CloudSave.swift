@@ -1,4 +1,5 @@
 import Foundation
+import MergeOrbitCore
 import Security
 import Observation
 import CryptoKit
@@ -57,7 +58,51 @@ enum RecoveryKeyVault: RecoveryKeyStorage {
 }
 
 enum CloudSaveError: Error, Equatable {
-    case tooLarge, offline, unauthorized, conflict, server, invalidResponse, insecureAddress
+    case tooLarge, offline, unauthorized, conflict, updateRequired, server, invalidResponse, insecureAddress
+
+    static let updateMessage = "앱 업데이트 필요 · " + SyncIssue.backup.reason
+}
+
+enum SyncIssue: String {
+    case backup, guest, session, confirmation
+
+    var reason: String {
+        switch self {
+        case .backup: "저장 형식이 맞지 않아 서버 백업을 멈췄어요."
+        case .guest: "저장 형식이 맞지 않아 연동 전 백업을 멈췄어요."
+        case .session: "저장 형식이 맞지 않아 계정 저장을 멈췄어요."
+        case .confirmation: "저장 형식이 맞지 않아 계정 선택을 적용하지 않았어요."
+        }
+    }
+}
+
+/// Store only the refused reader version under a digest. Neither tokens nor save bytes enter defaults.
+struct ReaderRefusal {
+    private let key: String
+    private let defaults: UserDefaults
+
+    init(_ issue: SyncIssue, client: CloudSaveClient, player: UUID?, record: String,
+         defaults: UserDefaults = .standard) {
+        let components = [client.baseURL.absoluteString, client.anchorDER?.base64EncodedString() ?? "",
+                          issue.rawValue, player?.uuidString ?? "", record]
+        let digest = SHA256.hash(data: Data(components.joined(separator: "\n").utf8))
+        key = "cloud.readerRefusal." + Data(digest).base64EncodedString()
+        self.defaults = defaults
+    }
+
+    var unresolved: Bool { unresolved(for: MergeGame.readerVersion) }
+    func unresolved(for reader: Int) -> Bool { defaults.integer(forKey: key) == reader }
+    func block() { defaults.set(MergeGame.readerVersion, forKey: key) }
+    func resolve() { defaults.removeObject(forKey: key) }
+
+    static func player(in data: Data?) -> UUID? {
+        struct Save: Decodable {
+            struct Player: Decodable { let id: UUID }
+            let player: Player
+        }
+        guard let data else { return nil }
+        return try? JSONDecoder().decode(Save.self, from: data).player.id
+    }
 }
 
 struct RemoteSave: Equatable {
@@ -145,16 +190,21 @@ struct CloudSaveClient: Sendable {
         guard let body = try? JSONDecoder().decode(SaveBody.self, from: data), body.revision >= 0 else {
             throw CloudSaveError.invalidResponse
         }
-        guard let text = body.payload else { return RemoteSave(revision: body.revision, payload: nil) }
-        guard let bytes = Data(base64Encoded: text), bytes.count <= Self.maxSaveBytes else { throw CloudSaveError.invalidResponse }
+        guard let text = body.payload else {
+            guard body.revision == 0 else { throw CloudSaveError.invalidResponse }
+            return RemoteSave(revision: 0, payload: nil)
+        }
+        guard body.revision > 0, let bytes = Data(base64Encoded: text), !bytes.isEmpty, bytes.count <= Self.maxSaveBytes else { throw CloudSaveError.invalidResponse }
         return RemoteSave(revision: body.revision, payload: bytes)
     }
 
     @MainActor
     func upload(_ payload: Data, revision: Int, key: String) async throws -> Int {
+        guard !payload.isEmpty, revision >= 0, revision < Int.max else { throw CloudSaveError.invalidResponse }
         guard payload.count <= Self.maxSaveBytes else { throw CloudSaveError.tooLarge }
         let body = try JSONEncoder().encode(SaveBody(revision: revision, payload: payload.base64EncodedString()))
         let (data, status) = try await send("PUT", "save", key: key, body: body)
+        if status == 412 { throw CloudSaveError.updateRequired }
         if status == 413 { throw CloudSaveError.tooLarge }
         guard status == 200 else { throw Self.error(for: status) }
         guard let next = (try? JSONDecoder().decode(RevisionBody.self, from: data))?.revision,
@@ -174,11 +224,20 @@ struct CloudSaveClient: Sendable {
         }
     }
 
+    @MainActor private static var identityCooldown: [String: ContinuousClock.Instant] = [:]
+
     @MainActor
-    private func send(_ method: String, _ path: String, key: String?, body: Data?) async throws -> (Data, Int) {
-        guard Self.isAllowed(baseURL) else { throw CloudSaveError.insecureAddress }
+    func send(_ method: String, _ path: String, key: String?, body: Data?) async throws -> (Data, Int) {
+        guard Self.isAllowed(baseURL), baseURL.user == nil, baseURL.password == nil,
+              baseURL.query == nil, baseURL.fragment == nil else { throw CloudSaveError.insecureAddress }
+        let identity = path.hasPrefix("identity/")
+        let server = scope ?? "local"
+        if identity, let until = Self.identityCooldown[server], until > .now { return (Data(), 429) }
         var request = URLRequest(url: baseURL.appending(path: "api/v1").appending(path: path))
         request.httpMethod = method
+        if (method == "PUT" && path == "save") || (method == "POST" && path == "identity/confirm") {
+            request.setValue(String(MergeGame.readerVersion), forHTTPHeaderField: "X-Merge-Orbit-Reader-Version")
+        }
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if let key { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
@@ -193,13 +252,18 @@ struct CloudSaveClient: Sendable {
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
         configuration.waitsForConnectivity = false
+        configuration.urlCredentialStorage = nil
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
         let delegate = PinnedTrustDelegate(host: baseURL.host(), anchorDER: anchorDER)
         do {
             let (data, response) = try await session.data(for: request, delegate: delegate)
-            guard let http = response as? HTTPURLResponse, data.count <= CloudSaveClient.maxResponseBytes else {
+            guard let http = response as? HTTPURLResponse, data.count <= (path == "identity/compare" ? 3_000_000 : CloudSaveClient.maxResponseBytes) else {
                 throw CloudSaveError.invalidResponse
+            }
+            if identity, http.statusCode == 429,
+               let raw = http.value(forHTTPHeaderField: "Retry-After"), let seconds = Int(raw), seconds > 0 {
+                Self.identityCooldown[server] = .now + .seconds(min(seconds, 86_400))
             }
             return (data, http.statusCode)
         } catch let error as CloudSaveError {
@@ -305,10 +369,12 @@ final class CloudSaveModel {
 
         let id = UUID()
         let action: Action
+        var comparedLocal: Data?
+        var comparedRemote: Data?
     }
 
     enum AutomaticBackupStatus {
-        case off, ready, pending, needsConfirmation
+        case off, ready, pending, needsConfirmation, updateRequired
     }
 
     private struct BackupPreference: Codable {
@@ -317,10 +383,22 @@ final class CloudSaveModel {
         var revision: Int?
         var localDigest: Data?
         var pending: Bool
+        var blockedReader: Int?
+    }
+
+    private(set) var backupNeedsUpdate = false
+    private(set) var updateEvent: UUID?
+    var settingsOpen: Bool { presentation != nil }
+
+    private func refusal(for key: String) -> ReaderRefusal? {
+        guard let client else { return nil }
+        return ReaderRefusal(.backup, client: client, player: ReaderRefusal.player(in: latestDurableSave),
+                             record: key, defaults: defaults)
     }
 
     var automaticBackupStatus: AutomaticBackupStatus {
         guard let preference = backupPreference, preference.enabled else { return .off }
+        if backupNeedsUpdate { return .updateRequired }
         if preference.revision == nil { return .needsConfirmation }
         return preference.pending ? .pending : .ready
     }
@@ -381,10 +459,18 @@ final class CloudSaveModel {
         localSaveAttached = true
         latestDurableSave = latest
         backupPreference = nil
+        backupNeedsUpdate = vault.load(scope: scope).flatMap { refusal(for: $0) }?.unresolved == true
         guard let automaticDefaultsKey, let stored = defaults.data(forKey: automaticDefaultsKey),
               var preference = try? JSONDecoder().decode(BackupPreference.self, from: stored),
               let key = vault.load(scope: scope), preference.account == Self.fingerprint(key) else { return }
-        if loaded == nil || latest == nil || loaded.map(Self.digest) != preference.localDigest {
+        // Migrate the old account-only marker only when the previous local bytes also match.
+        if preference.blockedReader == MergeGame.readerVersion, let loaded,
+           Self.digest(loaded) == preference.localDigest {
+            refusal(for: key)?.block()
+            backupNeedsUpdate = true
+        }
+        preference.blockedReader = nil
+        if backupNeedsUpdate || loaded == nil || latest == nil || loaded.map(Self.digest) != preference.localDigest {
             preference.revision = nil
             preference.pending = false
             defaults.removeObject(forKey: syncedKey)
@@ -401,6 +487,7 @@ final class CloudSaveModel {
             suspendAutomaticBackup()
         case .replaced(let data):
             latestDurableSave = data
+            backupNeedsUpdate = vault.load(scope: scope).flatMap { refusal(for: $0) }?.unresolved == true
         case .written(let data):
             latestDurableSave = data
             guard var preference = backupPreference else { return }
@@ -453,6 +540,36 @@ final class CloudSaveModel {
         if let automaticDefaultsKey { defaults.removeObject(forKey: automaticDefaultsKey) }
     }
 
+    private var comparingIdentity = false
+
+    func pauseForIdentity() -> Bool {
+        guard !isBusy, manualRequestsInFlight == 0, confirmation == nil else { return false }
+        comparingIdentity = true
+        cancelAutomaticTimer()
+        return true
+    }
+
+    func finishIdentity(requiresComparison: Bool) {
+        guard comparingIdentity else { return }
+        comparingIdentity = false
+        if requiresComparison {
+            suspendAutomaticBackup()
+            defaults.removeObject(forKey: syncedKey)
+        } else {
+            scheduleAutomaticBackup()
+        }
+    }
+
+    private func stopForUpdate(key: String) {
+        guard vault.load(scope: scope) == key else { return }
+        refusal(for: key)?.block()
+        backupNeedsUpdate = true
+        updateEvent = UUID()
+        suspendAutomaticBackup()
+        defaults.removeObject(forKey: syncedKey)
+        report(CloudSaveError.updateMessage, error: true)
+    }
+
     private func suspendAutomaticBackup() {
         stopAutomaticWork()
         guard var preference = backupPreference, preference.revision != nil else { return }
@@ -477,7 +594,7 @@ final class CloudSaveModel {
     }
 
     private func scheduleAutomaticBackup(after delay: Duration? = nil) {
-        guard active, automaticTimer == nil, !isBusy, manualRequestsInFlight == 0,
+        guard active, !comparingIdentity, automaticTimer == nil, !isBusy, manualRequestsInFlight == 0,
               confirmation == nil, automaticBackupStatus == .pending else { return }
         automaticTimer = Task { [weak self, delay = delay ?? backupDelay] in
             do { try await Task.sleep(for: delay) } catch { return }
@@ -488,7 +605,7 @@ final class CloudSaveModel {
     }
 
     private func startAutomaticBackup() {
-        guard active, !isBusy, manualRequestsInFlight == 0, confirmation == nil,
+        guard active, !comparingIdentity, !isBusy, manualRequestsInFlight == 0, confirmation == nil,
               let client, let preference = backupPreference, preference.enabled, preference.pending,
               let revision = preference.revision, let data = latestDurableSave,
               let key = vault.load(scope: scope), preference.account == Self.fingerprint(key) else { return }
@@ -512,6 +629,11 @@ final class CloudSaveModel {
                 current.pending = current.localDigest != preference.localDigest
                 rememberBackup(current)
                 markSynced(next, key: key)
+            } catch CloudSaveError.updateRequired {
+                // A late refusal still invalidates this backup after a background transition.
+                guard backupPreference?.account == preference.account,
+                      backupPreference?.revision == revision else { return }
+                stopForUpdate(key: key)
             } catch {
                 guard !Task.isCancelled else { return }
                 switch error as? CloudSaveError {
@@ -530,6 +652,7 @@ final class CloudSaveModel {
         presentation = id
         let key = isAvailable ? vault.load(scope: scope) : nil
         isLinked = key != nil
+        backupNeedsUpdate = key.flatMap { refusal(for: $0) }?.unresolved == true
         needsFirstSave = key.map { defaults.string(forKey: firstSaveKey) == Self.fingerprint($0) } ?? false
         message = nil
         repeatedErrorID = nil
@@ -577,6 +700,8 @@ final class CloudSaveModel {
     }
 
     private func markManuallySynced(_ revision: Int, key: String, startingFrom local: Data?) {
+        refusal(for: key)?.resolve()
+        backupNeedsUpdate = false
         markSynced(revision, key: key)
         guard localSaveAttached, let local, let latestDurableSave else { return }
         let account = Self.fingerprint(key)
@@ -690,6 +815,7 @@ final class CloudSaveModel {
         } else {
             defaults.removeObject(forKey: firstSaveKey)
         }
+        backupNeedsUpdate = refusal(for: key)?.unresolved == true
         self.needsFirstSave = needsFirstSave
         isLinked = true
         return true
@@ -708,6 +834,7 @@ final class CloudSaveModel {
         forgetAutomaticBackup()
         needsFirstSave = false
         isLinked = false
+        backupNeedsUpdate = false
         report("연결을 해제했어요. 기기 진행과 서버 저장은 그대로예요.")
     }
 
@@ -727,6 +854,16 @@ final class CloudSaveModel {
         scheduleAutomaticBackup()
     }
 
+    private func canReadRemote(_ data: Data) -> Bool {
+        guard GameStore.isRestorableSave(data) else {
+            suspendAutomaticBackup()
+            defaults.removeObject(forKey: syncedKey)
+            report("서버 진행을 읽을 수 없어요. 앱 업데이트를 확인해 주세요. 두 기록은 그대로예요.", error: true)
+            return false
+        }
+        return true
+    }
+
     /// 서버에 저장. 서버에 다른 기기의 저장이 있으면 덮어쓰기 전에 확인한다.
     @discardableResult
     func save(store: GameStore, in owner: UUID?) -> Task<Void, Never>? {
@@ -736,9 +873,11 @@ final class CloudSaveModel {
             let local = latestDurableSave
             let remote = try await client.fetch(key: key)
             try Task.checkCancellation()
-            if remote.payload != nil, remote.revision != syncedRevision(for: key) {
+            if let remoteData = remote.payload, !canReadRemote(remoteData) { return }
+            if let remoteData = remote.payload, remote.revision != syncedRevision(for: key) {
                 suspendAutomaticBackup()
-                confirmation = Confirmation(action: .overwriteServer(revision: remote.revision))
+                confirmation = Confirmation(action: .overwriteServer(revision: remote.revision),
+                                            comparedLocal: data, comparedRemote: remoteData)
                 return
             }
             try await upload(data, client: client, key: key, revision: remote.revision, startingFrom: local)
@@ -754,6 +893,7 @@ final class CloudSaveModel {
         return run { [self] in
             // 사용자가 확인한 리비전으로만 올린다. 그 사이 다른 기기가 저장했다면 409로 멈춘다.
             guard let data = try snapshot(from: store) else { return }
+            guard data == confirmation.comparedLocal else { throw CloudSaveError.conflict }
             try await upload(data, client: client, key: key, revision: revision, startingFrom: latestDurableSave)
         }
     }
@@ -771,7 +911,17 @@ final class CloudSaveModel {
     private func upload(_ data: Data, client: CloudSaveClient, key: String, revision: Int,
                         startingFrom local: Data?) async throws {
         let firstSave = needsFirstSave
-        let next = try await client.upload(data, revision: revision, key: key)
+        let next: Int
+        do {
+            next = try await client.upload(data, revision: revision, key: key)
+        } catch CloudSaveError.updateRequired {
+            // Closing settings must not let a queued automatic backup retry a refused write.
+            if !Task.isCancelled || (backupPreference?.account == Self.fingerprint(key)
+                && backupPreference?.revision == revision) {
+                stopForUpdate(key: key)
+            }
+            return
+        }
         try Task.checkCancellation()
         if firstSave {
             let verified = try await client.fetch(key: key)
@@ -788,6 +938,7 @@ final class CloudSaveModel {
     func prepareLoad(in owner: UUID?) -> Task<Void, Never>? {
         guard owns(owner), let client, let key = vault.load(scope: scope) else { return nil }
         return run { [self] in
+            let local = latestDurableSave
             let remote = try await client.fetch(key: key)
             try Task.checkCancellation()
             if let revision = backupPreference?.revision, remote.revision != revision {
@@ -797,11 +948,10 @@ final class CloudSaveModel {
                 report("서버에 저장된 진행이 아직 없어요.", error: true)
                 return
             }
-            guard GameStore.isRestorableSave(payload) else {
-                report("서버 저장이 이 앱에서 읽을 수 없는 형식이라 불러오지 않았어요.", error: true)
-                return
-            }
-            confirmation = Confirmation(action: .replaceLocal(revision: remote.revision, payload: payload))
+            guard canReadRemote(payload) else { return }
+            guard local == latestDurableSave else { throw CloudSaveError.conflict }
+            confirmation = Confirmation(action: .replaceLocal(revision: remote.revision, payload: payload),
+                                        comparedLocal: local)
         }
     }
 
@@ -811,8 +961,16 @@ final class CloudSaveModel {
               let key = vault.load(scope: scope) else { return }
         self.confirmation = nil
         suspendAutomaticBackup()
+        guard confirmation.comparedLocal == latestDurableSave else {
+            report("기기 진행이 바뀌었어요. 다시 확인해 주세요.", error: true)
+            return
+        }
+        let refused = backupNeedsUpdate
         if store.restoreSave(from: payload) {
-            markManuallySynced(revision, key: key, startingFrom: latestDurableSave)
+            // A GET cannot prove the server accepts this reader on a write, even after a restore.
+            if !refused {
+                markManuallySynced(revision, key: key, startingFrom: latestDurableSave)
+            }
             report("서버 저장을 불러왔어요. 이전 진행은 기기에 백업했어요.")
         } else {
             report("불러오지 못했어요. 이 기기의 진행은 그대로예요.", error: true)

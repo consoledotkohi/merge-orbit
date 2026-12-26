@@ -107,7 +107,7 @@ extension Cell {
             return result
         case .kitchen(let item):
             return item.doubleTouchResult
-        case .empty, .scrap, .sealed, .locked, .processed, .processingMachine, .generator, .ranch, .mill, .special, .energyBox, .energyPiece, .converted:
+        case .empty, .scrap, .sealed, .locked, .lockedKitchen, .processed, .processingMachine, .generator, .ranch, .mill, .special, .energyBox, .energyPiece, .converted:
             return nil
         }
     }

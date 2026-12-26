@@ -1,4 +1,5 @@
 public enum ItemCardReward: Hashable, Codable, Sendable {
+    case item(Item)
     case special(SpecialGenerator)
     case processingMachine(ProcessingMachine)
 }

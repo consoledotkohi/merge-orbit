@@ -7,15 +7,19 @@ struct EffectsLayer: View {
     private var side: CGFloat { grid.artSide }
 
     var body: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { timeline in
             Canvas { context, _ in
                 for effect in effects {
                     let elapsed = timeline.date.timeIntervalSince(effect.start)
                     guard elapsed >= 0, elapsed < effect.duration else { continue }
                     let center = grid.center(of: effect.position)
                     switch effect.kind {
-                    case .mergeContact(let chain):
-                        drawMergeContact(&context, at: center, progress: elapsed / effect.duration, tint: chain.tint)
+                    case .mergeContact(let chain, let offset):
+                        let release = CGPoint(x: center.x + offset.width, y: center.y + offset.height)
+                        drawMergeContact(&context, at: release, progress: elapsed / effect.duration, tint: chain.tint)
+                    case .capsule(let credits, let energy):
+                        drawCapsuleRewards(context, at: center, progress: elapsed / effect.duration,
+                                           credits: credits, energy: energy)
                     case .scrap:
                         drawScrap(&context, at: center, t: elapsed, seed: effect.id)
                     case .spawn(let chain):
@@ -26,6 +30,23 @@ struct EffectsLayer: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func drawCapsuleRewards(_ context: GraphicsContext, at center: CGPoint,
+                                    progress: Double, credits: Int, energy: Int) {
+        var art = context
+        art.opacity = min(1, (1 - progress) * 3)
+        let rise = side * 0.8 * (1 - pow(1 - progress, 2))
+        let spread = credits > 0 && energy > 0 ? side * 0.28 * progress : 0
+        let radius = side * (0.18 + 0.12 * min(1, progress * 4))
+        if credits > 0 {
+            art.draw(art.resolve(Image("toy-planet-hud-coin")),
+                     in: rect(CGPoint(x: center.x - spread, y: center.y - rise), radius))
+        }
+        if energy > 0 {
+            art.draw(art.resolve(Image("toy-planet-hud-bolt")),
+                     in: rect(CGPoint(x: center.x + spread, y: center.y - rise), radius))
+        }
     }
 
     // MARK: 접지

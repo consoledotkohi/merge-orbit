@@ -111,11 +111,11 @@ struct ClaySurface: View {
             [Color(red: 205 / 255, green: 184 / 255, blue: 255 / 255),
              Color(red: 169 / 255, green: 140 / 255, blue: 232 / 255)]
         case .custom(let top, let bottom): [top, bottom]
-        case .cream: [ToyPlanetSurface.cream, Color(red: 1, green: 0.94, blue: 0.87)]
+        case .cream: [Color(red: 1, green: 0.98, blue: 1), Color(red: 0.95, green: 0.93, blue: 1)]
         case .cushion: [Color(red: 1, green: 0.99, blue: 0.96), Color(red: 0.97, green: 0.90, blue: 0.85)]
         case .selected: [Color(red: 1, green: 0.91, blue: 0.95), Color(red: 0.96, green: 0.71, blue: 0.84)]
         case .mint: [Color(red: 0.93, green: 0.99, blue: 0.89), Color(red: 0.75, green: 0.91, blue: 0.73)]
-        case .gold: [Color(red: 1, green: 0.96, blue: 0.77), Color(red: 1, green: 0.79, blue: 0.39)]
+        case .gold: [Color(red: 1, green: 0.98, blue: 0.80), Color(red: 1, green: 0.90, blue: 0.55), Color(red: 1, green: 0.84, blue: 0.46)]
         case .locked: [Color(red: 0.92, green: 0.87, blue: 0.95), Color(red: 0.85, green: 0.79, blue: 0.91)]
         case .gray: [Color(white: 0.94), Color(white: 0.82)]
         case .violet: [Color(red: 0.98, green: 0.91, blue: 1), Color(red: 0.81, green: 0.70, blue: 0.96)]
@@ -127,8 +127,9 @@ struct ClaySurface: View {
         let top = awningStripe ? 0 : radius
         let low = elevation == .low
         let toolbar = elevation == .toolbar
-        let tintOpacity = low ? 0.32 : toolbar ? 0.90 : 0.86
+        let tintOpacity = tone == .gold ? 1 : low ? 0.32 : toolbar ? 0.90 : 0.86
         let inkOpacity = low ? 0.08 : toolbar ? 0.12 : tone == .locked ? 0.06 : 0.18
+        let base = shadowTint ?? (tone == .gold ? Color(red: 0.91, green: 0.64, blue: 0.31) : colors[1])
         let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: radius,
                                            bottomTrailingRadius: radius, topTrailingRadius: top)
             .inset(by: inset)
@@ -144,8 +145,8 @@ struct ClaySurface: View {
                                                        startPoint: .top, endPoint: .bottom), lineWidth: 1)
                 }
             }
-            .shadow(color: (shadowTint ?? colors[1]).opacity(awningStripe ? 0 : tintOpacity),
-                    radius: low ? 0.75 : toolbar ? 0.75 : 1.5, y: low ? 1 : 4)
+            .shadow(color: base.opacity(awningStripe ? 0 : tintOpacity),
+                    radius: tone == .gold ? 0 : low || toolbar ? 0.75 : 1.5, y: low ? 1 : 3)
             .shadow(color: ToyPlanetSurface.ink.opacity(awningStripe ? 0 : inkOpacity),
                     radius: low ? 1.5 : toolbar ? 2 : 3, y: low ? 1.5 : toolbar ? 2 : 4)
             .accessibilityHidden(true)
@@ -177,30 +178,53 @@ private struct ClayPressFeedback: ViewModifier {
     }
 }
 
+struct MoonlightClosePlate: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 14)
+            .fill(.linearGradient(colors: [.white, Color(red: 0.93, green: 0.89, blue: 1)],
+                                  startPoint: .top, endPoint: .bottom))
+            .frame(width: 44, height: 44)
+            .shadow(color: Color(red: 0.71, green: 0.62, blue: 0.85), radius: 0, y: 3)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct MoonlightCloseFace: View {
+    var symbol = "xmark"
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .black))
+            .foregroundStyle(Color(red: 0.33, green: 0.25, blue: 0.49))
+            .frame(width: 44, height: 44)
+            .background { MoonlightClosePlate() }
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+    }
+}
+
 struct CloseButton: View {
-    enum Size { case standard, compact, glyph }
+    enum Size { case compact, glyph }
 
     var label = "닫기"
-    var size: Size = .standard
+    var size: Size = .compact
     var tone: ClaySurface.Tone = .selected
     var tint: Color = ToyPlanetSurface.ink
     let action: () -> Void
 
     var body: some View {
-        BoundedButton(actionID: label, style: ClayPressStyle(), action: action) { face }
+        BoundedButton(actionID: label, style: ClayPressStyle(), shieldsRepeat: true, action: action) { face }
             .accessibilityLabel(label)
     }
 
-    private var face: some View {
-        ClayCloseGlyph(font: .system(size: size == .standard ? 18 : 16, weight: .black), tint: tint)
-            .frame(width: size == .standard ? Theme.Touch.minimum : 31, height: size == .standard ? Theme.Touch.minimum : 31)
-            .background {
-                if size != .glyph {
-                    ClaySurface(radius: size == .standard ? 22 : 16, tone: tone)
-                }
-            }
-            .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
-            .contentShape(Rectangle())
+    @ViewBuilder private var face: some View {
+        if size == .glyph {
+            ClayCloseGlyph(font: .system(size: 17, weight: .black), tint: tint)
+                .frame(width: Theme.Touch.minimum, height: Theme.Touch.minimum)
+                .contentShape(Rectangle())
+        } else {
+            MoonlightCloseFace()
+        }
     }
 }
 
@@ -255,7 +279,7 @@ struct ClayActionStyle: PointerButtonStyle {
     private var defaultFont: Font {
         switch tone {
         case .currencyPrice, .cashPrice: .system(.subheadline, design: .rounded, weight: .heavy)
-        default: .jua(.subheadline)
+        default: height >= Theme.Touch.actionHeight ? Moonlight.action : .headline.bold()
         }
     }
 
@@ -291,6 +315,7 @@ struct ClayConfirmationActions<CancelLabel: View, ConfirmLabel: View>: View {
     var cancelStyle = ClayActionStyle(tone: .grey)
     var confirmStyle = ClayActionStyle(tone: .action)
     let isCurrent: () -> Bool
+    var confirmContact: ButtonContact?
     let cancel: () -> Void
     let confirm: () -> Void
     @ViewBuilder let cancelLabel: () -> CancelLabel
@@ -307,7 +332,7 @@ struct ClayConfirmationActions<CancelLabel: View, ConfirmLabel: View>: View {
                               isCurrent: isCurrent, action: cancel, label: cancelLabel)
                 .keyboardShortcut(.cancelAction)
             BoundedClayAction(actionID: ActionID.confirm(id), style: confirmStyle,
-                              isCurrent: isCurrent, action: confirm, label: confirmLabel)
+                              isCurrent: isCurrent, contact: confirmContact, action: confirm, label: confirmLabel)
         }
     }
 }
@@ -315,11 +340,19 @@ struct ClayConfirmationActions<CancelLabel: View, ConfirmLabel: View>: View {
 
 /// Keeps the native Button for focus and activation while UIKit tracks pointer
 /// contacts against the unshifted layout bounds.
+struct ButtonContact {
+    let begin: (CGPoint) -> Bool
+    var end: () -> Void = {}
+}
+
 struct BoundedButton<Style: PointerButtonStyle, Label: View>: View {
     let actionID: AnyHashable
     let style: Style
     var isCurrent: () -> Bool = { true }
     var requiresSingleContact = false
+    var shieldsRepeat = false
+    var accountTransition = false
+    var contact: ButtonContact?
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
@@ -334,7 +367,8 @@ struct BoundedButton<Style: PointerButtonStyle, Label: View>: View {
             .allowsHitTesting(false)
             .overlay {
                 BoundedActionTouchSurface(actionID: actionID, enabled: enabled, isCurrent: isCurrent,
-                                          requiresSingleContact: requiresSingleContact, action: activate) {
+                                          requiresSingleContact: requiresSingleContact, shieldsRepeat: shieldsRepeat,
+                                          accountTransition: accountTransition, contact: contact, action: activate) {
                     pressed = $0
                 }
                 .accessibilityHidden(true)
@@ -349,11 +383,91 @@ struct BoundedButton<Style: PointerButtonStyle, Label: View>: View {
     }
 }
 
+/// Keep the dismissed control's hit area out of the parent route until taps stop.
+private final class AccountTouchShield: UIView {
+    private var protection: AccountTransitionGuard?
+
+    static func arm(in window: UIWindow, at point: CGPoint) {
+        let guardWindow = AccountTransitionGuard(point: point, now: .now)
+        let shield = AccountTouchShield(frame: window.bounds)
+        shield.protection = guardWindow
+        shield.accessibilityElementsHidden = true
+        window.addSubview(shield)
+        Task { @MainActor [weak shield] in
+            try? await Task.sleep(until: guardWindow.until, clock: .continuous)
+            shield?.removeFromSuperview()
+        }
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        protection?.blocks(point, at: .now) == true
+    }
+}
+
+private final class RepeatTouchShield: UIView {
+    private var expiry: Task<Void, Never>?
+
+    func arm() {
+        expiry?.cancel()
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled else { return }
+            self?.removeFromSuperview()
+        }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { arm() }
+}
+
+/// Let UIKit own both activation and hit testing for modal close controls.
+/// A separate gesture overlay would hide the semantic button from direct AX taps.
+struct ModalCloseControl: UIViewRepresentable {
+    let label: String
+    let identifier: String
+    let action: () -> Void
+
+    final class Control: UIButton {
+        var close: (() -> Void)?
+
+        @objc func activateClose() {
+            guard isEnabled, let window, window.windowScene?.activationState == .foregroundActive else { return }
+            let shield = RepeatTouchShield(frame: convert(bounds, to: window))
+            shield.accessibilityElementsHidden = true
+            window.addSubview(shield)
+            shield.arm()
+            close?()
+        }
+
+        override var isHighlighted: Bool {
+            didSet { alpha = isHighlighted ? 0.62 : 1 }
+        }
+    }
+
+    func makeUIView(context: Context) -> Control {
+        let control = Control(type: .custom)
+        control.addTarget(control, action: #selector(Control.activateClose), for: .primaryActionTriggered)
+        control.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(
+            pointSize: 17, weight: .black)), for: .normal)
+        control.tintColor = UIColor(red: 0.33, green: 0.25, blue: 0.49, alpha: 1)
+        return control
+    }
+
+    func updateUIView(_ control: Control, context: Context) {
+        control.isEnabled = context.environment.isEnabled
+        control.accessibilityIdentifier = identifier
+        control.accessibilityLabel = label
+        control.close = action
+    }
+}
+
 private struct BoundedActionTouchSurface: UIViewRepresentable {
     let actionID: AnyHashable
     let enabled: Bool
     let isCurrent: () -> Bool
     let requiresSingleContact: Bool
+    let shieldsRepeat: Bool
+    let accountTransition: Bool
+    let contact: ButtonContact?
     let action: () -> Void
     let onPressChange: (Bool) -> Void
 
@@ -376,6 +490,9 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         if press.actionID != actionID || !enabled { press.trackingTouch = nil }
         press.actionID = actionID
         press.isCurrent = isCurrent
+        press.contact = contact
+        press.shieldsRepeat = shieldsRepeat
+        press.accountTransition = accountTransition
         press.action = action
         press.onPressChange = onPressChange
         view.isUserInteractionEnabled = enabled
@@ -459,24 +576,38 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
                 return
             }
             trackingTouch = touch
+            rejected = contact?.begin(touch.location(in: nil)) == false
+            if rejected { return }
             start = touch.location(in: view)
             onPressChange?(true)
         }
 
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-            guard let touch = trackingTouch, touches.contains(touch), !isValidRelease(touch) else { return }
+            guard !rejected, let touch = trackingTouch, touches.contains(touch), !isValidRelease(touch) else { return }
             state = .failed
             clearPress()
         }
 
+        var shieldsRepeat = false
+        var accountTransition = false
+        var contact: ButtonContact?
+        private var rejected = false
+
         override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-            guard let touch = trackingTouch, touches.contains(touch), isValidRelease(touch) else {
+            guard !rejected, let touch = trackingTouch, touches.contains(touch), isValidRelease(touch) else {
                 clearPress()
                 state = .failed
                 return
             }
             clearPress()
             state = .recognized
+            if accountTransition, let window = surface?.window {
+                AccountTouchShield.arm(in: window, at: touch.location(in: window))
+            } else if shieldsRepeat, let surface, let window = surface.window {
+                let shield = RepeatTouchShield(frame: surface.convert(surface.bounds, to: window))
+                window.addSubview(shield)
+                shield.arm()
+            }
             action?()
         }
 
@@ -507,6 +638,8 @@ private struct BoundedActionTouchSurface: UIViewRepresentable {
         private func clearPress() {
             guard trackingTouch != nil else { return }
             trackingTouch = nil
+            rejected = false
+            contact?.end()
             onPressChange?(false)
         }
     }
@@ -619,52 +752,5 @@ struct ClayGestureGuide: View {
             if !Task.isCancelled { finished = true }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-struct ClayCountBadge: View {
-    let text: String
-    var complete = false
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .heavy, design: .rounded).monospacedDigit())
-            .lineLimit(1).minimumScaleFactor(0.8)
-            .foregroundStyle(ToyPlanetSurface.ink)
-            .padding(.horizontal, 4).padding(.vertical, 2)
-            .background(complete ? ToyPlanetPanels.panelMint : .white, in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.8)))
-            .shadow(color: ToyPlanetSurface.ink.opacity(0.18), radius: 1, y: 1)
-            .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-struct ClayReveal: View {
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var finished = false
-    var body: some View {
-        if !reduced && !finished {
-            Burst().allowsHitTesting(false).accessibilityHidden(true)
-                .task {
-                    try? await Task.sleep(for: .milliseconds(850))
-                    finished = true
-                }
-        }
-    }
-
-    private struct Burst: View {
-        @State private var spread = false
-        var body: some View {
-            ZStack {
-                ForEach(0..<5, id: \.self) { index in
-                    Image(decorative: "toy-planet-hud-star").resizable().scaledToFit()
-                        .frame(width: 15, height: 15)
-                        .offset(y: spread ? -27 : -4)
-                        .rotationEffect(.degrees(Double(index) * 72 + (spread ? 24 : 0)))
-                }
-            }
-            .opacity(spread ? 0 : 1)
-            .onAppear { withAnimation(.easeOut(duration: 0.8)) { spread = true } }
-        }
     }
 }

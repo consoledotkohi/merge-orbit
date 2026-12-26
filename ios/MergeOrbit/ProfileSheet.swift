@@ -1,9 +1,24 @@
 import SwiftUI
 import UIKit
+import UserNotifications
 import MergeOrbitCore
 
 private enum ProfileColor {
-    static let background = Color(red: 245 / 255, green: 232 / 255, blue: 252 / 255)
+    static var hero: some View {
+        RadialGradient(colors: [Color(red: 1, green: 0.95, blue: 0.88),
+                                              Color(red: 0.90, green: 0.83, blue: 0.99)],
+                       center: .center, startRadius: 12, endRadius: 210)
+            .overlay {
+                HStack {
+                    Image(systemName: "sparkles").foregroundStyle(.orange)
+                    Spacer()
+                    Image(systemName: "sparkles").foregroundStyle(.white)
+                }
+                .padding(.horizontal, 35)
+                .accessibilityHidden(true)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
     static let mint = Color(red: 132 / 255, green: 219 / 255, blue: 183 / 255)
     static let pink = Color(red: 225 / 255, green: 112 / 255, blue: 167 / 255)
 }
@@ -11,6 +26,17 @@ private enum ProfileColor {
 struct ProfilePopup: View {
     let store: GameStore
     let close: () -> Void
+
+    var body: some View {
+        ProfileContent(store: store, close: close).accountTextScale()
+    }
+}
+
+private struct ProfileContent: View {
+    let store: GameStore
+    let close: () -> Void
+    @State private var editingName = false
+    @State private var resumeAfterSettings = false
     @State private var picker: PortraitRequest?
     @State private var visible = false
     @State private var closing = false
@@ -18,13 +44,21 @@ struct ProfilePopup: View {
     @Environment(\.scenePhase) private var phase
     @AccessibilityFocusState private var portraitFocused: Bool
 
+    private enum Destination: String, Identifiable, CaseIterable {
+        case catalog = "도감", guests = "손님 호감도", settings = "설정", wardrobe = "옷장"
+        var id: Self { self }
+    }
+    @State private var destination: Destination?
+    @State private var origin: Destination?
+    @AccessibilityFocusState private var menuFocus: Destination?
+
     private struct PortraitRequest: Identifiable {
         let revision: Int
         let id = UUID()
     }
 
     private func finish() {
-        guard picker == nil, !closing else { return }
+        guard picker == nil, origin == nil, !closing else { return }
         closing = true
         withAnimation(.easeOut(duration: reduced ? 0.1 : 0.17)) {
             visible = false
@@ -33,38 +67,35 @@ struct ProfilePopup: View {
         }
     }
 
+    @State private var renamed = false
+    @State private var notifications = false
+    @State private var managingAccount = false
+    @State private var compact = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         ZStack {
-            ModalBackdrop(dismiss: finish).opacity(visible ? 1 : 0)
-            VStack(spacing: 10) {
-                Text("프로필")
-                    .font(.jua(26))
-                    .accessibilityAddTraits(.isHeader)
-                    .frame(maxWidth: .infinity, minHeight: Theme.Touch.minimum)
-                    .overlay(alignment: .trailing) {
-                        CloseButton(label: "프로필 닫기", action: finish)
-                    }
-                ScrollView {
-                    VStack(spacing: 12) {
-                        profile
-                        Text("설정").font(.jua(22)).accessibilityAddTraits(.isHeader)
-                        SettingsPanel(store: store, showsAccount: !closing && picker == nil)
-                    }
-                    .padding(.bottom, 8)
-                }
-                .scrollBounceBehavior(.basedOnSize)
+            if destination != .catalog {
+                ModalBackdrop(dismiss: finish).opacity(visible && !managingAccount ? 1 : 0)
             }
-            .padding(14)
-            .frame(maxWidth: 380, maxHeight: 612)
-            .background { ClayPopupSurface(radius: 32) }
-            .padding(18)
-            .foregroundStyle(ToyPlanetPanels.panelInk)
-            .scaleEffect(reduced || visible ? 1 : 0.93)
-            .opacity(visible ? 1 : 0)
-            .disabled(closing)
+            if destination != .catalog && destination != .settings {
+                AccountPanel(title: "프로필", close: finish) {
+                    let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 5))
+                    layout {
+                        ForEach([Destination.catalog, .guests, .settings]) { entry in
+                            menu(entry)
+                        }
+                    }
+                    profile
+                    menu(.wardrobe)
+                }
+                .scaleEffect(reduced || visible ? 1 : 0.93)
+                .opacity(visible && destination == nil && picker == nil && !editingName ? 1 : 0)
+                .disabled(closing)
+            }
         }
+        .onGeometryChange(for: Bool.self) { $0.size.height < 600 } action: { compact = $0 }
         .environment(\.colorScheme, .light)
-        .dynamicTypeSize(MergeOrbitApp.gameTextSize)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, finish)
@@ -74,48 +105,153 @@ struct ProfilePopup: View {
             }
         }
         .task { await Task.yield(); portraitFocused = true }
-        .sheet(item: $picker, onDismiss: { portraitFocused = true }) { request in
+        .fullScreenCover(item: $destination, onDismiss: {
+            menuFocus = origin
+            origin = nil
+            if resumeAfterSettings {
+                resumeAfterSettings = false
+                finish()
+            }
+        }) { entry in
+            switch entry {
+            case .catalog: CatalogScreen(store: store)
+            case .guests: GuestDirectory(store: store)
+            case .wardrobe: WardrobeScreen(store: store, profileSummary: true)
+            case .settings:
+                AccountPanel(title: notifications ? "" : "설정", close: notifications ? nil : { destination = nil }) {
+                    SettingsPanel(store: store, managingAccount: $managingAccount, notifications: $notifications) {
+                        resumeAfterSettings = true
+                        destination = nil
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityHidden(notifications)
+                .allowsHitTesting(!notifications)
+                .opacity(managingAccount ? 0 : 1)
+                .presentationBackground(.clear)
+                .accessibilityAction(.escape) { destination = nil }
+            }
+        }
+        .fullScreenCover(isPresented: $editingName, onDismiss: { renamed = false }) {
+            Group {
+                if renamed {
+                    AccountPanel(title: "닉네임을 바꿨어요") {
+                        ProfilePortraitArt(portrait: store.game.station.profilePortrait, side: 76)
+                        Text(store.player.nickname ?? "").font(.title2.bold())
+                        Text("고유 ID와 진행은 그대로예요.").font(.footnote)
+                        AccountAction(title: "프로필로") { editingName = false }
+                    }
+                } else {
+                    NicknameEditor(initial: store.player.nickname ?? "", editing: true) { name in
+                        guard store.rename(name) else { return false }
+                        renamed = true
+                        return true
+                    } cancel: { editingName = false }
+                }
+            }
+            .presentationBackground(.clear)
+            .accessibilityAction(.escape) { editingName = false }
+        }
+        .fullScreenCover(item: $picker, onDismiss: { portraitFocused = true }) { request in
             ProfilePortraitPicker(store: store, isCurrent: {
                 picker?.id == request.id && store.restoreRevision == request.revision
             }, close: {
                 if picker?.id == request.id { picker = nil }
             })
-            .dynamicTypeSize(MergeOrbitApp.gameTextSize)
+            .presentationBackground(.clear)
         }
+    }
+
+    private func menu(_ entry: Destination) -> some View {
+        let pending = entry == .catalog && store.game.catalogCollection.hasPending
+        return BoundedButton(actionID: entry, style: ClayPressStyle(), isCurrent: {
+            phase == .active && origin == nil && picker == nil && !closing
+        }, requiresSingleContact: true, shieldsRepeat: true) {
+            menuFocus = nil
+            origin = entry
+            destination = entry
+        } label: {
+            if entry == .wardrobe {
+                ProfileLink(asset: "clay-wardrobe", title: "옷장", caption: "의상과 장식 보기")
+            } else {
+                Text(entry.rawValue).font(.callout.weight(.heavy)).minimumScaleFactor(0.8)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: compact ? 44 : 48)
+                .accountSurface(.plain)
+                .overlay(alignment: .topTrailing) { if pending { CatalogPendingDot().padding(3) } }
+            }
+        }
+        .accessibilityLabel(entry.rawValue)
+        .accessibilityValue(pending ? "받을 보상 있음" : "")
+        .accessibilityFocused($menuFocus, equals: entry)
     }
 
     private var profile: some View {
         let station = store.game.station
         let revision = store.restoreRevision
-        return HStack(spacing: 12) {
-            BoundedButton(actionID: revision, style: ClayPressStyle(depth: 0), isCurrent: {
-                phase == .active && picker == nil && !closing && revision == store.restoreRevision
-            }) {
+        return VStack(spacing: compact ? 8 : 14) {
+            VStack(spacing: 2) {
+                if station.profilePortrait == .yuri {
+                    Image(decorative: "clay-yuri-default").resizable().scaledToFit().frame(height: compact ? 84 : 144)
+                } else {
+                    ProfilePortraitArt(portrait: station.profilePortrait, side: compact ? 84 : 140)
+                }
+                BoundedButton(actionID: revision, style: ClayPressStyle(), requiresSingleContact: true, accountTransition: true) {
+                    guard revision == store.restoreRevision else { return }
+                    editingName = true
+                } label: {
+                    HStack {
+                        Text(store.player.nickname ?? "닉네임 설정")
+                        Text("Lv. \(station.level)")
+                        Image(systemName: "pencil").font(.footnote.bold())
+                    }
+                    .font(.title3.weight(.black))
+                    .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("닉네임 변경")
+                .accessibilityValue("\(store.player.nickname ?? "게스트"), 레벨 \(station.level)")
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 6)
+            .background { ProfileColor.hero }
+            BoundedButton(actionID: revision, style: ClayPressStyle(), isCurrent: {
+                phase == .active && origin == nil && picker == nil && !closing && revision == store.restoreRevision
+            }, requiresSingleContact: true, shieldsRepeat: true) {
                 portraitFocused = false
                 picker = PortraitRequest(revision: revision)
             } label: {
-                ProfilePortraitArt(portrait: station.profilePortrait, side: 78)
-                    .overlay(alignment: .bottom) {
-                        Text("변경").font(.jua(14)).foregroundStyle(.white)
-                            .padding(.horizontal, 12).padding(.vertical, 3)
-                            .background(ToyPlanetPanels.panelInk, in: Capsule())
-                    }
+                Text("초상 변경").frame(maxWidth: .infinity, minHeight: 52).accountSurface(.plain)
             }
             .accessibilityLabel("프로필 초상 변경")
             .accessibilityValue(station.profilePortrait.name)
             .accessibilityFocused($portraitFocused)
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Lv. \(station.level)").font(.jua(21))
+            let progressLayout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+            progressLayout {
+                Text("경험치  \(station.experience.formatted()) / \(station.experiencePerLevel.formatted())")
+                    .font(.subheadline.bold()).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                 ProgressView(value: Double(station.experience), total: Double(max(1, station.experiencePerLevel)))
-                    .tint(.mint)
-                Text("경험치 \(station.experience.formatted()) / \(station.experiencePerLevel.formatted())")
-                    .font(.jua(15)).monospacedDigit()
-                Text("챕터 \(store.game.chapter)").font(.jua(15))
+                    .tint(.orange).accessibilityHidden(true)
             }
-            .accessibilityElement(children: .combine)
+            .accountTile(AccountPalette.cream)
         }
-        .padding(12)
-        .background { ClaySurface(radius: 22, tone: .custom(top: ProfileColor.background, bottom: Theme.Palette.lavender)) }
+    }
+}
+
+struct ProfileLink: View {
+    let asset: String
+    let title: String
+    var caption = ""
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(decorative: asset).resizable().scaledToFit().frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline.bold())
+                if !caption.isEmpty { Text(caption).font(.footnote.bold()) }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+        }
+        .accountTile()
     }
 }
 
@@ -135,49 +271,24 @@ struct GuestDirectory: View {
     }
 
     var body: some View {
-        CollectionPopupFrame { _, height in
-            let panelHeight = min(558, height)
-            let listHeight = max(0, panelHeight - Theme.Touch.minimum - Theme.Spacing.medium)
-            VStack(spacing: Theme.Spacing.medium) {
-                CollectionPopupHeader(title: guest == nil ? "손님" : "손님 사연", close: escape)
-                ZStack {
-                    ScrollView {
-                        GuestList(store: store, focused: $focusedGuest, keyboardFocus: $keyboardGuest,
-                                  isCurrent: { isCurrent && guest == nil }) { selection in
-                            guard isCurrent, guest == nil else { return }
-                            guest = selection
-                        }
-                        .padding(.bottom, 16)
-                    }
-                    .mask {
-                        VStack(spacing: 0) {
-                            Rectangle()
-                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 12)
-                        }
-                    }
-                    .frame(height: listHeight)
-                    .frame(height: guest == nil ? listHeight : 0)
-                    .opacity(guest == nil ? 1 : 0)
-                    .disabled(guest != nil)
-                    .allowsHitTesting(guest == nil)
-                    .accessibilityHidden(guest != nil)
-                    if let guest {
-                        GuestStoryPage(guest: guest, station: store.game.station, back: back)
-                            .id(guest.id)
-                    }
-                }
-                .task(id: returningGuest) {
-                    guard let returningGuest else { return }
-                    await Task.yield()
-                    guard !Task.isCancelled, isCurrent, guest == nil,
-                          self.returningGuest == returningGuest else { return }
-                    focusedGuest = returningGuest
-                    keyboardGuest = returningGuest
-                    self.returningGuest = nil
-                }
+        AccountPanel(title: "손님 호감도", close: escape) {
+            GuestList(store: store, focused: $focusedGuest, keyboardFocus: $keyboardGuest,
+                      isCurrent: { isCurrent && guest == nil }) { selection in
+                guard isCurrent, guest == nil else { return }
+                guest = selection
             }
-            .frame(maxHeight: panelHeight)
+        }
+        .presentationBackground(.clear)
+        .fullScreenCover(item: $guest, onDismiss: {
+            focusedGuest = returningGuest
+            keyboardGuest = returningGuest
+            returningGuest = nil
+        }) { item in
+            AccountPanel(title: "손님 사연", close: back) {
+                GuestStoryPage(guest: item, station: store.game.station)
+            }
+            .presentationBackground(AccountPalette.dim)
+            .accessibilityAction(.escape, back)
         }
         .onAppear { sessionRevision = store.restoreRevision }
         .onChange(of: store.restoreRevision) { _, _ in dismiss() }
@@ -216,44 +327,47 @@ private struct ProfilePortraitPicker: View {
         isPresented && scenePhase == .active && isCurrent()
     }
 
+    @State private var preview: ProfilePortrait?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         let station = store.game.station
-        let columns = Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.small), count: 4)
-        VStack(spacing: Theme.Spacing.medium) {
-            ClayPopupHeader(close: CloseButton(label: "초상 선택 닫기") {
-                guard acceptsInput else { return }
-                close()
-            }) {
-                ClayTitle(title: "프로필 사진")
-            }
+        let current = preview ?? station.profilePortrait
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 2 : 3)
+        return VStack(spacing: 0) {
+            AccountHeading(title: "초상 변경") { if acceptsInput { close() } }
+            ProfilePortraitArt(portrait: current, side: 100)
+                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                .background { ProfileColor.hero }
+                .padding(14)
             ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
-                    Text(station.affinityUnlocked ? "손님 첫 하트와 유리 의상 획득으로 사진을 열어요"
-                                                   : "손님 사진은 라운지 수리 후 첫 하트로, 유리 의상 사진은 의상 획득으로 열어요")
-                        .font(.footnote.weight(.medium))
-                        .fixedSize(horizontal: false, vertical: true)
-                    LazyVGrid(columns: columns, spacing: Theme.Spacing.small) {
-                        ForEach(ProfilePortrait.all, id: \.self) { portrait in
-                            portraitCard(portrait, station: station)
-                        }
+                LazyVGrid(columns: columns, spacing: 9) {
+                    ForEach(ProfilePortrait.all, id: \.self) { portrait in
+                        portraitCard(portrait, station: station)
                     }
                 }
-                .padding(.bottom, Theme.Inset.card)
+                .padding(.horizontal, 14)
+                Text(station.affinityUnlocked ? "손님 첫 하트와 유리 의상 획득으로 사진을 열어요"
+                                               : "손님 사진은 라운지 수리 후 첫 하트로, 유리 의상 사진은 의상 획득으로 열어요")
+                    .font(.footnote).padding(12)
             }
+            .frame(maxHeight: 320)
+            AccountAction(title: "적용") {
+                guard acceptsInput, store.game.station.canSelectProfilePortrait(current) else { return }
+                store.selectProfilePortrait(current)
+                close()
+            }
+            .padding(16)
         }
-        .padding(.horizontal, Theme.Inset.card)
-        .padding(.top, Theme.Inset.panel)
-        .foregroundStyle(ToyPlanetPanels.panelInk)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-        .presentationBackground(ProfileColor.background)
+        .accountPaper()
+        .accessibilityAction(.escape, close)
     }
 
     @ViewBuilder
     private func portraitCard(_ portrait: ProfilePortrait, station: StationProgress) -> some View {
         let progress = portrait.lockedProgress(in: station.affinity)
         let locked = !station.canSelectProfilePortrait(portrait)
-        let selected = portrait == station.profilePortrait
+        let selected = portrait == (preview ?? station.profilePortrait)
         let shape = RoundedRectangle(cornerRadius: 14)
         let card = VStack(spacing: 3) {
             ProfilePortraitArt(portrait: portrait, side: 58)
@@ -266,7 +380,7 @@ private struct ProfilePortraitPicker: View {
                             .background(selected ? ProfileColor.mint : ToyPlanetPanels.panelCream, in: Circle())
                     }
                 }
-            Text(portrait.name)
+            Text(locked ? "잠김" : portrait.name)
                 .font(Theme.Typography.caption)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -302,7 +416,7 @@ private struct ProfilePortraitPicker: View {
                 acceptsInput && store.game.station.canSelectProfilePortrait(portrait)
             }) {
                 guard acceptsInput else { return }
-                store.selectProfilePortrait(portrait)
+                preview = portrait
             } label: {
                 card
             }
@@ -349,7 +463,7 @@ private struct GuestList: View {
         let upcoming = Dictionary(grouping: Guest.all.filter { $0.chapter > chapter }, by: \.chapter)
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             HStack {
-                Text("손님 호감도").font(.jua(.headline)).accessibilityAddTraits(.isHeader)
+                Text("손님").font(.headline)
                 Spacer(minLength: 0)
                 Text("입주 \(store.game.station.residents.count) / \(Guest.all.count)").font(.caption.bold())
             }
@@ -358,8 +472,11 @@ private struct GuestList: View {
             } else if !store.game.station.residencyUnlocked {
                 hint("하트 5개 손님은 나무 위 숙소(버던)를 고치면 입주해요")
             }
-            ForEach(Guest.all.filter { $0.chapter <= chapter }) { guest in
-                card(guest)
+            ForEach(Set(Guest.all.map(\.chapter)).filter { $0 <= chapter }.sorted(), id: \.self) { number in
+                Text("\(number)장").font(.headline.bold()).accessibilityAddTraits(.isHeader)
+                ForEach(Guest.all.filter { $0.chapter == number }) { guest in
+                    card(guest)
+                }
             }
             ForEach(upcoming.keys.sorted(), id: \.self) { number in
                 lockedChapter(number, count: upcoming[number, default: []].count)
@@ -435,16 +552,10 @@ private struct GuestList: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Text("사연 보기").font(.jua(14))
-                    .fixedSize()
-                    .padding(.horizontal, Theme.Inset.small)
-                    .frame(minWidth: Theme.Touch.minimum, minHeight: Theme.Touch.minimum)
-                    .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
+                Image(systemName: hearts == 0 ? "lock.fill" : "chevron.right")
+                    .accessibilityHidden(true)
             }
-            .padding(Theme.Inset.small)
-            .frame(minHeight: 82)
-            .clayTile(fill: Color(red: 1, green: 0.97, blue: 0.94),
-                      border: Theme.Palette.lavender, borderWidth: 1)
+            .accountTile()
             .contentShape(Rectangle())
         }
         .accessibilityLabel("\(guest.name), 하트 \(Affinity.maxHearts)개 중 \(hearts)개")
@@ -484,76 +595,33 @@ private struct GuestVisitors: View {
 
 /** 손님 칸을 누르면: 하트, 다음 하트까지, 열린 사연 목록 */
 private struct GuestStoryPage: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @AccessibilityFocusState private var headingFocused: Bool
     let guest: Guest
     let station: StationProgress
-    let back: () -> Void
 
     var body: some View {
         let affinity = station.affinity
         let hearts = affinity.hearts(guest.species)
-        VStack(spacing: Theme.Spacing.medium) {
-            ViewThatFits(in: .vertical) {
-                stories(affinity, hearts: hearts)
-                    .fixedSize(horizontal: false, vertical: true)
-                ScrollView {
-                    stories(affinity, hearts: hearts)
-                        .padding(.bottom, Theme.Inset.small)
-                }
+        VStack(spacing: 12) {
+            VStack {
+                characterArt.accessibilityHidden(true)
+                Text(guest.name).font(.title3.bold()).accessibilityAddTraits(.isHeader)
             }
-            BoundedClayAction(actionID: guest.id, style: ClayActionStyle(surfaceTone: .cream), action: back) {
-                Text("목록으로")
-            }
-        }
-        .task {
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            headingFocused = true
-        }
-    }
-
-    private func stories(_ affinity: Affinity, hearts: Int) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
-            HStack(spacing: Theme.Spacing.medium) {
-                characterArt
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    Text(guest.name)
-                        .font(.jua(.title2))
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityFocused($headingFocused)
-                    Hearts(stage: hearts, size: 16)
-                    status(affinity)
-                        .font(.caption.bold())
+            .padding(14).frame(maxWidth: .infinity)
+            .background { ProfileColor.hero }
+            Hearts(stage: hearts, size: 17)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(AccountPalette.cream, in: RoundedRectangle(cornerRadius: 14))
+            if hearts == 0 {
+                Text("호감도가 오르면 사연을 읽을 수 있어요.")
+            } else {
+                ForEach(Array(guest.species.stories.prefix(hearts).enumerated()), id: \.offset) { _, line in
+                    Text(keepingFinalWordTogether(line))
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(Text(line))
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(Theme.Inset.small)
-            .clayTile(radius: 16, fill: ToyPlanetPanels.lavender)
-            ForEach(Array(guest.species.stories.enumerated()), id: \.offset) { index, line in
-                let open = index < hearts
-                let layout = open && typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.small))
-                    : AnyLayout(HStackLayout(alignment: .top, spacing: Theme.Spacing.small))
-                let text = open ? line : "하트 \(index + 1)개가 되면 열려요"
-                layout {
-                    Image(systemName: open ? "heart.fill" : "lock.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(open ? ProfileColor.pink : ToyPlanetPanels.panelInk)
-                        .fixedSize()
-                        .accessibilityHidden(true)
-                    Text(open ? keepingFinalWordTogether(text) : text)
-                        .font(.subheadline.weight(open ? .semibold : .regular))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel(Text(text))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .clayTile(radius: 12, fill: ToyPlanetPanels.lavender)
-                .accessibilityElement(children: .combine)
-            }
+            status(affinity).font(.footnote.bold()).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -658,112 +726,197 @@ private struct SandboxRestartButton: View {
 
 private struct SettingsPanel: View {
     let store: GameStore
-    let showsAccount: Bool
+    @Binding var managingAccount: Bool
+    @Binding var notifications: Bool
+    let resume: () -> Void
+    @State private var backup = false
+    @State private var temporary = false
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
     @State private var notificationTextSize = DynamicTypeSize.large
+    @Environment(\.layoutDirection) private var direction
     @AppStorage(Settings.musicKey) private var music = 0.7
     @AppStorage(Settings.effectsKey) private var effects = 0.85
     @AppStorage(Settings.hapticsKey) private var haptics = true
-    private let volumeAccent = Color(red: 255 / 255, green: 209 / 255, blue: 232 / 255)
-    private let controlTrack = Color(red: 120 / 255, green: 93 / 255, blue: 140 / 255)
-    private let toggleAccent = Color(red: 56 / 255, green: 131 / 255, blue: 105 / 255)
-    private let volumeFormat = FloatingPointFormatStyle<Double>.Percent.percent.precision(.fractionLength(0))
-    private let captionInk = Color(red: 110 / 255, green: 90 / 255, blue: 129 / 255)
+    @AppStorage("settings.lastAudibleEffects") private var lastAudibleEffects = 0.85
+    private let captionInk = Color(red: 0.38, green: 0.30, blue: 0.52)
+
+    private var soundEnabled: Binding<Bool> {
+        Binding(get: { effects > 0 }, set: { enabled in
+            if !enabled && effects > 0 { lastAudibleEffects = effects }
+            effects = enabled ? lastAudibleEffects : 0
+            Sound.shared.volume = Float(effects)
+        })
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            let track = MusicTrack(chapter: store.game.chapter, location: store.playLocation)
-            let musicStatus: String? = if let track, track.url() == nil {
-                "설정만 저장돼요. 재생은 준비 중이에요."
-            } else {
-                nil
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("배경음")
+                Spacer()
+                Text(music.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
             }
-            row("배경음", controlHasLabel: true, status: musicStatus) {
-                volumeSlider("배경음", value: $music, status: musicStatus ?? "")
+            .accessibilityHidden(true)
+            Slider(value: $music, in: 0...1)
+                .tint(AccountPalette.violet)
+                .frame(minHeight: 44)
+                .accessibilityLabel("배경음")
+                .background {
+                    GeometryReader { bounds in
+                        Color.clear.contentShape(Rectangle())
+                            .simultaneousGesture(DragGesture(minimumDistance: 18).onChanged { drag in
+                                guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                                setVolume(at: drag.location.x, width: bounds.size.width)
+                            })
+                            .accessibilityHidden(true)
+                    }
+                }
+            if let track = MusicTrack(chapter: store.game.chapter, location: store.playLocation), track.url() == nil {
+                notificationNote("설정만 저장돼요. 재생은 준비 중이에요.")
             }
-            row("효과음", controlHasLabel: true) {
-                volumeSlider("효과음", value: $effects)
-                    .onChange(of: effects) { Sound.shared.volume = Float(effects) }
-            }
-            row("진동", controlHasLabel: true) { settingToggle("진동", isOn: $haptics) }
+            toggle("효과음", value: soundEnabled)
+            toggle("진동", value: $haptics)
             if let alerts = store.localAlerts {
-                notificationRows(alerts)
+                Button { notifications = true } label: {
+                    ProfileLink(asset: "clay-settings", title: "알림", caption: "에너지 · 생성기 · 시즌")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("알림")
+                .accessibilityHint("에너지, 생성기, 시즌 알림 설정")
+                .fullScreenCover(isPresented: $notifications) {
+                    AccountPanel(title: "알림 설정", close: { notifications = false }) {
+                        notificationRows(alerts)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if !notificationTextSize.isAccessibilitySize {
+                            Canvas { context, _ in
+                                context.draw(Text("✦ · ✧").font(.system(size: 21, weight: .heavy)).foregroundStyle(.white),
+                                             at: .zero, anchor: .topLeading)
+                            }
+                                .frame(width: 64, height: 30)
+                                .foregroundStyle(.white).shadow(color: AccountPalette.violet.opacity(0.35), radius: 2, y: 2)
+                                .padding(.leading, 35).padding(.top, 29)
+                                .accessibilityHidden(true).allowsHitTesting(false)
+                        }
+                    }
+                    .presentationBackground(AccountPalette.dim)
+                    .accessibilityAction(.escape) { notifications = false }
+                }
             }
-            row("언어") { value("한국어") }
-            row("기기 자동 저장") { value("이 기기에 저장") }
-            if showsAccount { AccountConnectionSection(store: store) }
+            info("언어", "한국어")
+            info("자동 저장", store.isSaveBlocked ? "중단됨" : "켜짐")
+            AccountManagementButton(store: store, resume: resume, managesAccount: $managingAccount)
+            if store.isSaveBlocked {
+                Text("기기 저장 중단 · 원본을 읽지 못해 임시 판을 열었어요. 원본은 덮어쓰지 않아요.")
+                    .font(.footnote.bold()).foregroundStyle(AccountPalette.danger)
+                    .accountTile(Color.red.opacity(0.08))
+            } else {
+                info("기기 저장", "정상")
+            }
+            Button { backup = true } label: {
+                ProfileLink(asset: "clay-lock", title: "복구키로 저장")
+            }
+            .buttonStyle(.plain)
+            .fullScreenCover(isPresented: $backup) {
+                AccountPanel(title: "계정 연결", close: { backup = false }) {
+                    AccountConnectionSection(store: store)
+                }
+                .presentationBackground(AccountPalette.dim)
+                .accessibilityAction(.escape) { backup = false }
+            }
             #if MERGE_ORBIT_SANDBOX
             if Bundle.main.bundleIdentifier == "com.mergeorbit.app.sandbox" {
                 SandboxRestartButton(store: store)
             }
             #endif
-            Text("버전 \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
-                .font(.caption)
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, Theme.Inset.card)
+            Text("Merge Orbit   \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                .font(.footnote.bold()).foregroundStyle(captionInk).frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, Theme.Inset.panel)
-        .background { ClaySurface(radius: 18) }
-        .padding(.horizontal, 6)
+    }
+
+    private func setVolume(at x: CGFloat, width: CGFloat) {
+        guard width > 0 else { return }
+        let fraction = Double(min(1, max(0, x / width)))
+        music = direction == .rightToLeft ? 1 - fraction : fraction
+    }
+
+    private func info(_ name: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name)
+            Text(value).font(.footnote.bold()).foregroundStyle(captionInk)
+        }
+        .accountTile()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func toggle(_ title: String, value: Binding<Bool>, extendTouch: Bool = true) -> some View {
+        Toggle(title, isOn: value)
+            .tint(Color(red: 0.29, green: 0.65, blue: 0.52))
+            .frame(minHeight: 44)
+            .overlay {
+                if extendTouch {
+                    Color.clear.contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 18).exclusively(before: TapGesture())
+                            .onEnded { event in
+                                switch event {
+                                case .first(let drag):
+                                    guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
+                                    let movesRight = drag.location.x > drag.startLocation.x
+                                    value.wrappedValue = direction == .rightToLeft ? !movesRight : movesRight
+                                case .second:
+                                    value.wrappedValue.toggle()
+                                }
+                            })
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 11).padding(.vertical, 6)
+            .background(AccountPalette.tile, in: RoundedRectangle(cornerRadius: 15))
     }
 
     private func notificationRows(_ alerts: LocalGameAlerts) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("알림")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, Theme.Inset.card)
-            notificationNote("세 알림을 합쳐 하루 최대 한 번 알려요. 하루는 오전 5시에 시작해요.")
-                .padding(.top, Theme.Spacing.tight)
-            notificationRow("에너지 가득", kind: .energyFull, alerts: alerts)
-            notificationRow("특수 생성기 완료", kind: .specialGeneratorReady, alerts: alerts)
-            notificationRow("시즌 시작", kind: .seasonStart, alerts: alerts,
-                            status: alerts.confirmedSeasonStartsAt == nil ? "일정 미정" : nil)
+        VStack(alignment: .leading, spacing: 12) {
             if alerts.requestingKind != nil {
-                notificationNote("알림 권한을 확인하고 있어요.")
-                    .padding(.vertical, Theme.Inset.card)
+                permissionStatus("기기에서 권한을 요청하는 중…")
             } else if alerts.authorization == .blocked {
-                notificationNote("기기에서 알림이 차단됐어요. 앱에서 켜 둔 알림은 기기에서 허용할 때까지 발송되지 않아요.")
-                    .padding(.top, Theme.Inset.card)
-                Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        openURL(url)
-                    }
-                } label: {
-                    notificationAction("기기 설정 열기")
+                Text("알림이 꺼져 있어요. 기기 설정에서 알림을 허용해 주세요.")
+                    .font(.footnote.bold()).foregroundStyle(AccountPalette.danger)
+                    .multilineTextAlignment(.center).frame(maxWidth: .infinity).accountTile(Color.red.opacity(0.08))
+                Button("기기 설정 열기") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
-                .buttonStyle(.plain)
-                Divider().overlay(Theme.Palette.lavender)
-            } else if alerts.permissionCheckFailed && alerts.authorization == .notDetermined {
+                .frame(minHeight: 44)
+            } else if alerts.authorization == .allowed {
+                permissionStatus(temporary ? "알림이 일시적으로 허용됐어요." : "알림 허용됨")
+            } else if alerts.permissionCheckFailed {
                 notificationNote("권한을 확인하지 못했어요. 알림을 다시 켜 주세요.")
-                    .padding(.vertical, Theme.Inset.card)
+            } else {
+                permissionStatus("처음 켤 때 기기에서 알림 권한을 요청해요.")
             }
+            notificationRow("에너지 자연 회복 완료", kind: .energyFull, alerts: alerts)
+            notificationRow("특수 생성기 완료", kind: .specialGeneratorReady, alerts: alerts)
+                .disabled(true)
+                .accessibilityHint("예정된 특수 생성기가 없어요.")
+            notificationRow("시즌 시작", kind: .seasonStart, alerts: alerts)
+            if alerts.confirmedSeasonStartsAt == nil { notificationNote("시즌 시작 일정은 아직 정해지지 않았어요.") }
+            notificationNote("오전 5시부터 다음 날 오전 5시 전까지 모두 합쳐 한 번만 알려드려요.")
             if alerts.schedulingFailed {
                 notificationNote("알림을 예약하지 못했어요.")
-                    .padding(.top, Theme.Inset.card)
-                Button {
-                    alerts.retryScheduling()
-                } label: {
-                    notificationAction("알림 예약 다시 시도")
-                }
-                .buttonStyle(.plain)
-                Divider().overlay(Theme.Palette.lavender)
+                Button("알림 예약 다시 시도") { alerts.retryScheduling() }.frame(minHeight: 44)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .dynamicTypeSize(notificationTextSize)
-        .transaction {
-            if reduceMotion {
-                $0.disablesAnimations = true
-                $0.animation = nil
-            }
-        }
+        .transaction { if reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
         .onAppear {
             updateNotificationTextSize()
             store.refreshLocalAlerts()
+        }
+        .onChange(of: phase) { if phase == .active { store.refreshLocalAlerts() } }
+        .task(id: alerts.authorization) {
+            guard alerts.authorization == .allowed else { temporary = false; return }
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            if !Task.isCancelled { temporary = status == .provisional || status == .ephemeral }
         }
         .onChange(of: alerts.permissionProblem) { _, problem in
             if let problem, UIAccessibility.isVoiceOverRunning {
@@ -779,116 +932,20 @@ private struct SettingsPanel: View {
         notificationTextSize = DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large
     }
 
+    private func permissionStatus(_ text: String) -> some View {
+        Text(text).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
+            .accountTile(AccountPalette.cream)
+    }
+
     private func notificationNote(_ text: String) -> some View {
-        Text(text)
-            .font(.subheadline)
-            .foregroundStyle(captionInk)
-            .fixedSize(horizontal: false, vertical: true)
+        Text(text).font(.footnote.bold()).foregroundStyle(captionInk).fixedSize(horizontal: false, vertical: true)
     }
 
-    private func notificationAction(_ title: String) -> some View {
-        Text(title)
-            .font(.body.weight(.semibold))
-            .underline()
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(minWidth: Theme.Touch.minimum, minHeight: Theme.Touch.minimum, alignment: .leading)
-            .contentShape(Rectangle())
-    }
-
-    private func notificationRow(_ title: String, kind: LocalGameAlerts.Kind, alerts: LocalGameAlerts,
-                                 status: String? = nil) -> some View {
+    private func notificationRow(_ title: String, kind: LocalGameAlerts.Kind, alerts: LocalGameAlerts) -> some View {
         let enabled = Binding(get: { alerts.isEnabled(kind) }, set: { alerts.setEnabled($0, for: kind) })
-        let accessibilityTitle = status.map { "\(title), \($0)" } ?? title
-        return row(title, controlHasLabel: true, status: status) {
-            settingToggle(accessibilityTitle, isOn: enabled)
-                .disabled(alerts.requestingKind != nil && !enabled.wrappedValue)
-        }
-    }
-
-    private func volumeSlider(_ title: String, value: Binding<Double>, status: String = "") -> some View {
-        let volume = value.wrappedValue
-        let readout = volume == 0 ? "음소거"
-            : volume < 0.01 ? "1% 미만" : volume.formatted(volumeFormat)
-        return VStack(alignment: .leading, spacing: 0) {
-            Slider(value: value, in: 0...1)
-                .tint(volumeAccent)
-                .frame(minWidth: 156, maxWidth: .infinity, minHeight: Theme.Touch.minimum)
-                .background {
-                    Capsule().fill(controlTrack)
-                        .frame(height: 28)
-                        .accessibilityHidden(true)
-                }
-                .contentShape(Rectangle())
-                .accessibilityLabel(title)
-                .accessibilityValue(readout)
-                .accessibilityHint(status)
-            ZStack(alignment: .leading) {
-                Text("음소거").hidden()
-                Text("1% 미만").hidden()
-                Text(1.0.formatted(volumeFormat)).hidden()
-                Text(readout)
-                    .foregroundStyle(volume == 0 ? captionInk : ToyPlanetPanels.panelInk)
-            }
-            .font(.body.bold().monospacedDigit())
-            .accessibilityHidden(true)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func settingToggle(_ title: String, isOn: Binding<Bool>, status: String = "") -> some View {
-        Toggle(title, isOn: isOn)
-            .labelsHidden()
-            .accessibilityHint(status)
-            .tint(toggleAccent)
-            .frame(minWidth: 64, minHeight: Theme.Touch.minimum)
-            .background {
-                if !isOn.wrappedValue {
-                    Capsule().fill(controlTrack)
-                        .frame(width: 64, height: 32)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Rectangle())
-    }
-
-    private func value(_ text: String) -> some View {
-        Text(text).font(.body.bold())
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func row(
-        _ title: String, controlHasLabel: Bool = false, status: String? = nil,
-        @ViewBuilder control: () -> some View
-    ) -> some View {
-        let heading = VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-            Text(title)
-                .font(.jua(.body))
-                .accessibilityHidden(controlHasLabel)
-            if let status {
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(captionInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
-            }
-        }
-        return VStack(spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Theme.Spacing.regular) {
-                    heading.fixedSize()
-                    Spacer(minLength: 0)
-                    control().fixedSize(horizontal: true, vertical: false)
-                }
-                VStack(alignment: .leading, spacing: Theme.Spacing.compact) {
-                    heading
-                    control()
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
-            Divider().overlay(Theme.Palette.lavender)
-        }
-        .accessibilityElement(children: .combine)
+        return toggle(title, value: enabled, extendTouch: false)
+            .disabled(alerts.authorization == .blocked || (alerts.requestingKind != nil && !enabled.wrappedValue))
     }
 }
 

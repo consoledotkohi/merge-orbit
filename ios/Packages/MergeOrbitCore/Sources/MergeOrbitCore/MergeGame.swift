@@ -57,15 +57,49 @@ public enum StorageResult: Equatable, Sendable {
 public struct MergeGame: Codable, Sendable {
     public static let defaultStorageCapacity = 4
 
-    public private(set) var board: Board
-    public private(set) var energy: Energy
+    // Unmarked saves predate the reader floor. Never silently normalize a newer format.
+    public static let readerVersion = 2
+    private var minimumReaderVersion = Self.readerVersion
+
+    // Piece IDs belong to a running board. Never encode or accept an undo from a save.
+    private enum CodingKeys: String, CodingKey {
+        case minimumReaderVersion, board, energy, multiplier, storage, storageOrigins, storageCapacity, chapter, station
+        case tutorialDropsRemaining, guidedStart, lastRevealedMaterial, lockHistory, pendingItemRewards, lastItemRewardID
+        case pendingSpecials, discovered, starlightSlots, upgrades, processing, preparedProcessing
+        case processingMachines, catalogRewardClaims, catalogDiscoveryState, seasonPassState, previousSeasonPasses
+    }
+
+    public struct SaleReceipt: Identifiable, Equatable, Sendable {
+        public let id = UUID()
+        public let position: BoardPosition
+        public let pieceID: Int
+        public let cell: Cell
+        public let price: Int
+        fileprivate let balance: Int
+    }
+
+    public private(set) var lastSale: SaleReceipt?
+
+    public private(set) var board: Board {
+        didSet { if lastSale != nil && board != oldValue { lastSale = nil } }
+    }
+    public private(set) var energy: Energy {
+        didSet { if lastSale != nil && energy.current != oldValue.current { lastSale = nil } }
+    }
     public private(set) var multiplier: EnergyMultiplier
-    public private(set) var storage: [Item]
+    public private(set) var storage: [Item] {
+        didSet { if lastSale != nil && storage != oldValue { lastSale = nil } }
+    }
+    private var storageOrigins: [BoardPosition?]?
     public private(set) var storageCapacity: Int
     public private(set) var chapter: Int
-    public private(set) var station: StationProgress
+    public private(set) var station: StationProgress {
+        didSet { if lastSale != nil && station != oldValue { lastSale = nil } }
+    }
     private var tutorialDropsRemaining: Int?
     private var guidedStart: Bool?
+    var lastRevealedMaterial: Cell?
+    var lockHistory: LockHistory?
     public var guidesGate: Bool {
         guidedStart == true && chapter == 1 && buildings.first?.stage == 0
     }
@@ -73,17 +107,30 @@ public struct MergeGame: Codable, Sendable {
         guidedStart == true && chapter == 1 && station.projects.completed(Building.dockingGate)
             && buildings.contains { $0.id == 12 && $0.stage == 0 }
     }
-    public private(set) var pendingItemRewards: [PendingItemReward] = []
+    public private(set) var pendingItemRewards: [PendingItemReward] = [] {
+        didSet { if lastSale != nil && pendingItemRewards != oldValue { lastSale = nil } }
+    }
     private var lastItemRewardID = 0
     /// 별빛 렌즈 대기열. 상자와 캡슐은 아이템 카드에서 수령한다.
-    public private(set) var pendingSpecials: [SpecialGenerator] = []
+    public private(set) var pendingSpecials: [SpecialGenerator] = [] {
+        didSet { if lastSale != nil && pendingSpecials != oldValue { lastSale = nil } }
+    }
     /** 처음 만들어 본 아이템 (도감) */
     public private(set) var discovered: Set<Item>
     public static let starlightSlotCount = 3
-    public private(set) var starlightSlots: [StarlightFusion?] = Array(repeating: nil, count: starlightSlotCount)
-    private var processing = Processing()
-    private var preparedProcessing: [String: [Cell]] = [:]
-    private var processingMachines: [String: Processing] = [:]
+    public private(set) var starlightSlots: [StarlightFusion?] = Array(repeating: nil, count: starlightSlotCount) {
+        didSet { if lastSale != nil && starlightSlots != oldValue { lastSale = nil } }
+    }
+    private var upgrades = GameUpgrades()
+    private var processing = Processing() {
+        didSet { if lastSale != nil && processing != oldValue { lastSale = nil } }
+    }
+    private var preparedProcessing: [String: [Cell]] = [:] {
+        didSet { if lastSale != nil && preparedProcessing != oldValue { lastSale = nil } }
+    }
+    private var processingMachines: [String: Processing] = [:] {
+        didSet { if lastSale != nil && processingMachines != oldValue { lastSale = nil } }
+    }
     private var catalogRewardClaims = CatalogRewardClaims()
     private var catalogDiscoveryState = CatalogDiscoveryState()
     /** 이전 저장에는 없다. 처음 불러온 시각을 시즌 1 시작으로 둔다 */
@@ -123,10 +170,29 @@ public struct MergeGame: Codable, Sendable {
 
     // MARK: 드래그
 
+    mutating func revealLocks(from: BoardPosition, to: BoardPosition, merged: Cell,
+                              usable: (Cell) -> Bool = { _ in true }) -> Bool {
+        guard BoardLayout.contains(from), BoardLayout.contains(to), board[to].lockRequirement != nil,
+              Self.merge(board[from], board[to]) == merged else { return false }
+        var draft = self
+        draft.refreshLockHistory(revealing: true, usable: usable)
+        draft.board[from] = .empty
+        draft.board[to] = merged
+        for position in Board.neighbors(of: to) where draft.board[position] == .sealed {
+            guard let material = draft.newLock(at: position, avoiding: draft.lastRevealedMaterial, usable: usable)
+            else { return false }
+            draft.board[position] = material
+            draft.lastRevealedMaterial = material
+            draft.lockHistory?.record(material)
+        }
+        self = draft
+        return true
+    }
+
     /** from 칸을 to 칸에 놓기: 같으면 합치기, 다르면 자리 바꾸기, 빈칸이면 이동 */
     @discardableResult
     public mutating func drag(from: BoardPosition, to: BoardPosition) -> DragResult {
-        guard from != to else { return .none }
+        guard from != to, BoardLayout.contains(from), BoardLayout.contains(to) else { return .none }
         let source = board[from]
         let target = board[to]
         guard source.isMovable else { return .none }
@@ -140,17 +206,20 @@ public struct MergeGame: Codable, Sendable {
         }
 
         if let merged = Self.merge(source, target) {
-            board[from] = .empty
-            board[to] = merged
+            var cleared: [BoardPosition] = []
+            if target.lockRequirement != nil {
+                // Resolve the entire reveal before committing. A save with no usable producer
+                // must not lose a source or leave an unreachable seal behind.
+                guard revealLocks(from: from, to: to, merged: merged) else { return .none }
+                cleared.append(to)
+            } else {
+                board[from] = .empty
+                board[to] = merged
+            }
             recordCatalogDiscovery(merged)
             defer { placePendingProducers() }
-            var cleared: [BoardPosition] = []
-            if case .locked = target {
-                // 결과 칸만 사용 가능해진다. 드러난 이웃에서 연쇄 해제하지 않는다.
-                cleared.append(to)
-                for position in Board.neighbors(of: to) where board[position] == .sealed {
-                    board[position] = Board.lockedMaterial(at: position)
-                }
+            if !cleared.isEmpty {
+                return .merged(into: merged, at: to, clearedScrap: cleared)
             } else if case .energyPiece = merged {
                 // 기존 저장의 에너지 조각은 고철을 치우지 않는다.
             } else {
@@ -169,7 +238,7 @@ public struct MergeGame: Codable, Sendable {
             board[to] = source
             board[from] = target
             return .swapped
-        case .scrap, .sealed, .locked:
+        case .scrap, .sealed, .locked, .lockedKitchen:
             return .none
         }
     }
@@ -189,14 +258,16 @@ public struct MergeGame: Codable, Sendable {
         guard let result = current.doubleTouchResult else { return .notConvertible }
         guard energy.spend(DoubleTouchConversion.energyCost, now: now) else { return .notEnoughEnergy }
         board[position] = .converted(result)
+        recordCatalogDiscovery(.converted(result))
         return .converted(from: current, to: result, at: position)
     }
 
     /** 두 칸을 합친 결과. 합칠 수 없으면 nil */
     public static func merge(_ a: Cell, _ b: Cell) -> Cell? {
-        if case .locked(let material) = b {
-            guard a == .item(material) else { return nil }
-            return merge(a, .item(material))
+        if let material = b.lockRequirement {
+            guard a == material else { return nil }
+            if case .kitchen(let item) = material, !item.isLockMaterial { return nil }
+            return merge(a, material)
         }
         // 수경 농장 채소·과일은 열린 단계 규칙이 먼저 판정한다. 막힌 칸은 기존 합치기로 우회하지 않는다.
         switch HydroFarmStages.mergeOutcome(a, b, availableArtKeys: HydroFarmStages.bundledArtKeys) {
@@ -256,8 +327,8 @@ public struct MergeGame: Codable, Sendable {
     }
 
     private func generatorPurchaseOffer(
-        for chain: ItemChain
-    ) -> Result<(quote: GeneratorPurchaseQuote, destination: BoardPosition), GeneratorPurchaseFailure> {
+        for chain: ItemChain, requiresPayment: Bool = true
+    ) -> Result<(quote: GeneratorPurchaseQuote, source: BoardPosition, destination: BoardPosition), GeneratorPurchaseFailure> {
         guard station.projects.completed(Building.penguinMarket) else { return .failure(.marketLocked) }
         let owned = BoardLayout.allPositions.compactMap { position -> (generator: Generator, position: BoardPosition)? in
             guard case .generator(let generator) = board[position], generator.chain == chain else { return nil }
@@ -282,8 +353,60 @@ public struct MergeGame: Codable, Sendable {
         }
         guard let destination = board.nearestEmpty(to: highest.position) else { return .failure(.boardFull) }
         let price = StoragePrice.credits(credits)
-        guard station.canPay(price) else { return .failure(.insufficientCredits(required: credits)) }
-        return .success((GeneratorPurchaseQuote(generator: highest.generator, price: price), destination))
+        guard !requiresPayment || station.canPay(price) else { return .failure(.insufficientCredits(required: credits)) }
+        return .success((GeneratorPurchaseQuote(generator: highest.generator, price: price), highest.position, destination))
+    }
+
+    public var freeGeneratorTarget: ItemChain? { upgrades.target?.chain }
+    public var freeGeneratorCompletedOrders: Int {
+        guard let target = upgrades.target, highestGeneratorLevel(for: target.chain) == target.level else { return 0 }
+        return target.completedOrders
+    }
+
+    @discardableResult
+    public mutating func selectFreeGeneratorTarget(_ chain: ItemChain) -> Bool {
+        guard ItemChain.allCases.contains(chain), station.projects.completed(Building.penguinMarket),
+              let level = highestGeneratorLevel(for: chain),
+              GameUpgrades.partnerRequirement(for: level) != nil,
+              level != 4 || station.projects.completed(Building.stormObservatory),
+              !upgrades.partnerClaimed(chain, level: level) else { return false }
+        if upgrades.target?.chain != chain || upgrades.target?.level != level {
+            upgrades.target = .init(chain: chain, level: level)
+        }
+        return true
+    }
+
+    public func freeGeneratorPartnerQuote() -> FreeGeneratorPartnerQuote? {
+        guard let target = upgrades.target,
+              !upgrades.partnerClaimed(target.chain, level: target.level),
+              let requirement = GameUpgrades.partnerRequirement(for: target.level),
+              target.completedOrders == requirement,
+              case .success(let offer) = generatorPurchaseOffer(for: target.chain, requiresPayment: false),
+              offer.quote.generator.level == target.level else { return nil }
+        return .init(generator: offer.quote.generator, source: offer.source, destination: offer.destination)
+    }
+
+    public mutating func claimFreeGeneratorPartner(_ quote: FreeGeneratorPartnerQuote) -> BoardPosition? {
+        guard freeGeneratorPartnerQuote() == quote else { return nil }
+        board[quote.destination] = .generator(quote.generator)
+        upgrades.claimPartner(quote.generator)
+        return quote.destination
+    }
+
+    private func highestGeneratorLevel(for chain: ItemChain) -> Int? {
+        BoardLayout.allPositions.compactMap { position -> Int? in
+            guard case .generator(let generator) = board[position], generator.chain == chain else { return nil }
+            return generator.level
+        }.max()
+    }
+
+    private mutating func recordGeneratorOrder(_ order: SupplyOrder) {
+        guard order.countsTowardFreeGeneratorPartner,
+              let chain = upgrades.target?.chain, selectFreeGeneratorTarget(chain),
+              let target = upgrades.target,
+              let requirement = GameUpgrades.partnerRequirement(for: target.level),
+              target.completedOrders < requirement else { return }
+        upgrades.target?.completedOrders += 1
     }
 
     public var availableMultipliers: [EnergyMultiplier] {
@@ -466,7 +589,7 @@ public struct MergeGame: Codable, Sendable {
         if source == .ad && !adsAvailable { return .adUnavailable }
         if source == .supply && !supplyVerified { return .notEligible }
         if station.energyRefillsRemaining(source) <= 0 { return .limitReached }
-        if !source.allowedEnergy.contains(energy.current) { return .energyTooHigh }
+        if source.amount > Int.max - energy.current { return .energyTooHigh }
         return nil
     }
 
@@ -695,18 +818,44 @@ public struct MergeGame: Codable, Sendable {
             case .whippedCream, .beetSprout, .groundBeef, .cornKernels, .appleSlices: return 1
             }
         case .processed: return 1
-        case .item, .empty, .scrap, .sealed, .locked, .processingMachine, .generator, .ranch, .mill, .special, .energyBox, .energyPiece: return nil
+        case .item, .empty, .scrap, .sealed, .locked, .lockedKitchen, .processingMachine, .generator, .ranch, .mill, .special, .energyBox, .energyPiece: return nil
+        }
+    }
+
+    /// Each order is delivered independently. Count only matching, unlocked cells on the board.
+    public func saleNeedsWarning(for cell: Cell) -> Bool {
+        let available = BoardLayout.allPositions.filter { board[$0] == cell }.count
+        return station.orders.contains { order in
+            let required = order.requiredCells.filter { $0 == cell }.count
+            guard required > 0, required >= available else { return false }
+            if hasMachine(for: order) { return true }
+            guard let machine = order.processingMachine,
+                  processingMachinePosition(for: machine) == nil else { return false }
+            return pendingItemRewards.contains { $0.reward == .processingMachine(machine) }
         }
     }
 
     @discardableResult
-    public mutating func sell(at position: BoardPosition, expected: Cell) -> Bool {
+    public mutating func sell(at position: BoardPosition, expected: Cell, pieceID: Int? = nil) -> Bool {
         guard BoardLayout.contains(position), board[position] == expected,
               let price = Self.salePrice(for: expected),
               !station.credits.addingReportingOverflow(price).overflow else { return false }
         station.credit(.credits(price))
         board[position] = .empty
+        let soldBoard = board
         placePendingProducers()
+        if let pieceID, board == soldBoard {
+            lastSale = SaleReceipt(position: position, pieceID: pieceID, cell: expected,
+                                   price: price, balance: station.credits)
+        }
+        return true
+    }
+
+    public mutating func undoSale(_ receipt: SaleReceipt) -> Bool {
+        guard lastSale == receipt, board[receipt.position] == .empty,
+              station.credits == receipt.balance,
+              station.pay(StoragePrice(currency: .credits, amount: receipt.price)) else { return false }
+        board[receipt.position] = receipt.cell
         return true
     }
 
@@ -726,15 +875,32 @@ public struct MergeGame: Codable, Sendable {
 
     /** 보드의 아이템을 보관함에 넣기 (생성기는 넣을 수 없음) */
     public mutating func store(from position: BoardPosition) -> StorageResult {
-        guard case .item(let item) = board[position] else { return .notStorable }
+        guard BoardLayout.contains(position), case .item(let item) = board[position] else { return .notStorable }
         guard storage.count < storageCapacity else { return .storageFull }
+        var origins = storageOrigins ?? []
+        origins += Array(repeating: nil, count: storage.count - origins.count)
+        origins.append(position)
+        storageOrigins = origins
         storage.append(item)
         board[position] = .empty
         placePendingProducers()
         return .success
     }
 
-    /** 보관함 아이템을 보드로 꺼내기. to가 없으면 가장 위쪽 빈칸 */
+    public func retrievalPosition(slot: Int) -> BoardPosition? {
+        guard storage.indices.contains(slot) else { return nil }
+        if let origins = storageOrigins, origins.indices.contains(slot),
+           let origin = origins[slot], BoardLayout.contains(origin), board[origin] == .empty {
+            return origin
+        }
+        return BoardLayout.allPositions.first { board[$0] == .empty }
+    }
+
+    private mutating func removeStorageItem(at slot: Int) -> Item {
+        if storageOrigins?.indices.contains(slot) == true { storageOrigins?.remove(at: slot) }
+        return storage.remove(at: slot)
+    }
+
     public mutating func retrieve(slot: Int, to position: BoardPosition? = nil) -> StorageResult {
         guard storage.indices.contains(slot) else { return .invalidSlot }
         let destination: BoardPosition
@@ -742,10 +908,10 @@ public struct MergeGame: Codable, Sendable {
             guard BoardLayout.contains(position), board[position] == .empty else { return .boardFull }
             destination = position
         } else {
-            guard let empty = board.nearestEmpty(to: BoardPosition(column: 0, row: 0)) else { return .boardFull }
+            guard let empty = retrievalPosition(slot: slot) else { return .boardFull }
             destination = empty
         }
-        board[destination] = .item(storage.remove(at: slot))
+        board[destination] = .item(removeStorageItem(at: slot))
         return .success
     }
 
@@ -759,13 +925,18 @@ public struct MergeGame: Codable, Sendable {
         station.displayOrders.filter { hasMachine(for: $0) }
     }
 
+    /// Board markers follow visible tickets. Sale warnings also protect hidden tickets.
+    public var requestedBoardMaterials: Set<Cell> {
+        Set(displayOrders.flatMap(\.requiredCells))
+    }
+
     private func hasMachine(for order: SupplyOrder) -> Bool {
         if let item = order.processedItem { return isProcessingUnlocked(item) }
         if let outputID = order.kitchenOutputID { return isKitchenProcessingUnlocked(outputID) }
         return true
     }
 
-    public var processingDuration: TimeInterval { processing.nextDuration }
+    public var processingDuration: TimeInterval { processingDuration(for: .mixer) }
 
     public var isProcessingUnlocked: Bool { isProcessingUnlocked(.tomatoBerryJuice) }
 
@@ -797,7 +968,36 @@ public struct MergeGame: Codable, Sendable {
     }
 
     public func processingDuration(for machine: ProcessingMachine) -> TimeInterval {
-        self[processing: machine].nextDuration(for: machine)
+        self[processing: machine].nextDuration(for: machine, standardDuration: standardProcessingDuration(for: machine))
+    }
+
+    public func processingMachineLevel(_ machine: ProcessingMachine) -> Int {
+        upgrades.machineLevel(machine)
+    }
+
+    public func processingSuccessfulClaims(_ machine: ProcessingMachine) -> Int {
+        upgrades.machineClaims[machine.rawValue, default: 0]
+    }
+
+    private func standardProcessingDuration(for machine: ProcessingMachine) -> TimeInterval {
+        Processing.standardDuration - 5 * TimeInterval(processingMachineLevel(machine) - 1)
+    }
+
+    public func processingUpgradeQuote(for machine: ProcessingMachine) -> ProcessingUpgradeQuote? {
+        let level = processingMachineLevel(machine)
+        guard let position = processingMachinePosition(for: machine),
+              station.projects.completed(machine.unlockBuildingID),
+              self[processing: machine].isIdle,
+              preparedProcessingIngredients(for: machine).isEmpty,
+              let requirement = GameUpgrades.machineRequirement(for: level),
+              upgrades.machineClaims[machine.rawValue, default: 0] >= requirement else { return nil }
+        return .init(machine: machine, position: position, level: level)
+    }
+
+    public mutating func upgradeProcessingMachine(_ quote: ProcessingUpgradeQuote) -> Bool {
+        guard processingUpgradeQuote(for: quote.machine) == quote else { return false }
+        upgrades.machineLevels[quote.machine.rawValue] = quote.level + 1
+        return true
     }
 
     /// 남은 시간을 갱신한다. 완성품은 보드로 수령할 때까지 슬롯에 남는다.
@@ -819,7 +1019,8 @@ public struct MergeGame: Codable, Sendable {
         guard let output = ProcessedItem.recipe(at: first, and: second, on: board),
               isProcessingUnlocked(output), preparedProcessingIngredients(for: output.machine).isEmpty else { return false }
         var slot = self[processing: output.machine]
-        guard slot.start(output, first, second, board: &board, at: now) else { return false }
+        guard slot.start(output, first, second, board: &board, at: now,
+                         standardDuration: standardProcessingDuration(for: output.machine)) else { return false }
         self[processing: output.machine] = slot
         station.markProcessingStarted(for: output)
         placePendingProducers()
@@ -828,7 +1029,7 @@ public struct MergeGame: Codable, Sendable {
 
     // MARK: 가공 · 주방 조합
 
-    /// 주방 조합 작업 길이(초). 최초 토마토 주스 15초 규칙과 무관하다.
+    /// Lv.1 주방 조합 작업 길이(초).
     public static let kitchenProcessingDuration: TimeInterval = Processing.kitchenDuration
 
     /// 주방 조합의 기기 해금을 확인한다.
@@ -854,6 +1055,10 @@ public struct MergeGame: Codable, Sendable {
         return slot.kitchenPhase
     }
 
+    public func kitchenProcessingDuration(for machine: ProcessingMachine) -> TimeInterval {
+        standardProcessingDuration(for: machine)
+    }
+
     /// 해금된 기기의 빈 슬롯에서 조합에 필요한 칸을 한꺼번에 소비해 가공을 시작한다.
     /// 잘못된 ID·재료·위치·시각, 다른 기기, 진행 중인 작업이 있으면 아무것도 바꾸지 않고 false.
     @discardableResult
@@ -863,7 +1068,8 @@ public struct MergeGame: Codable, Sendable {
         guard ProcessingMachine.kitchenMachine(for: outputID) == machine, isKitchenProcessingUnlocked(outputID),
               preparedProcessingIngredients(for: machine).isEmpty else { return false }
         var slot = self[processing: machine]
-        guard slot.startKitchen(outputID, at: positions, board: &board, at: now) else { return false }
+        guard slot.startKitchen(outputID, at: positions, board: &board, at: now,
+                                duration: standardProcessingDuration(for: machine)) else { return false }
         self[processing: machine] = slot
         station.markProcessingStarted(forKitchen: outputID)
         placePendingProducers()
@@ -965,11 +1171,11 @@ public struct MergeGame: Codable, Sendable {
         guard canStartPreparedProcessing(outputID, on: machine) else { return false }
         var slot = self[processing: machine]
         if let item = ProcessedItem(rawValue: outputID) {
-            guard slot.startPrepared(item, at: now) else { return false }
+            guard slot.startPrepared(item, at: now, standardDuration: standardProcessingDuration(for: machine)) else { return false }
             station.markProcessingStarted(for: item)
         } else {
             guard let inputs = KitchenInputs(outputID: outputID, cells: preparedProcessingIngredients(for: machine)),
-                  slot.startPrepared(inputs, at: now) else { return false }
+                  slot.startPrepared(inputs, at: now, duration: standardProcessingDuration(for: machine)) else { return false }
             station.markProcessingStarted(forKitchen: outputID)
         }
         self[processing: machine] = slot
@@ -986,7 +1192,9 @@ public struct MergeGame: Codable, Sendable {
     public mutating func cancelProcessing(for machine: ProcessingMachine, now: Date) -> Bool {
         let freeStorageSlots = max(0, storageCapacity) - storage.count
         var slot = self[processing: machine]
-        let cancelled = slot.cancel(board: &board, storage: &storage, freeStorageSlots: freeStorageSlots, at: now)
+        var returned = storage
+        let cancelled = slot.cancel(board: &board, storage: &returned, freeStorageSlots: freeStorageSlots, at: now)
+        storage = returned
         self[processing: machine] = slot
         return cancelled
     }
@@ -1002,6 +1210,11 @@ public struct MergeGame: Codable, Sendable {
         var slot = self[processing: machine]
         let result = slot.claim(board: &board, at: now)
         self[processing: machine] = slot
+        if case .claimed(let position) = result {
+            recordCatalogDiscovery(board[position])
+            let count = upgrades.machineClaims[machine.rawValue, default: 0]
+            upgrades.machineClaims[machine.rawValue] = min(count + 1, 20)
+        }
         return result
     }
 
@@ -1015,7 +1228,7 @@ public struct MergeGame: Codable, Sendable {
         let freePositions = BoardLayout.allPositions.filter {
             switch board[$0] {
             case .empty, .item, .processed, .energyBox, .energyPiece, .converted, .kitchen: true
-            case .scrap, .sealed, .locked, .processingMachine, .generator, .ranch, .mill, .special: false
+            case .scrap, .sealed, .locked, .lockedKitchen, .processingMachine, .generator, .ranch, .mill, .special: false
             }
         }
         let items = freePositions
@@ -1053,8 +1266,12 @@ extension MergeGame {
             if discovered.insert(item).inserted {
                 catalogDiscoveryState.record(id: CatalogDiscovery.id(for: item))
             }
-        case .kitchen(let item) where item.production != nil:
+        case .kitchen(let item):
             catalogDiscoveryState.record(id: item.id)
+        case .processed(let item):
+            catalogDiscoveryState.record(id: item.rawValue)
+        case .converted(let item):
+            catalogDiscoveryState.record(id: item.rawValue)
         default:
             break
         }
@@ -1079,7 +1296,7 @@ extension MergeGame {
         CatalogRewards(
             discovered: discovered,
             claims: catalogRewardClaims,
-            remainingCapacity: Energy.capacity - energy.regenerated(now: now).current
+            remainingCapacity: Int.max - energy.regenerated(now: now).current
         )
     }
 
@@ -1100,10 +1317,21 @@ extension MergeGame {
 extension MergeGame {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        if values.contains(.minimumReaderVersion) {
+            let required = try values.decode(Int.self, forKey: .minimumReaderVersion)
+            guard (1...Self.readerVersion).contains(required) else {
+                throw DecodingError.dataCorruptedError(forKey: .minimumReaderVersion, in: values,
+                                                       debugDescription: "Unsupported save version")
+            }
+        }
         board = try values.decode(Board.self, forKey: .board)
         energy = try values.decode(Energy.self, forKey: .energy)
         multiplier = try values.decode(EnergyMultiplier.self, forKey: .multiplier)
+        lockHistory = try values.decodeIfPresent(LockHistory.self, forKey: .lockHistory)
+        lastRevealedMaterial = try values.decodeIfPresent(Cell.self, forKey: .lastRevealedMaterial)
         storage = try values.decode([Item].self, forKey: .storage)
+        if let origins = try values.decodeIfPresent([BoardPosition?].self, forKey: .storageOrigins),
+           origins.count <= storage.count { storageOrigins = origins }
         storageCapacity = try values.decode(Int.self, forKey: .storageCapacity)
         // 손상된 값이 챕터 분기와 건물 조회를 벗어나지 않게 1~7로 맞춘다 (정상 저장은 이 범위 안)
         chapter = min(max(try values.decode(Int.self, forKey: .chapter), 1), 7)
@@ -1138,6 +1366,12 @@ extension MergeGame {
             ?? StationProgress(board: board, chapter: chapter, now: energy.lastRegenAt)
         if !availableMultipliers.contains(multiplier) { multiplier = .x1 }
         try restoreItemCard(from: values)
+        upgrades = try values.decodeIfPresent(GameUpgrades.self, forKey: .upgrades) ?? GameUpgrades()
+        guard upgrades.isValid, upgrades.trackedMachines.allSatisfy({
+            processingMachinePosition(for: $0) != nil && station.projects.completed($0.unlockBuildingID)
+        }) else {
+            throw DecodingError.dataCorruptedError(forKey: .upgrades, in: values, debugDescription: "Invalid upgrade progress")
+        }
         if values.contains(.processing) {
             processing = try values.decode(Processing.self, forKey: .processing)
             guard processing.belongs(to: .mixer),
@@ -1178,7 +1412,20 @@ extension MergeGame {
             }
         }
         for position in BoardLayout.allPositions {
-            if case .special(let source) = board[position], source.isEmpty { board[position] = .empty }
+            let cell = board[position]
+            switch cell {
+            case .special(let source) where source.isEmpty:
+                board[position] = .empty
+            case .processed, .converted:
+                recordCatalogDiscovery(cell)
+            case .kitchen(let item) where item.recipe != nil:
+                recordCatalogDiscovery(cell)
+            case .item(let item) where ProductionCatalog.id(forLegacy: item) == "mushroom-6":
+                // 버섯 수프는 합치기와 가공에서 같은 보드 칸을 사용한다.
+                recordCatalogDiscovery(cell)
+            default:
+                break
+            }
         }
         placePendingProducers()
         station.prepareOrderBatch(board: board, chapter: chapter, now: energy.lastRegenAt,
@@ -1224,6 +1471,7 @@ extension MergeGame {
     }
 
     private mutating func placePendingProducers() {
+        defer { refreshLockHistory() }
         guard board.emptyCount > 0 else { return }
         let anchor = BoardPosition(column: 3, row: 7)
         for chain in pendingGeneratorChains {
@@ -1289,7 +1537,7 @@ extension MergeGame {
             if let position = BoardLayout.allPositions.first(where: { board[$0] == .item(.lighthouseEmber) }) {
                 board[position] = .empty
             } else if let slot = storage.firstIndex(of: .lighthouseEmber) {
-                storage.remove(at: slot)
+                _ = removeStorageItem(at: slot)
             }
         }
         if let (position, generator) = placement { board[position] = .generator(generator) }
@@ -1340,8 +1588,11 @@ extension MergeGame {
         guard let order = station.orders.first(where: { $0.id == orderID }), hasMachine(for: order) else { return nil }
         let oldLevel = station.level
         let kitchen = kitchenOrderContext(now: now)
-        guard let delivery = station.fulfill(id: orderID, board: &board, chapter: chapter, now: now, kitchen: kitchen)
+        var deliveredBoard = board
+        guard let delivery = station.fulfill(id: orderID, board: &deliveredBoard, chapter: chapter, now: now, kitchen: kitchen)
         else { return nil }
+        board = deliveredBoard
+        recordGeneratorOrder(order)
         placePendingProducers()
         // 시즌 패스 포인트 = 주문 아이템 가치 합 (2^(단계-1))
         startSeasonIfNeeded(now: now, confirmedSeasonStartsAt: confirmedSeasonStartsAt)
@@ -1356,28 +1607,7 @@ extension MergeGame {
         return delivery
     }
 
-    public func orderReplacementCost(id: Int, now: Date) -> Int? {
-        guard let order = station.orders.first(where: { $0.id == id }), hasMachine(for: order) else { return nil }
-        return station.replacementCost(id: id, board: board, now: now, processingInUse: isProcessingOrder(id: id))
-    }
 
-    /// 유료 교체는 사용자가 확인한 상한을 전달한 경우에만 허용한다.
-    public mutating func replaceOrder(id: Int, now: Date, maxCost: Int = 0) -> Bool {
-        refreshDay(now: now)
-        guard orderReplacementCost(id: id, now: now) != nil else { return false }
-        return station.replace(id: id, board: board, storageFull: storage.count >= storageCapacity,
-                               chapter: chapter, now: now, maxCost: maxCost, processingInUse: isProcessingOrder(id: id))
-    }
-
-    private func isProcessingOrder(id: Int) -> Bool {
-        guard let order = station.orders.first(where: { $0.id == id }) else { return false }
-        if let outputID = order.kitchenOutputID,
-           let machine = ProcessingMachine.kitchenMachine(for: outputID) {
-            return kitchenProcessingOutputID(for: machine) == outputID
-        }
-        guard let output = order.processedItem else { return false }
-        return processingItem(for: output.machine) == output
-    }
 }
 
 extension MergeGame {
@@ -1420,6 +1650,9 @@ extension MergeGame {
         guard expectedID == nil || entry.id == expectedID else { return .stale }
         guard let spot = board.nearestEmpty(to: BoardPosition(column: 3, row: 6)) else { return .boardFull }
         switch entry.reward {
+        case .item(let item):
+            board[spot] = .item(item)
+            recordCatalogDiscovery(.item(item))
         case .special(let source): board[spot] = .special(source)
         case .processingMachine(let machine): board[spot] = .processingMachine(machine)
         }
@@ -1454,6 +1687,7 @@ extension MergeGame {
             }
             previousID = entry.id
             switch entry.reward {
+            case .item: break
             case .processingMachine(let machine):
                 guard station.projects.completed(machine.unlockBuildingID), seen.insert(machine).inserted else {
                     throw DecodingError.dataCorruptedError(
@@ -1467,6 +1701,13 @@ extension MergeGame {
                     )
                 }
             }
+        }
+        // A loaded queue can safely refresh its UI identifiers before issuing more rewards.
+        if lastItemRewardID > Int.max / 4 {
+            pendingItemRewards = pendingItemRewards.enumerated().map { index, entry in
+                PendingItemReward(id: index + 1, reward: entry.reward)
+            }
+            lastItemRewardID = pendingItemRewards.count
         }
         for source in pendingSpecials where source.kind != .starlightLens && !source.isEmpty {
             enqueue(.special(source))
@@ -1510,15 +1751,6 @@ extension MergeGame {
         grant(SpecialGenerator(kind: .starlightLens, level: 1))
     }
 
-    public mutating func skipCooldown(at position: BoardPosition, now: Date, maxCost: Int) -> Bool {
-        guard case .special(var source) = board[position],
-              let cost = source.skipCost(at: now), cost <= maxCost,
-              station.pay(StoragePrice(currency: .darkMatter, amount: cost)) else { return false }
-        source.skip()
-        board[position] = .special(source)
-        return true
-    }
-
     public mutating func openSpecial(at position: BoardPosition, now: Date) -> SpecialResult {
         var rng = SystemRandomNumberGenerator()
         return openSpecial(at: position, now: now, using: &rng)
@@ -1527,42 +1759,57 @@ extension MergeGame {
     public mutating func openSpecial<R: RandomNumberGenerator>(
         at position: BoardPosition, now: Date, using rng: inout R
     ) -> SpecialResult {
-        guard case .special(var source) = board[position], !source.isEmpty else { return .notSpecial }
-        if source.kind != .starlightLens && source.remaining(at: now) <= 0 { return .cooldown }
+        guard BoardLayout.contains(position), case .special(var source) = board[position],
+              !source.isEmpty, source.kind != .starlightLens else { return .notSpecial }
+        if source.kind == .capsule {
+            // Roll before consumption. Even a damaged near-Int.max balance cannot lose a capsule.
+            var updatedEnergy = energy.regenerated(now: now)
+            var rewards: [CapsuleReward] = []
+            while !source.isEmpty {
+                source.use()
+                let reward: CapsuleReward
+                if source.isEmpty && source.level == 3 {
+                    reward = .darkMatter(3)
+                } else {
+                    switch Int.random(in: 0..<100, using: &rng) {
+                    case 0..<50: reward = .credits(10 * source.level)
+                    case 50..<75: reward = .energy(5)
+                    case 75..<98: reward = .credits(legacyCoreGoldRate * source.level)
+                    default: reward = .darkMatter(1)
+                    }
+                }
+                if case .energy(let amount) = reward, !updatedEnergy.grantExactly(amount, now: now) {
+                    return .notSpecial
+                }
+                rewards.append(reward)
+            }
+            board[position] = .empty
+            energy = updatedEnergy
+            for reward in rewards { station.credit(reward) }
+            placePendingProducers()
+            return .capsule(rewards)
+        }
+        board[position] = .empty
+        defer { placePendingProducers() }
+
         switch source.kind {
         case .crate:
-            guard let target = board.nearestEmpty(to: position) else { return .boardFull }
-            let item = source.drop(chains: board.generatorChains, orders: station.orders, using: &rng)
-            source.use(now: now)
-            board[position] = source.isEmpty ? .empty : .special(source)
-            board[target] = .item(item)
-            recordCatalogDiscovery(.item(item))
-            if source.isEmpty { placePendingProducers() }
-            return .produced(item, at: target)
-        case .capsule:
-            energy.regenerate(now: now)
-            source.use(now: now)
-            let reward: CapsuleReward
-            if source.isEmpty && source.level == 3 {
-                reward = .darkMatter(3)
-            } else {
-                switch Int.random(in: 0..<100, using: &rng) {
-                case 0..<50: reward = .credits(10 * source.level)
-                // 에너지 +5는 999까지만 쌓고 초과분은 버린다. 이미 999면 금화로 바꾼다
-                case 50..<75: reward = energy.isAtCapacity ? .credits(10 * source.level) : .energy(min(5, Energy.capacity - energy.current))
-                case 75..<98: reward = .credits(legacyCoreGoldRate * source.level)
-                default: reward = .darkMatter(1)
+            var placed: [SpecialResult.Placement] = []
+            var queued = 0
+            let chains = board.generatorChains
+            for _ in 0..<source.totalRemaining {
+                let item = source.drop(chains: chains, orders: station.orders, using: &rng)
+                if let target = board.nearestEmpty(to: position) {
+                    board[target] = .item(item)
+                    recordCatalogDiscovery(.item(item))
+                    placed.append(.init(item: item, position: target))
+                } else {
+                    enqueue(.item(item))
+                    queued += 1
                 }
             }
-            if case .energy(let amount) = reward {
-                energy.add(amount, now: now)
-            } else {
-                station.credit(reward)
-            }
-            board[position] = source.isEmpty ? .empty : .special(source)
-            if source.isEmpty { placePendingProducers() }
-            return .reward(reward)
-        case .starlightLens:
+            return .crate(placed: placed, queued: queued)
+        case .capsule, .starlightLens:
             return .notSpecial
         }
     }
@@ -1640,17 +1887,6 @@ extension MergeGame {
               let fusion = starlightSlots[slot], fusion.skipCost(at: now) != nil,
               station.recordCooldownAd(outcome, now: now) else { return false }
         starlightSlots[slot] = fusion.withReadyAt(.distantPast)
-        return true
-    }
-
-    @discardableResult
-    public mutating func claimSpecialCooldownAd(
-        _ outcome: AdRewardOutcome, at position: BoardPosition, now: Date
-    ) -> Bool {
-        guard BoardLayout.contains(position), case .special(var source) = board[position],
-              source.skipCost(at: now) != nil, station.recordCooldownAd(outcome, now: now) else { return false }
-        source.skip()
-        board[position] = .special(source)
         return true
     }
 }

@@ -287,6 +287,8 @@ extension View {
 
 /** 오버레이 공용 카드. 큰 본문은 액션 사이에서 스크롤한다. */
 struct OverlayCard<Content: View, Actions: View>: View {
+    var title: String? = nil
+    var metrics: SalePanelMetrics? = nil
     var dismiss: (() -> Void)?
     @ViewBuilder let content: Content
     @ViewBuilder let actions: Actions
@@ -294,8 +296,13 @@ struct OverlayCard<Content: View, Actions: View>: View {
     var body: some View {
         ZStack {
             ModalBackdrop(dismiss: dismiss)
-            VStack(spacing: Theme.Spacing.regular) {
-                if let dismiss {
+            let compact = metrics?.compact == true
+            VStack(spacing: compact ? 10 : Theme.Spacing.regular) {
+                if let title, let dismiss {
+                    ConsoleModalTitle(title: title, emblem: "", closeLabel: title + " 닫기",
+                                      headingSize: compact ? 22 : 26, close: dismiss) { $0 }
+                        .padding(.bottom, metrics?.titleGap ?? 7)
+                } else if let dismiss {
                     CloseButton(action: dismiss)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -308,10 +315,15 @@ struct OverlayCard<Content: View, Actions: View>: View {
             }
             .multilineTextAlignment(.center)
             .foregroundStyle(ToyPlanetSurface.ink)
-            .padding(Theme.Inset.panel)
-            .frame(maxWidth: 340)
-            .background { ClayPopupSurface() }
-            .padding(.horizontal, Theme.Inset.modalMargin)
+            .padding(.vertical, compact ? 13 : Theme.Inset.panel)
+            .padding(.horizontal, Theme.Inset.panel)
+            .frame(maxWidth: metrics?.width ?? 340)
+            .background {
+                if title == nil { ClayPopupSurface() }
+                else { ConsoleModalPlate(headerHeight: compact ? 63 : 72) }
+            }
+            .padding(.horizontal, compact ? 16 : Theme.Inset.modalMargin)
+            .padding(.top, metrics?.topInset ?? 0)
             .padding(.vertical, Theme.Inset.card)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
@@ -337,7 +349,13 @@ struct ClayPopupSurface: View {
     var tone: ClaySurface.Tone = .cream
 
     var body: some View {
-        ClaySurface(radius: radius, tone: tone)
+        if tone == .cream {
+            RoundedRectangle(cornerRadius: radius).fill(Moonlight.panel)
+                .shadow(color: Moonlight.violet.opacity(0.45), radius: 0, y: 4)
+                .shadow(color: Moonlight.ink.opacity(0.22), radius: 10, y: 8)
+        } else {
+            ClaySurface(radius: radius, tone: tone)
+        }
     }
 }
 
@@ -356,19 +374,21 @@ struct ClayPopupHeader<Lead: View>: View {
     }
 }
 
-/// The transparent full-screen cover carries one dim layer and a centered clay panel.
-struct CollectionPopupFrame<Content: View>: View {
+/// The transparent full-screen cover carries one dim layer and a centered panel.
+struct CollectionPopupFrame<Surface: View, Content: View>: View {
+    @ViewBuilder var surface: () -> Surface
     @ViewBuilder var content: (CGFloat, CGFloat) -> Content
 
     var body: some View {
         GeometryReader { geometry in
-            let width = min(390, max(0, geometry.size.width - 32))
-            let height = max(0, geometry.size.height - 32)
-            content(width - 28, height - 28)
-                .padding(14)
+            let width = min(390, max(0, geometry.size.width - 2 * Theme.Inset.screen))
+            let height = max(0, geometry.size.height - 2 * Theme.Inset.screen)
+            let inset = Theme.Inset.popupBody
+            content(max(0, width - 2 * inset), max(0, height - 2 * inset))
+                .padding(inset)
                 .frame(width: width)
                 .frame(maxHeight: height)
-                .background { ClayPopupSurface(radius: 30) }
+                .background { surface() }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { ModalBackdrop() }
         }
@@ -376,6 +396,12 @@ struct CollectionPopupFrame<Content: View>: View {
         .presentationBackground(.clear)
         .preferredColorScheme(.light)
         .accessibilityAddTraits(.isModal)
+    }
+}
+
+extension CollectionPopupFrame where Surface == ClayPopupSurface {
+    init(@ViewBuilder content: @escaping (CGFloat, CGFloat) -> Content) {
+        self.init(surface: { ClayPopupSurface(radius: 30) }, content: content)
     }
 }
 
@@ -399,7 +425,7 @@ struct CollectionPopupHeader: View {
 
 struct ClayTitle: View {
     let title: String
-    var font: Font = .jua(.title2)
+    var font: Font = Moonlight.heading
 
     var body: some View {
         Text(title).font(font).accessibilityAddTraits(.isHeader)
@@ -429,10 +455,10 @@ struct RecipeMaterialCard<Art: View>: View {
             art().frame(width: artSize, height: artSize).accessibilityHidden(true)
             if title != nil || detail != nil {
                 VStack(alignment: axis == .horizontal ? .leading : .center, spacing: Theme.Spacing.hairline) {
-                    if let detail { Text(detail) }
+                    if let detail { Text(detail).font(.footnote.weight(.semibold)) }
                     if let title {
                         Text(title)
-                            .font(titleFont ?? (axis == .vertical ? Theme.Typography.captionSmall : .jua(.body)))
+                            .font(titleFont ?? (axis == .vertical ? .caption.bold() : .headline.weight(.heavy)))
                             .lineLimit(titleLineLimit ?? (axis == .vertical ? 1 : nil))
                             .minimumScaleFactor(axis == .vertical ? 0.75 : 1)
                     }

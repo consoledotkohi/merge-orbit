@@ -49,7 +49,16 @@ struct RestorationVillageArt {
     }
 
     static func scene(chapter: Int) -> Self? {
-        portraits.first(where: { $0.chapter == chapter }) ?? Self.chapter(chapter)
+        guard (1...7).contains(chapter) else { return nil }
+        // Map, input, camera and walker share the island's 390 × 320 coordinate system.
+        let centers: [(CGFloat, CGFloat)] = [(50, 36), (22, 53), (78, 53), (29, 74), (71, 74), (50, 82)]
+        let sites = centers.enumerated().map { index, position in
+            let x = position.0 * 3.9, y = position.1 * 3.2
+            return Site(chapter * 10 + index + 1, center: CGPoint(x: x, y: y),
+                        edge: [(x-39, y-30), (x+39, y-30), (x+39, y+34), (x-39, y+34)],
+                        entrance: CGPoint(x: position.0 / 100, y: min(0.88, position.1 / 100 + 0.16)))
+        }
+        return Self(chapter: chapter, aspectRatio: 390 / 320, sites: sites)
     }
 
     // Ground positions on both paintings, in lantern, pot, flag, picnic order.
@@ -391,6 +400,11 @@ private struct RestorationPanel: View {
 struct RestorationCamera {
     static let maximumScale: CGFloat = 5
 
+    static func promenadeStop(for site: RestorationVillageArt.Site?) -> CGPoint {
+        guard let door = site?.entrance else { return CGPoint(x: 0.48, y: 0.569) }
+        return CGPoint(x: min(0.83, max(0.16, door.x + 0.03)), y: min(0.97, door.y + 0.073))
+    }
+
     // The map, hit paths, walkers and shadows consume this single painting frame.
     static func promenade(site: RestorationVillageArt.Site?, in frame: CGRect,
                           viewport: CGRect, width: CGFloat) -> Self {
@@ -403,11 +417,15 @@ struct RestorationCamera {
                                 width: 0, height: 0)
             return focused(on: point, scale: min(preferred, maximumScale), in: frame, viewport: anchor)
         }
-        // Fit the roof, doorway and two feet in the unobscured part of the map.
+        // Fit the roof and the forecourt, including room above both figures for
+        // the raised telescope and below them for the ground contact.
         let bounds = site.outline.boundingRect.applying(siteTransform(in: frame))
-        let front = CGPoint(x: frame.minX + door.x * frame.width, y: frame.minY + door.y * frame.height)
-        let required = bounds.union(CGRect(x: front.x - frame.width * 0.1, y: front.y,
-                                           width: frame.width * 0.26, height: frame.height * 0.09))
+        let stop = promenadeStop(for: site)
+        let forecourt = CGRect(x: frame.minX + (stop.x - 0.12) * frame.width,
+                               y: frame.minY + min(door.y, stop.y - 0.10) * frame.height,
+                               width: 0.25 * frame.width,
+                               height: (stop.y + 0.025 - min(door.y, stop.y - 0.10)) * frame.height)
+        let required = bounds.union(forecourt)
         let scale = max(1, min(preferred, maximumScale, (viewport.width - 8) / max(1, required.width),
                                (viewport.height - 16) / max(1, required.height)))
         return focused(on: CGPoint(x: required.midX, y: required.midY), scale: scale,
@@ -518,7 +536,8 @@ struct RestorationLandscape<Scene: View>: View {
             ZStack {
                 Group {
                     if art.isPortrait {
-                        PortraitSky(asset: art.assetName(complete), artFrame: backgroundFrame)
+                        PortraitSky(asset: art.assetName(complete), artFrame: backgroundFrame,
+                                    paintingFrame: frame)
                     } else {
                         sky(in: size)
                     }
@@ -643,6 +662,7 @@ struct RestorationLandscape<Scene: View>: View {
 private struct PortraitSky: View {
     let asset: String
     let artFrame: CGRect
+    let paintingFrame: CGRect
     @State private var palette: Palette?
 
     var body: some View {
@@ -654,13 +674,21 @@ private struct PortraitSky: View {
                     let left = CGRect(x: 0, y: 0, width: artFrame.minX + bleed, height: size.height)
                     let right = CGRect(x: artFrame.maxX - bleed, y: 0,
                                        width: max(0, size.width - artFrame.maxX) + bleed, height: size.height)
-                    let top = CGRect(x: artFrame.minX, y: 0, width: artFrame.width, height: artFrame.minY + bleed)
+                    // Sample the edge the camera displays, including its horizontal offset.
+                    let top = CGRect(x: paintingFrame.minX, y: 0, width: paintingFrame.width,
+                                     height: max(0, paintingFrame.minY + bleed))
                     let bottom = CGRect(x: artFrame.minX, y: artFrame.maxY - bleed, width: artFrame.width,
                                         height: max(0, size.height - artFrame.maxY) + bleed)
                     vertical(palette.left, in: left, context: context)
                     vertical(palette.right, in: right, context: context)
                     horizontal(palette.top, in: top, context: context)
                     horizontal(palette.bottom, in: bottom, context: context)
+                    if palette.asset == asset, let bottomContact = palette.bottomContact,
+                       paintingFrame.maxY > 0, paintingFrame.maxY < size.height {
+                        let contact = CGRect(x: paintingFrame.minX, y: paintingFrame.maxY - bleed,
+                                             width: paintingFrame.width, height: 12 + bleed)
+                        context.draw(bottomContact, in: contact)
+                    }
                 }
             } else {
                 ToyPlanetPanels.lavender
@@ -683,28 +711,53 @@ private struct PortraitSky: View {
     private func horizontal(_ colors: [Color], in area: CGRect, context: GraphicsContext) {
         guard area.height > 0 else { return }
         context.fill(Path(area), with: .linearGradient(Gradient(colors: colors),
-                     startPoint: CGPoint(x: artFrame.minX, y: 0),
-                     endPoint: CGPoint(x: artFrame.maxX, y: 0)))
+                     startPoint: CGPoint(x: area.minX, y: 0),
+                     endPoint: CGPoint(x: area.maxX, y: 0)))
     }
 
     private struct Palette {
+        let asset: String
         let top: [Color]
         let bottom: [Color]
+        let bottomContact: Image?
         let left: [Color]
         let right: [Color]
 
         init?(asset: String) {
-            guard let image = UIImage(named: asset)?.cgImage,
-                  let top = Self.colors(image, rect: CGRect(x: 0, y: 0, width: image.width, height: 1)),
-                  let bottom = Self.colors(image, rect: CGRect(x: 0, y: image.height - 1, width: image.width, height: 1)),
+            guard let image = UIImage(named: asset)?.cgImage else { return nil }
+            let bottomRow = CGRect(x: 0, y: image.height - 1, width: image.width, height: 1)
+            guard let top = Self.colors(image, rect: CGRect(x: 0, y: 0, width: image.width, height: 1)),
+                  let bottom = Self.colors(image, rect: bottomRow),
                   let left = Self.colors(image, rect: CGRect(x: 0, y: 0, width: 1, height: image.height)),
                   let right = Self.colors(image, rect: CGRect(x: image.width - 1, y: 0, width: 1, height: image.height))
             else { return nil }
 
+            self.asset = asset
             self.top = top
             self.bottom = bottom
+            self.bottomContact = image.cropping(to: bottomRow)
+                .flatMap(Self.bottomContactStrip)
+                .map { Image(decorative: $0, scale: 1) }
             self.left = [top[0]] + Array(left.dropFirst().dropLast()) + [bottom[0]]
             self.right = [top[top.count - 1]] + Array(right.dropFirst().dropLast()) + [bottom[bottom.count - 1]]
+        }
+
+        private static func bottomContactStrip(_ edge: CGImage) -> CGImage? {
+            // Bake the fade once per palette. The canvas only draws this strip when the edge is exposed.
+            let height = 16
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: edge.width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: edge.width * 4, space: space,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let fade = CGGradient(colorSpace: space,
+                                        colorComponents: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0],
+                                        locations: [0, 0.125, 1], count: 3)
+            else { return nil }
+
+            context.draw(edge, in: CGRect(x: 0, y: 0, width: edge.width, height: height))
+            context.setBlendMode(.destinationIn)
+            context.drawLinearGradient(fade, start: CGPoint(x: 0, y: height), end: .zero, options: [])
+            return context.makeImage()
         }
 
         private static func colors(_ image: CGImage, rect: CGRect) -> [Color]? {
@@ -739,6 +792,7 @@ struct RestorationVillageScene<Foreground: View>: View {
     let pulse: Int
     let progress: [RestorationProgress]
     let complete: Bool
+    let focusedSite: AccessibilityFocusState<Int?>.Binding
     let visibleSites: CGRect
     let selectBuilding: (Int) -> Void
     @ViewBuilder let foreground: () -> Foreground
@@ -748,7 +802,7 @@ struct RestorationVillageScene<Foreground: View>: View {
         GeometryReader { proxy in
             let byID = Dictionary(uniqueKeysWithValues: buildings.map { ($0.id, $0) })
             ZStack {
-                if !reduced {
+                if !reduced && !progress.isEmpty {
                     buildingPulse(art: art, selectedID: selectedID, pulse: pulse,
                                   progress: progress, size: proxy.size, complete: complete)
                 }
@@ -772,6 +826,7 @@ struct RestorationVillageScene<Foreground: View>: View {
                             .accessibilityHint("건물 카드 열기")
                             .accessibilityAddTraits(selectedID == site.id ? .isSelected : [])
                             .accessibilityIdentifier(site.sceneID)
+                            .accessibilityFocused(focusedSite, equals: site.id)
                             .position(x: bounds.midX, y: bounds.midY)
                         }
                     }
@@ -866,6 +921,178 @@ struct RestorationThumbnail: View {
                 cropContext.clip(to: progress.patch.applying(transform))
                 cropContext.draw(art.image(true), in: panel)
             }
+        }
+    }
+}
+
+struct VillageMoonSurface: View {
+    static var action: ClayActionStyle {
+        ClayActionStyle(tone: .gold, height: 54, radius: 14,
+                        surfaceTone: .custom(top: Color(red: 1, green: 0.98, blue: 0.79),
+                                             bottom: Color(red: 1, green: 0.84, blue: 0.47)),
+                        labelFont: .system(.title3, weight: .heavy), labelColor: Color(red: 0.39, green: 0.22, blue: 0.08))
+    }
+
+    var gold = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 14)
+            .fill(LinearGradient(colors: gold
+                ? [Color(red: 1, green: 0.98, blue: 0.80), Color(red: 1, green: 0.85, blue: 0.52)]
+                : [Color(red: 1, green: 0.98, blue: 1), Color(red: 0.90, green: 0.84, blue: 1)],
+                startPoint: .top, endPoint: .bottom))
+            .shadow(color: (gold ? Color.orange : Color.purple).opacity(0.35), radius: 0, y: 3)
+    }
+}
+
+struct VillageMoonHero: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 16)
+            .fill(RadialGradient(colors: [.init(red: 1, green: 0.96, blue: 0.88),
+                                          .init(red: 1, green: 0.88, blue: 0.93),
+                                          .init(red: 0.89, green: 0.83, blue: 0.99)],
+                                 center: .bottom, startRadius: 4, endRadius: 220))
+            .overlay {
+                HStack {
+                    VillageGlints(gold: true).frame(width: 42, height: 48).scaleEffect(x: -1)
+                    Spacer()
+                    VillageGlints().frame(width: 36, height: 42)
+                }.padding(.horizontal, 40).offset(y: -18)
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
+struct VillageIsland: View {
+    let art: RestorationVillageArt
+    let buildings: [Building]
+    let selection: Int?
+    let complete: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body: some View {
+        GeometryReader { proxy in
+            let scale = proxy.size.width / 390
+            if let prefix = VillageSite.layeredPrefix(chapter: art.chapter, isRevisiting: false) {
+                Image(decorative: prefix + "-background").resizable().scaledToFit()
+                    .mask {
+                        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.24),
+                                               .init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+            }
+            ForEach(buildings) { building in
+                if let site = art.sites.first(where: { $0.id == building.id }),
+                   let model = VillageSite.site(for: building.name) {
+                    let stage = complete ? building.maxStage : building.stage
+                    Image(decorative: model.art(chapter: art.chapter, stage: stage))
+                        .resizable().scaledToFit()
+                        .frame(width: 84 * scale, height: 67 * scale)
+                        .shadow(color: .purple.opacity(0.25), radius: 2, y: 3)
+                        .animation(reduced ? nil : .easeInOut(duration: 0.28), value: stage)
+                        .overlay(alignment: .bottom) {
+                            if selection == nil {
+                                Text(shortName(building))
+                                    .villageFont(min(14, max(12, scale * 10)))
+                                    .lineLimit(1).minimumScaleFactor(0.78).foregroundStyle(.white)
+                                    .padding(.vertical, 3).padding(.horizontal, 6)
+                                    .background(Color(red: 0.27, green: 0.20, blue: 0.45).opacity(0.9), in: Capsule())
+                                    .offset(y: -1)
+                            }
+                        }
+                        .scaleEffect(selection == building.id ? 1.13 : 1)
+                        .position(x: site.center.x * scale, y: site.center.y * scale)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private func shortName(_ building: Building) -> String {
+        switch building.id {
+        case 15: "관제실"
+        case 16: "다락방"
+        default: building.name
+        }
+    }
+}
+
+private struct VillageTextStyle: ViewModifier {
+    @ScaledMetric(relativeTo: .body) private var factor: CGFloat = 1
+    let points: CGFloat
+    let black: Bool
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: points * factor, weight: black ? .black : .heavy))
+            .tracking(-0.025 * points * factor)
+    }
+}
+
+extension View {
+    func villageFont(_ size: CGFloat, black: Bool = false) -> some View {
+        modifier(VillageTextStyle(points: size, black: black))
+    }
+}
+
+struct VillageSky: View {
+    let chapter: Int
+
+    var body: some View {
+        ZStack {
+            if chapter == 5 {
+                LinearGradient(colors: [.indigo, Color(red: 0.08, green: 0.20, blue: 0.31), .indigo],
+                               startPoint: .top, endPoint: .bottom)
+            } else {
+                EllipticalGradient(stops: [
+                    .init(color: Color(red: 0.95, green: 0.78, blue: 0.93), location: 0.05),
+                    .init(color: Color(red: 0.71, green: 0.65, blue: 0.94), location: 0.44),
+                    .init(color: Color(red: 0.41, green: 0.40, blue: 0.80), location: 0.83),
+                    .init(color: Color(red: 0.32, green: 0.34, blue: 0.74), location: 1)
+                ], center: UnitPoint(x: 0.47, y: 0.65), startRadiusFraction: 0, endRadiusFraction: 0.83)
+            }
+            Canvas { context, canvas in
+                for bright in [false, true] {
+                    let step: CGSize = bright ? CGSize(width: 113, height: 83) : CGSize(width: 79, height: 157)
+                    for x in stride(from: step.width / 2 + (bright ? 3 : 0), to: canvas.width, by: step.width) {
+                        for y in stride(from: step.height / 2 + (bright ? 18 : 0), to: canvas.height, by: step.height) {
+                            let star = CGRect(x: x - 1.2, y: y - (bright ? 1 : 3), width: 2.4, height: bright ? 2 : 6)
+                            context.fill(Path(ellipseIn: star), with: .color(.white.opacity(bright ? 0.94 : 0.48)))
+                        }
+                    }
+                }
+            }
+            GeometryReader { proxy in
+                let tall = proxy.size.height > 730
+                let point = CGPoint(x: proxy.size.width * (tall ? 0.14 : 0.10), y: proxy.size.height * (tall ? 0.165 : 0.23))
+                if tall {
+                    Circle().fill(LinearGradient(colors: [.init(red: 1, green: 0.92, blue: 0.65), .pink.opacity(0.6)],
+                                                 startPoint: .top, endPoint: .bottom))
+                        .frame(width: 16, height: 16)
+                        .shadow(color: .orange, radius: 10, x: -8)
+                        .position(x: proxy.size.width * 0.83, y: proxy.size.height * 0.16)
+                }
+                VillageGlints().frame(width: tall ? 40 : 28, height: tall ? 38 : 28)
+                    .position(x: point.x + 10, y: point.y - 10)
+            }
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct VillageGlints: View {
+    var gold = false
+
+    var body: some View {
+        ZStack {
+            Image(systemName: "sparkle").resizable().scaledToFit()
+                .foregroundStyle(.white).padding(.leading, 19).padding(.bottom, 18)
+            Image(systemName: "sparkle").resizable().scaledToFit()
+                .foregroundStyle(gold ? Color(red: 1, green: 0.75, blue: 0.36) : Color(red: 1, green: 0.99, blue: 0.89))
+                .shadow(color: gold ? .clear : .yellow, radius: 6)
+                .padding(.trailing, 19).padding(.top, 18)
         }
     }
 }

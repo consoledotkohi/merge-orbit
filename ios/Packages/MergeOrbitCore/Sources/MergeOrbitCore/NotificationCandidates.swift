@@ -25,15 +25,9 @@ extension MergeGame {
         let timeUntilFull = recovered.timeUntilFull(now: now)
         let energyFullAt = now.addingTimeInterval(timeUntilFull)
 
-        let completions = BoardLayout.allPositions.compactMap { position -> NotificationCandidates.SpecialGeneratorCompletion? in
-            guard case .special(let generator) = board[position], !generator.isEmpty,
-                  let readyAt = generator.activeCooldownEnd(at: now) else { return nil }
-            return .init(position: position, readyAt: readyAt)
-        }
-
         return NotificationCandidates(
             energyFullAt: energyFullAt > now ? energyFullAt : nil,
-            specialGeneratorCompletions: completions,
+            specialGeneratorCompletions: [],
             seasonPass: seasonPassState
         )
     }

@@ -7,6 +7,16 @@ public enum Cell: Hashable, Codable, Sendable {
     case sealed
     /// 같은 재료를 이 칸으로 끌어와 합쳐야만 열린다. 재고나 이동 대상으로 세지 않는다.
     case locked(Item)
+    case lockedKitchen(KitchenBoardItem)
+
+    /// The unlocked counterpart is used only for matching and artwork, never as stock.
+    public var lockRequirement: Cell? {
+        switch self {
+        case .locked(let item): .item(item)
+        case .lockedKitchen(let item): .kitchen(item)
+        default: nil
+        }
+    }
     case item(Item)
     case processed(ProcessedItem)
     case processingMachine(ProcessingMachine)
@@ -24,7 +34,7 @@ public enum Cell: Hashable, Codable, Sendable {
     case kitchen(KitchenBoardItem)
 
     private enum SavedCase: String, CodingKey {
-        case empty, scrap, sealed, locked, item, processed, processingMachine, generator, ranch, mill, special, energyBox, energyPiece, converted, kitchen
+        case empty, scrap, sealed, locked, lockedKitchen, item, processed, processingMachine, generator, ranch, mill, special, energyBox, energyPiece, converted, kitchen
     }
 
     private enum SavedPayload: String, CodingKey { case _0 }
@@ -42,6 +52,12 @@ public enum Cell: Hashable, Codable, Sendable {
         case .scrap: self = .scrap
         case .sealed: self = .sealed
         case .locked: self = .locked(try payload.decode(Item.self, forKey: ._0))
+        case .lockedKitchen:
+            let item = try payload.decode(KitchenBoardItem.self, forKey: ._0)
+            guard item.isLockMaterial else {
+                throw DecodingError.dataCorruptedError(forKey: ._0, in: payload, debugDescription: "잘못된 잠금 재료")
+            }
+            self = .lockedKitchen(item)
         case .item: self = .item(try payload.decode(Item.self, forKey: ._0))
         case .processed: self = .processed(try payload.decode(ProcessedItem.self, forKey: ._0))
         case .processingMachine: self = .processingMachine(try payload.decode(ProcessingMachine.self, forKey: ._0))
@@ -70,7 +86,7 @@ public enum Cell: Hashable, Codable, Sendable {
     public var isMovable: Bool {
         switch self {
         case .item, .processed, .processingMachine, .generator, .ranch, .mill, .special, .energyBox, .energyPiece, .converted, .kitchen: true
-        case .empty, .scrap, .sealed, .locked: false
+        case .empty, .scrap, .sealed, .locked, .lockedKitchen: false
         }
     }
 }
@@ -152,7 +168,7 @@ public struct Board: Hashable, Codable, Sendable {
     public var isStuck: Bool {
         guard emptyCount == 0 else { return false }
         let movable = cells.filter(\.isMovable)
-        let targets = cells.filter { if case .locked = $0 { true } else { false } }
+        let targets = cells.filter { $0.lockRequirement != nil }
         if movable.contains(where: { source in targets.contains { MergeGame.merge(source, $0) != nil } }) {
             return false
         }
@@ -217,25 +233,8 @@ extension Board {
     }
 
     static func lockedMaterial(at position: BoardPosition) -> Cell {
-        let depth = guidedDepth(at: position)
-        let column = position.column
-        let row = position.row
-        let chain: ItemChain = depth >= 5 || (row + column).isMultiple(of: 2) ? .miner : .hydrofarm
-        let level: Int
-        switch depth {
-        case 1:
-            // 첫 안내가 고르는 돌조각과 기존 시작 경계를 그대로 유지한다.
-            level = (row * 2 + column).isMultiple(of: 3) ? 2 : 1
-        case 2, 3:
-            level = chain == .miner && (row + column * 2).isMultiple(of: 3) ? depth + 1 : depth
-        case 5:
-            // 수경 5단계부터는 첫 주문 묶음 뒤에 나오는 과일이 필요하다.
-            level = column == 2 || column == 4 ? 6 : 5
-        case 6:
-            level = column == 0 ? 6 : 7
-        default:
-            level = max(1, depth)
-        }
+        let chain: ItemChain = (position.row + position.column).isMultiple(of: 2) ? .miner : .hydrofarm
+        let level = (position.row * 2 + position.column).isMultiple(of: 3) ? 2 : 1
         return .locked(Item(chain: chain, level: level))
     }
 

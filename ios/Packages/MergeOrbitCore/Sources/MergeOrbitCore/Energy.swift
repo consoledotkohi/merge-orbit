@@ -1,11 +1,9 @@
 import Foundation
 
-/** 에너지: 자연 회복은 100까지 90초마다 +1, 총 보유량은 999까지 */
+/** 에너지: 자연 회복은 100까지 90초마다 +1 */
 public struct Energy: Hashable, Codable, Sendable {
     /** 자연 회복 상한. 이 이상이면 회복 시간을 쌓지 않는다 */
     public static let maximum = 100
-    /** 총 보유 상한. 충전과 자동 지급 모두 이 값을 넘지 않는다 */
-    public static let capacity = 999
     public static let regenInterval: TimeInterval = 90
 
     public private(set) var current: Int
@@ -13,21 +11,19 @@ public struct Energy: Hashable, Codable, Sendable {
     public private(set) var lastRegenAt: Date
 
     public init(current: Int = Energy.maximum, now: Date) {
-        self.current = min(max(current, 0), Energy.capacity)
+        self.current = max(current, 0)
         self.lastRegenAt = now
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let saved = try values.decode(Int.self, forKey: .current)
-        current = min(max(saved, 0), Energy.capacity)
+        current = max(saved, 0)
         lastRegenAt = try values.decode(Date.self, forKey: .lastRegenAt)
     }
 
     /** 자연 회복 상한(100) 이상 */
     public var isFull: Bool { current >= Energy.maximum }
-    /** 총 보유 상한(999) */
-    public var isAtCapacity: Bool { current >= Energy.capacity }
 
     /** now까지 지난 시간만큼 회복. 100 이상이면 회복 시간을 쌓지 않는다 */
     public mutating func regenerate(now: Date) {
@@ -42,7 +38,7 @@ public struct Energy: Hashable, Codable, Sendable {
             return
         }
         guard elapsed >= Energy.regenInterval else { return }
-        let ticks = Int(elapsed / Energy.regenInterval)
+        let ticks = Int(min(Double(Energy.maximum), elapsed / Energy.regenInterval))
         current = min(current + ticks, Energy.maximum)
         lastRegenAt = isFull ? now : lastRegenAt.addingTimeInterval(TimeInterval(ticks) * Energy.regenInterval)
     }
@@ -76,20 +72,15 @@ public struct Energy: Hashable, Codable, Sendable {
         return true
     }
 
-    /** 자동 지급(캡슐 등). 999까지 쌓고 초과분은 버린다. 실제로 늘어난 양을 돌려준다 */
+    /// 고정 보상은 일부만 지급하지 않는다.
     @discardableResult
     public mutating func add(_ amount: Int, now: Date) -> Int {
-        regenerate(now: now)
-        let before = current
-        current = min(current + max(amount, 0), Energy.capacity)
-        if isFull { lastRegenAt = now }
-        return current - before
+        grantExactly(amount, now: now) ? amount : 0
     }
 
-    /** 충전 수단 지급. 999를 넘으면 지급하지 않고 false */
     mutating func grantExactly(_ amount: Int, now: Date) -> Bool {
         regenerate(now: now)
-        guard amount > 0, current + amount <= Energy.capacity else { return false }
+        guard amount > 0, amount <= Int.max - current else { return false }
         current += amount
         if isFull { lastRegenAt = now }
         return true

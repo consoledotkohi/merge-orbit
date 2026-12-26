@@ -38,6 +38,7 @@ extension Theme {
         static let compact: CGFloat = 6
         static let small: CGFloat = 8
         static let card: CGFloat = 12
+        static let popupBody: CGFloat = 14
         static let panel: CGFloat = 16
         static let screen: CGFloat = 16
         static let modalMargin: CGFloat = 20
@@ -54,6 +55,7 @@ extension Theme {
 
     enum Touch {
         static let minimum: CGFloat = 44
+        static let closeFace: CGFloat = 31
         static let actionHeight: CGFloat = 48
         static let tabHeight: CGFloat = 52
     }
@@ -143,5 +145,67 @@ extension Font {
         @unknown default: 17
         }
         return jua(size)
+    }
+}
+
+/// Shared native surfaces for the station, orders and transaction dialogs.
+enum Moonlight {
+    static let heading = Font.system(size: 26, weight: .black, design: .rounded)
+    static let action = Font.system(size: 20, weight: .black, design: .rounded)
+
+    static let ink = Color(red: 0.23, green: 0.16, blue: 0.36)
+    static let violet = Color(red: 0.29, green: 0.21, blue: 0.54)
+    static let mint = Color(red: 0.09, green: 0.56, blue: 0.46)
+    static let feature = RadialGradient(colors: [Color(red: 1, green: 0.94, blue: 0.86),
+                                                 Color(red: 0.93, green: 0.85, blue: 1)],
+                                        center: .center, startRadius: 0, endRadius: 180)
+    static let header = LinearGradient(colors: [Color(red: 0.95, green: 0.90, blue: 1),
+                                               Color(red: 0.87, green: 0.87, blue: 1)],
+                                       startPoint: .leading, endPoint: .trailing)
+    static let panel = LinearGradient(colors: [Color(red: 1, green: 0.98, blue: 1),
+                                              Color(red: 0.95, green: 0.93, blue: 1)],
+                                      startPoint: .top, endPoint: .bottom)
+    static let gold = LinearGradient(colors: [Color(red: 1, green: 0.98, blue: 0.77),
+                                             Color(red: 1, green: 0.83, blue: 0.44)],
+                                     startPoint: .top, endPoint: .bottom)
+}
+
+struct MoonlightKey: View {
+    var radius: CGFloat = 16
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius)
+        Image(decorative: "MoonR4-menu").resizable()
+            .clipShape(shape)
+            .shadow(color: Moonlight.violet.opacity(0.35), radius: 0, y: 2)
+            .shadow(color: Moonlight.ink.opacity(0.22), radius: 4, y: 5)
+            .allowsHitTesting(false)
+    }
+}
+
+struct MoonlightSky: View {
+    var body: some View {
+        LinearGradient(stops: [
+            .init(color: Color(red: 0.28, green: 0.34, blue: 0.79), location: 0),
+            .init(color: Color(red: 0.71, green: 0.60, blue: 0.93), location: 0.13),
+            .init(color: Color(red: 0.57, green: 0.49, blue: 0.81), location: 0.84),
+            .init(color: Color(red: 0.27, green: 0.20, blue: 0.47), location: 1)
+        ], startPoint: .top, endPoint: .bottom)
+        .overlay(alignment: .top) {
+            GeometryReader { proxy in
+                // Leave the status icons clear of the planet in the upper right of the artwork.
+                Image(decorative: "MoonR4-sky").resizable()
+                    .frame(width: proxy.size.width, height: proxy.size.height * 0.163)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.9),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .offset(x: -proxy.size.width * 0.18)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.6),
+                                                 .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
