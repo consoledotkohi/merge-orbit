@@ -196,7 +196,9 @@ struct VillageScreen: View {
             covered: navigation.occlusions + [measuredCard].compactMap { $0 }
         )
 
-        let content = ZStack {
+        // Bound the generic depth and stack space of the modifier chain on cold village entry.
+        // Each boundary always wraps the same concrete view, preserving its identity across updates.
+        let map = ZStack {
             if let art {
                 let localArea = selectionArea.translated(dx: -frame.minX, dy: -frame.minY)
                 let exposed = localArea.exposedRects().map { CGPath(rect: $0, transform: nil) }
@@ -383,6 +385,8 @@ struct VillageScreen: View {
         }
         .coordinateSpace(name: sceneSpace)
         .foregroundStyle(ToyPlanetPanels.panelInk)
+
+        let content = AnyView(map)
         .onAppear {
             if let resumed = store.takeResumedDockingOrder(), store.firstGateFollowUp != nil,
                !dockingRevealObscured, resumed == store.dockingOrderReveal() {
@@ -485,7 +489,7 @@ struct VillageScreen: View {
         .allowsHitTesting(notice == nil && celebration == nil && epilogue == nil && readingOrigin == nil && affinityPresentation == nil)
         .accessibilityHidden(notice != nil || celebration != nil || epilogue != nil || readingOrigin != nil || affinityPresentation != nil)
 
-        return content
+        let panels = AnyView(content)
         .allowsHitTesting(!showsProfile && refillSession == nil)
         .accessibilityHidden(showsProfile || refillSession != nil)
         .overlay {
@@ -580,6 +584,8 @@ struct VillageScreen: View {
             affinityFocusReturn = nil
             if voiceOver { focusesWarpHeader = true }
         }
+
+        let overlays = AnyView(panels)
         .overlay {
             if let celebration {
                 let revision = store.restoreRevision
@@ -644,6 +650,8 @@ struct VillageScreen: View {
                     .id(presentation.id)
             }
         }
+
+        return AnyView(overlays)
         .fullScreenCover(isPresented: $showsShop, onDismiss: restoreShopFocus) {
             ShopScreen(store: store, tab: shopTab)
                 .dynamicTypeSize(MergeOrbitApp.gameTextSize)
